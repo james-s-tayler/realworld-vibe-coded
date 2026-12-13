@@ -32,7 +32,9 @@ trap '' PIPE
 # once. No-op when the session already has the group or Docker is simply down.
 if ! docker ps >/dev/null 2>&1 && [[ -z "${_DOCKER_NEWGRP:-}" ]] && command -v newgrp >/dev/null; then
   export _DOCKER_NEWGRP=1
-  exec newgrp docker "$0" "$@"
+  # newgrp parses its own options before the command, so hand it one quoted
+  # command string (printf %q keeps arguments intact).
+  exec newgrp docker -c "exec $(printf '%q ' "$0" "$@")"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
