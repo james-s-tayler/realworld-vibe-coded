@@ -14,7 +14,9 @@
 #     suite's PathsCleanDirectories wipes the Reports directory.
 #
 # Options:
-#   --keep             Don't clean up the workspace after completion
+#   --keep             Don't clean up the workspace after completion (default)
+#   --delete           Clean up the workspace after completion (opt out of
+#                      preservation; the prompt requires keeping it)
 #   --timeout SECS     Agent timeout in seconds (default: none)
 #   --workspace-base   Base directory for workspaces (default: /tmp/harness-runs)
 #   --starter-sha      Commit to export (default: HEAD of this repository)
@@ -56,7 +58,8 @@ export LLAMA_API_KEY="${LLAMA_API_KEY:-local}"
 export DSH_PERMISSION_MODE="${DSH_PERMISSION_MODE:-danger-full-access}"
 
 # Defaults
-KEEP=false
+KEEP=true   # the prompt requires preserving the resulting implementation;
+            # --delete opts out for throwaway runs
 TIMEOUT=0
 WORKSPACE_BASE="/tmp/harness-runs"
 STARTER_SHA=""
@@ -67,6 +70,7 @@ BASELINE_FILE=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     --keep) KEEP=true; shift ;;
+    --delete) KEEP=false; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --workspace-base) WORKSPACE_BASE="$2"; shift 2 ;;
     --starter-sha) STARTER_SHA="$2"; shift 2 ;;
