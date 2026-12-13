@@ -87,6 +87,17 @@ rm -f "$WORKSPACE_DIR/iterations.jsonl" "$WORKSPACE_DIR/SCORES.csv"
 git -C "$WORKSPACE_DIR" init -q -b experiment
 git -C "$WORKSPACE_DIR" config user.name "Experiment Agent"
 git -C "$WORKSPACE_DIR" config user.email "agent@experiment.local"
+# The fresh repo inherits the host's source-hygiene pre-commit hook
+# (~/.git-template). The starter snapshot legitimately contains these two
+# files (a media asset and one oversized reference doc); the original repo
+# never ran that hook, so record the exceptions for the snapshot commit and
+# every later agent commit.
+cat > "$WORKSPACE_DIR/source-hygiene.allow" <<'ALLOW'
+# Starter-snapshot exceptions for the source-hygiene gate (see
+# ~/.git-template/hooks/pre-commit). Keep short.
+App/Server/icon.png
+Docs/agentic-engineering-principles/primary-sources/harness-engineering-openai.pdf
+ALLOW
 git -C "$WORKSPACE_DIR" add -A
 git -C "$WORKSPACE_DIR" commit -q -m "starter: frozen prepared starter state ($STARTER_SHA)"
 BASE_SHA=$(git -C "$WORKSPACE_DIR" rev-parse HEAD)
