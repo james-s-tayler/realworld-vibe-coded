@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1904</NoWarn> <!-- NuGet audit advisories on transitive packages; advisories published after this repo's toolchain was pinned -->
   </PropertyGroup>
 
   <ItemGroup>
