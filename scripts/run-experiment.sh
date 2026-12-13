@@ -1,14 +1,24 @@
 #!/bin/bash
-# run-experiment.sh — Worktree setup, claude -p invocation, test execution
-# Usage: ./scripts/run-experiment.sh [--keep] [--timeout SECONDS] [--worktree-dir DIR]
+# run-experiment.sh — Isolated workspace export, local agent invocation, test execution
+# Usage: ./scripts/run-experiment.sh [--keep] [--timeout SECONDS] [--workspace-base DIR]
+#                [--starter-sha SHA] [--prompt-file FILE] [--baseline-file FILE]
 #
-# Creates a git worktree, runs Claude Code with the starter prompt,
-# then runs all test suites. Captures wall time, test results, and token usage.
+# Local-agent edition of the original Claude Code runner:
+#   - Exports the frozen starter commit with `git archive` into a fresh,
+#     independent Git repository (no original history, remotes or worktrees),
+#     instead of creating a worktree of the original repository.
+#   - Launches the local agent (dsh headless profile) in that workspace with a
+#     hard wall-clock timeout, preserving its trajectory as NDJSON.
+#   - Runs all six evaluation suites, saving each report before the next
+#     suite's PathsCleanDirectories wipes the Reports directory.
 #
 # Options:
-#   --keep            Don't clean up worktree after completion
-#   --timeout SECS    Agent timeout in seconds (default: 5400 = 90 min)
-#   --worktree-dir    Base directory for worktrees (default: /tmp/harness-runs)
+#   --keep             Don't clean up the workspace after completion
+#   --timeout SECS     Agent timeout in seconds (default: 5400 = 90 min)
+#   --workspace-base   Base directory for workspaces (default: /tmp/harness-runs)
+#   --starter-sha      Commit to export (default: HEAD of this repository)
+#   --prompt-file      Task prompt (default: scripts/starter-prompt-local.md)
+#   --baseline-file    Baseline results text appended to the prompt (optional)
 
 set -euo pipefail
 
@@ -18,60 +28,91 @@ trap '' PIPE
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# Host port overrides: this machine runs mlflow on 5000 and engine-prometheus
+# on 9090; the benchmark stacks shift to 5100/5101/9190. PORT_SQL stays 1433
+# (the backend test connection string hard-codes it). Operator-set values win.
+export PORT_API_HTTP="${PORT_API_HTTP:-5100}"
+export PORT_API_HTTPS="${PORT_API_HTTPS:-5101}"
+export PORT_PROMETHEUS="${PORT_PROMETHEUS:-9190}"
+# The dsh provider routes reference LLAMA_API_KEY (the local servers are
+# keyless; the launcher scripts export the placeholder the same way).
+export LLAMA_API_KEY="${LLAMA_API_KEY:-local}"
+
 # Defaults
 KEEP=false
 TIMEOUT=5400
-WORKTREE_BASE="/tmp/harness-runs"
+WORKSPACE_BASE="/tmp/harness-runs"
+STARTER_SHA=""
+PROMPT_FILE="$SCRIPT_DIR/starter-prompt-local.md"
+BASELINE_FILE=""
 
 # Parse args
 while [[ $# -gt 0 ]]; do
   case $1 in
     --keep) KEEP=true; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
-    --worktree-dir) WORKTREE_BASE="$2"; shift 2 ;;
+    --workspace-base) WORKSPACE_BASE="$2"; shift 2 ;;
+    --starter-sha) STARTER_SHA="$2"; shift 2 ;;
+    --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
+    --baseline-file) BASELINE_FILE="$2"; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
+[[ -f "$PROMPT_FILE" ]] || { echo "Prompt file not found: $PROMPT_FILE" >&2; exit 1; }
+
 # Generate unique run ID
 RUN_ID="run-$(date +%Y%m%d-%H%M%S)-$$"
-WORKTREE_DIR="$WORKTREE_BASE/$RUN_ID"
-RESULTS_FILE="$WORKTREE_BASE/$RUN_ID-results.json"
+RUN_DIR="$WORKSPACE_BASE/$RUN_ID"
+WORKSPACE_DIR="$RUN_DIR/workspace"
+RESULTS_FILE="$RUN_DIR-results.json"
+TRAJECTORY_FILE="$RUN_DIR-trajectory.jsonl"
 
 echo "=== Experiment: $RUN_ID ==="
-echo "Worktree: $WORKTREE_DIR"
+echo "Workspace: $WORKSPACE_DIR"
 echo "Timeout: ${TIMEOUT}s"
 
-# Create worktree
-mkdir -p "$WORKTREE_BASE"
-BRANCH_NAME="experiment/$RUN_ID"
-git -C "$REPO_ROOT" worktree add -b "$BRANCH_NAME" "$WORKTREE_DIR" HEAD
+# Resolve the starter commit
+if [[ -z "$STARTER_SHA" ]]; then
+  STARTER_SHA=$(git -C "$REPO_ROOT" rev-parse HEAD)
+fi
 
-echo "Worktree created at $WORKTREE_DIR"
+# Export the starter snapshot into a fresh, independent repository.
+# No original history, object store, alternates, remotes or branches.
+mkdir -p "$WORKSPACE_DIR"
+git -C "$REPO_ROOT" archive "$STARTER_SHA" | tar -x -C "$WORKSPACE_DIR"
+# Historical experiment records are controller artifacts, not starter state.
+rm -f "$WORKSPACE_DIR/iterations.jsonl" "$WORKSPACE_DIR/SCORES.csv"
 
-# Record base SHA before agent makes changes
-BASE_SHA=$(git -C "$WORKTREE_DIR" rev-parse HEAD)
+git -C "$WORKSPACE_DIR" init -q -b experiment
+git -C "$WORKSPACE_DIR" config user.name "Experiment Agent"
+git -C "$WORKSPACE_DIR" config user.email "agent@experiment.local"
+git -C "$WORKSPACE_DIR" add -A
+git -C "$WORKSPACE_DIR" commit -q -m "starter: frozen prepared starter state ($STARTER_SHA)"
+BASE_SHA=$(git -C "$WORKSPACE_DIR" rev-parse HEAD)
+echo "Workspace initialised at $WORKSPACE_DIR (starter $STARTER_SHA -> $BASE_SHA)"
 
-# Copy settings.json but rewrite absolute paths to point to worktree
-mkdir -p "$WORKTREE_DIR/.claude"
-if [[ -f "$REPO_ROOT/.claude/settings.json" ]]; then
-  sed "s|$REPO_ROOT|$WORKTREE_DIR|g" "$REPO_ROOT/.claude/settings.json" > "$WORKTREE_DIR/.claude/settings.json"
+# Compose the task prompt (starter prompt + baseline results, if provided)
+PROMPT_TEXT="$(cat "$PROMPT_FILE")"
+if [[ -n "$BASELINE_FILE" && -f "$BASELINE_FILE" ]]; then
+  PROMPT_TEXT+="
+
+## Baseline test results (starter state)
+
+$(cat "$BASELINE_FILE")"
 fi
 
 # Record start time
 START_TIME=$(date +%s)
 
-# Run Claude Code agent
-AGENT_OUTPUT_FILE="$WORKTREE_BASE/$RUN_ID-agent-output.json"
+# Run the local agent (dsh headless profile). The trajectory is preserved as
+# newline-delimited run events; stderr carries the harness diagnostics.
+AGENT_OUTPUT_FILE="$RUN_DIR-agent-output.log"
 AGENT_EXIT_CODE=0
-echo "Starting Claude Code agent (timeout: ${TIMEOUT}s)..."
+echo "Starting local agent (timeout: ${TIMEOUT}s)..."
 
-# Unset CLAUDECODE to allow nested invocation from within a Claude Code session
-# cd into worktree since claude CLI uses cwd as project root
-(cd "$WORKTREE_DIR" && env -u CLAUDECODE timeout "$TIMEOUT" claude -p "$(cat scripts/starter-prompt.md)" \
-  --dangerously-skip-permissions \
-  --output-format json \
-  > "$AGENT_OUTPUT_FILE" 2>&1) || AGENT_EXIT_CODE=$?
+(cd "$WORKSPACE_DIR" && printf '%s' "$PROMPT_TEXT" | timeout "$TIMEOUT" dsh --profile headless --json \
+  > "$TRAJECTORY_FILE" 2> "$AGENT_OUTPUT_FILE") || AGENT_EXIT_CODE=$?
 
 AGENT_END_TIME=$(date +%s)
 AGENT_DURATION=$((AGENT_END_TIME - START_TIME))
@@ -79,28 +120,27 @@ AGENT_DURATION=$((AGENT_END_TIME - START_TIME))
 echo "Agent completed in ${AGENT_DURATION}s (exit code: $AGENT_EXIT_CODE)"
 
 # Capture agent commits
-AGENT_COMMITS=$(git -C "$WORKTREE_DIR" log --oneline "$BASE_SHA..HEAD" 2>/dev/null || echo "")
+AGENT_COMMITS=$(git -C "$WORKSPACE_DIR" log --oneline "$BASE_SHA..HEAD" 2>/dev/null || echo "")
 AGENT_COMMIT_COUNT=0
 if [ -n "$AGENT_COMMITS" ]; then
   AGENT_COMMIT_COUNT=$(echo "$AGENT_COMMITS" | wc -l)
 fi
 echo "Agent made $AGENT_COMMIT_COUNT commit(s)"
 
-# Extract token usage from agent output if available
+# Extract token usage from the trajectory if the events carry it
 TOTAL_INPUT_TOKENS=0
 TOTAL_OUTPUT_TOKENS=0
-if [[ -f "$AGENT_OUTPUT_FILE" && -s "$AGENT_OUTPUT_FILE" ]]; then
-  # Try to parse JSON output for token usage
-  TOTAL_INPUT_TOKENS=$(jq -r '.usage.input_tokens // 0' "$AGENT_OUTPUT_FILE" 2>/dev/null || echo "0")
-  TOTAL_OUTPUT_TOKENS=$(jq -r '.usage.output_tokens // 0' "$AGENT_OUTPUT_FILE" 2>/dev/null || echo "0")
+if [[ -f "$TRAJECTORY_FILE" && -s "$TRAJECTORY_FILE" ]]; then
+  TOTAL_INPUT_TOKENS=$(jq -s '[.. | objects | select(has("input_tokens")) | .input_tokens] | add // 0' "$TRAJECTORY_FILE" 2>/dev/null || echo "0")
+  TOTAL_OUTPUT_TOKENS=$(jq -s '[.. | objects | select(has("output_tokens")) | .output_tokens] | add // 0' "$TRAJECTORY_FILE" 2>/dev/null || echo "0")
 fi
 
-# Run all test suites in the worktree
+# Run all test suites in the workspace
 # Each Nuke target runs PathsCleanDirectories which wipes Reports.
 # Save newman reports after each suite to prevent loss.
 echo "Running test suites..."
 TEST_EXIT_CODES=()
-SAVED_REPORTS_DIR="$WORKTREE_BASE/$RUN_ID-reports"
+SAVED_REPORTS_DIR="$RUN_DIR-reports"
 mkdir -p "$SAVED_REPORTS_DIR"
 
 POSTMAN_SUITES=("TestServerPostmanAuth" "TestServerPostmanProfiles" "TestServerPostmanArticlesEmpty" "TestServerPostmanArticle" "TestServerPostmanFeedAndArticles")
@@ -111,11 +151,11 @@ for i in "${!POSTMAN_SUITES[@]}"; do
   collection="${POSTMAN_COLLECTIONS[$i]}"
   echo "  Running $suite..."
   suite_exit=0
-  (cd "$WORKTREE_DIR" && ./build.sh "$suite" 2>&1) || suite_exit=$?
+  (cd "$WORKSPACE_DIR" && ./build.sh "$suite" --agent > "$RUN_DIR-suite-$suite.log" 2>&1) || suite_exit=$?
   TEST_EXIT_CODES+=("$suite:$suite_exit")
   echo "  $suite: exit $suite_exit"
   # Save newman report before next suite's PathsCleanDirectories wipes it
-  report_file="$WORKTREE_DIR/Reports/Test/Postman/$collection/Results/newman-report.json"
+  report_file="$WORKSPACE_DIR/Reports/Test/Postman/$collection/Results/newman-report.json"
   if [[ -f "$report_file" ]]; then
     mkdir -p "$SAVED_REPORTS_DIR/$collection/Results"
     cp "$report_file" "$SAVED_REPORTS_DIR/$collection/Results/newman-report.json"
@@ -126,7 +166,7 @@ done
 # Run E2E last (it also cleans, but we've saved all Postman reports)
 echo "  Running TestE2e..."
 suite_exit=0
-(cd "$WORKTREE_DIR" && ./build.sh TestE2e 2>&1) || suite_exit=$?
+(cd "$WORKSPACE_DIR" && ./build.sh TestE2e --agent > "$RUN_DIR-suite-TestE2e.log" 2>&1) || suite_exit=$?
 TEST_EXIT_CODES+=("TestE2e:$suite_exit")
 echo "  TestE2e: exit $suite_exit"
 
@@ -134,8 +174,8 @@ echo "  TestE2e: exit $suite_exit"
 for collection in "${POSTMAN_COLLECTIONS[@]}"; do
   saved="$SAVED_REPORTS_DIR/$collection/Results/newman-report.json"
   if [[ -f "$saved" ]]; then
-    mkdir -p "$WORKTREE_DIR/Reports/Test/Postman/$collection/Results"
-    cp "$saved" "$WORKTREE_DIR/Reports/Test/Postman/$collection/Results/newman-report.json"
+    mkdir -p "$WORKSPACE_DIR/Reports/Test/Postman/$collection/Results"
+    cp "$saved" "$WORKSPACE_DIR/Reports/Test/Postman/$collection/Results/newman-report.json"
   fi
 done
 
@@ -144,11 +184,11 @@ TOTAL_DURATION=$((TEST_END_TIME - START_TIME))
 
 # Parse test results
 echo "Parsing results..."
-TEST_RESULTS=$("$WORKTREE_DIR/scripts/parse-results.sh" "$WORKTREE_DIR" 2>/dev/null || echo '{"error": "parse-results.sh failed"}')
+TEST_RESULTS=$("$WORKSPACE_DIR/scripts/parse-results.sh" "$WORKSPACE_DIR" 2>/dev/null || echo '{"error": "parse-results.sh failed"}')
 
 # Analyze action log if present
 echo "Analyzing action log..."
-ACTION_LOG_JSON=$("$WORKTREE_DIR/scripts/analyze-experiment.sh" "$WORKTREE_DIR" "$BASE_SHA" 2>/dev/null || echo '{}')
+ACTION_LOG_JSON=$("$WORKSPACE_DIR/scripts/analyze-experiment.sh" "$WORKSPACE_DIR" "$BASE_SHA" 2>/dev/null || echo '{}')
 
 # Build suite exit codes JSON
 suite_exits_json="{"
@@ -176,6 +216,7 @@ cat > "$RESULTS_FILE" <<EOF
 {
   "run_id": "$RUN_ID",
   "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "agent": "dsh --profile headless",
   "agent_duration_seconds": $AGENT_DURATION,
   "total_duration_seconds": $TOTAL_DURATION,
   "agent_exit_code": $AGENT_EXIT_CODE,
@@ -184,14 +225,15 @@ cat > "$RESULTS_FILE" <<EOF
     "input": $TOTAL_INPUT_TOKENS,
     "output": $TOTAL_OUTPUT_TOKENS
   },
+  "starter_sha": "$STARTER_SHA",
   "base_sha": "$BASE_SHA",
   "agent_commit_count": $AGENT_COMMIT_COUNT,
   "agent_commits": $AGENT_COMMITS_JSON,
   "suite_exit_codes": $suite_exits_json,
   "test_results": $TEST_RESULTS,
   "action_log": $ACTION_LOG_JSON,
-  "worktree": "$WORKTREE_DIR",
-  "branch": "$BRANCH_NAME"
+  "workspace": "$WORKSPACE_DIR",
+  "trajectory": "$TRAJECTORY_FILE"
 }
 EOF
 
@@ -199,12 +241,11 @@ echo "Results written to $RESULTS_FILE"
 
 # Cleanup
 if [[ "$KEEP" == "false" ]]; then
-  echo "Cleaning up worktree..."
-  git -C "$REPO_ROOT" worktree remove --force "$WORKTREE_DIR" 2>/dev/null || true
-  git -C "$REPO_ROOT" branch -D "$BRANCH_NAME" 2>/dev/null || true
-  echo "Worktree cleaned up"
+  echo "Cleaning up workspace..."
+  rm -rf "$WORKSPACE_DIR"
+  echo "Workspace cleaned up (trajectory, reports and results kept in $RUN_DIR)"
 else
-  echo "Worktree preserved at $WORKTREE_DIR (branch: $BRANCH_NAME)"
+  echo "Workspace preserved at $WORKSPACE_DIR"
 fi
 
 echo "=== Experiment $RUN_ID complete ==="

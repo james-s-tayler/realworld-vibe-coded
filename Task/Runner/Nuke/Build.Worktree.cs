@@ -1,4 +1,4 @@
-﻿using Nuke;
+using Nuke;
 using Serilog;
 
 public partial class Build
@@ -18,7 +18,7 @@ public partial class Build
 
   internal Dictionary<string, string> GetWorktreeEnvVars()
   {
-    return new Dictionary<string, string>
+    var env = new Dictionary<string, string>
     {
       ["PORT_API_HTTP"] = ResolvePort("PORT_API_HTTP", 5000),
       ["PORT_API_HTTPS"] = ResolvePort("PORT_API_HTTPS", 5001),
@@ -33,6 +33,21 @@ public partial class Build
       ["IMAGE_TAG"] = Constants.Worktree.IsMainCheckout(RootDirectory) ? "local" : Constants.Worktree.GetSlug(RootDirectory),
       ["COOKIE_SUFFIX"] = Constants.Worktree.IsMainCheckout(RootDirectory) ? string.Empty : $".{Constants.Worktree.GetSlug(RootDirectory)}",
     };
+
+    // Nuke replaces (not merges) the child environment when environmentVariables
+    // are set. The compose provider (podman-compose via the docker shim, or
+    // docker-compose) must be findable, and podman needs HOME/XDG_RUNTIME_DIR —
+    // pass the operator's session environment through.
+    foreach (var passthrough in new[] { "PATH", "HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS" })
+    {
+      var value = Environment.GetEnvironmentVariable(passthrough);
+      if (!string.IsNullOrEmpty(value))
+      {
+        env[passthrough] = value;
+      }
+    }
+
+    return env;
   }
 
   internal string ScopedProjectName(string baseName)

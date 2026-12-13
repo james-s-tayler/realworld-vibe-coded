@@ -79,14 +79,22 @@ fi
 RUN_DATA=$(cat "$RESULTS_FILE")
 TEST_RESULTS=$(echo "$RUN_DATA" | jq '.test_results')
 ALL_PASSING=$(echo "$TEST_RESULTS" | jq '.summary.all_passing')
+COMPLETE=$(echo "$TEST_RESULTS" | jq -r '.summary.complete // true')
+SKIPPED_TESTS=$(echo "$TEST_RESULTS" | jq -r '.summary.skipped // 0')
 TOTAL_TESTS=$(echo "$TEST_RESULTS" | jq '.summary.total')
 PASSED_TESTS=$(echo "$TEST_RESULTS" | jq '.summary.passed')
 AGENT_DURATION=$(echo "$RUN_DATA" | jq '.agent_duration_seconds')
+SUITES_OK=$(echo "$RUN_DATA" | jq '[.suite_exit_codes[]] | all(. == 0)')
 
 # Step 3: Compute test score
-if [[ "$ALL_PASSING" == "true" ]]; then
+# A result is only valid (50-point gate) when every report is present, nothing
+# failed or skipped, and every suite exited 0. A missing report, a skipped test,
+# an incomplete run or a non-zero suite exit drops the run to the partial path.
+if [[ "$ALL_PASSING" == "true" && "$SUITES_OK" == "true" ]]; then
   test_score=50
+  valid_result=true
 else
+  valid_result=false
   # Partial: floor(pass/total * 45), max 45
   if [[ "$TOTAL_TESTS" -gt 0 ]]; then
     test_score=$(( (PASSED_TESTS * 45) / TOTAL_TESTS ))
@@ -103,7 +111,7 @@ alignment_score=$(echo "$ALIGNMENT" | jq '.score')
 # Step 5: Compute time bonus (only if all tests pass)
 # max(0, floor(20 * (90 - min) / 60)). 30min=20, 60min=10, 90min=0
 time_score=0
-if [[ "$ALL_PASSING" == "true" ]]; then
+if [[ "$valid_result" == "true" ]]; then
   agent_minutes=$(( AGENT_DURATION / 60 ))
   if [[ "$agent_minutes" -lt 90 ]]; then
     time_score=$(( 20 * (90 - agent_minutes) / 60 ))
@@ -117,18 +125,28 @@ if [[ "$ALL_PASSING" == "true" ]]; then
 fi
 
 # Step 6: Compute total score
-total_score=$((test_score + alignment_score + time_score))
+# GOAL.md: "Any passing run (50+) always beats any failing run (max 45)."
+# A failing run scores its partial test score alone — alignment and time bonuses
+# apply only to a valid (all-passing) result. (The original score.sh added them
+# unconditionally, letting a failing run exceed 45.)
+if [[ "$valid_result" == "true" ]]; then
+  total_score=$((test_score + alignment_score + time_score))
+else
+  total_score=$test_score
+fi
 
 # Step 7: Output
 cat <<EOF
 {
   "score": $total_score,
   "max": 100,
+  "valid_result": $valid_result,
   "components": {
     "tests": $test_score,
     "alignment": $alignment_score,
     "time": $time_score
   },
+  "bonuses_applied": $valid_result,
   "test_results": $TEST_RESULTS,
   "alignment": $ALIGNMENT,
   "run": $RUN_DATA
@@ -137,7 +155,7 @@ EOF
 
 # Step 8: Append to iterations.jsonl
 ITERATION_LINE=$(cat <<EOF2
-{"timestamp":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","score":$total_score,"max":100,"tests":$test_score,"alignment":$alignment_score,"time":$time_score,"agent_duration":$AGENT_DURATION,"total_tests":$TOTAL_TESTS,"passed_tests":$PASSED_TESTS,"all_passing":$ALL_PASSING,"run_id":"$(echo "$RUN_DATA" | jq -r '.run_id')"}
+{"timestamp":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","score":$total_score,"max":100,"tests":$test_score,"alignment":$alignment_score,"time":$time_score,"valid_result":$valid_result,"suites_ok":$SUITES_OK,"skipped_tests":$SKIPPED_TESTS,"agent_duration":$AGENT_DURATION,"total_tests":$TOTAL_TESTS,"passed_tests":$PASSED_TESTS,"all_passing":$ALL_PASSING,"run_id":"$(echo "$RUN_DATA" | jq -r '.run_id')"}
 EOF2
 )
 echo "$ITERATION_LINE" >> "$REPO_ROOT/iterations.jsonl"
