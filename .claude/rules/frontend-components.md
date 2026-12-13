@@ -76,8 +76,7 @@ export const featureApi = {
 
 ## Carbon i18n
 
-Use `translateWithId` for DataTable/Dropdown: `(id) => t('carbon.${id}')`.
-For Pagination, pass translated text props (`backwardText`, `forwardText`, etc.). See `.claude/rules/i18n.md`.
+Use `translateWithId` for DataTable/Dropdown: `(id) => t('carbon.${id}')`. For Pagination, pass translated text props (`backwardText`, `forwardText`, etc.). See `.claude/rules/i18n.md`.
 
 ## Testing (Vitest)
 

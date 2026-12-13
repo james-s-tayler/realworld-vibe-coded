@@ -1,5 +1,5 @@
+﻿using System.Text.Json;
 using Nuke;
-using System.Text.Json;
 using Nuke.Common;
 using Nuke.Common.IO;
 using Nuke.Common.Tooling;
