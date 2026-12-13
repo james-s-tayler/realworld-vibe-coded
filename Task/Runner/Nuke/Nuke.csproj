@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <NukeTelemetryVersion>1</NukeTelemetryVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <NoWarn>CS0649;NU1901;NU1902;NU1903</NoWarn> <!-- CS0649: Folder parameter set via environment variable. NU190x: NuGet audit advisories on transitive build-tooling packages (Nuke.Common 10.1.0); advisories published after this repo's toolchain was pinned -->
+    <NoWarn>CS0649;NU1901;NU1902;NU1903;NU1904</NoWarn> <!-- CS0649: Folder parameter set via environment variable. NU190x: NuGet audit advisories on transitive build-tooling packages (Nuke.Common 10.1.0); advisories published after this repo's toolchain was pinned -->
   </PropertyGroup>
 
   <ItemGroup>

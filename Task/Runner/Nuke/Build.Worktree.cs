@@ -1,22 +1,34 @@
-﻿using Nuke;
+using Nuke;
 using Serilog;
 
 public partial class Build
 {
-  internal Dictionary<string, string> GetWorktreeEnvVars()
+  /// <summary>
+  /// Resolves a host port for the compose stacks. The worktree port offset still
+  /// applies; an operator-set PORT_* environment variable wins over both, so a
+  /// host whose default port is occupied (e.g. mlflow on 5000) can run the suites
+  /// on shifted ports without editing any file.
+  /// </summary>
+  internal string ResolvePort(string envVarName, int basePort)
   {
     var offset = Constants.Worktree.GetPortOffset(RootDirectory);
+    var fromEnv = Environment.GetEnvironmentVariable(envVarName);
+    return !string.IsNullOrWhiteSpace(fromEnv) ? fromEnv.Trim() : (basePort + offset).ToString();
+  }
+
+  internal Dictionary<string, string> GetWorktreeEnvVars()
+  {
     return new Dictionary<string, string>
     {
-      ["PORT_API_HTTP"] = (5000 + offset).ToString(),
-      ["PORT_API_HTTPS"] = (5001 + offset).ToString(),
-      ["PORT_SQL"] = (1433 + offset).ToString(),
-      ["PORT_SEQ"] = (5341 + offset).ToString(),
-      ["PORT_GELF"] = (12201 + offset).ToString(),
-      ["PORT_OTLP"] = (4317 + offset).ToString(),
-      ["PORT_JAEGER_UI"] = (16686 + offset).ToString(),
-      ["PORT_PROMETHEUS"] = (9090 + offset).ToString(),
-      ["PORT_GRAFANA"] = (3000 + offset).ToString(),
+      ["PORT_API_HTTP"] = ResolvePort("PORT_API_HTTP", 5000),
+      ["PORT_API_HTTPS"] = ResolvePort("PORT_API_HTTPS", 5001),
+      ["PORT_SQL"] = ResolvePort("PORT_SQL", 1433),
+      ["PORT_SEQ"] = ResolvePort("PORT_SEQ", 5341),
+      ["PORT_GELF"] = ResolvePort("PORT_GELF", 12201),
+      ["PORT_OTLP"] = ResolvePort("PORT_OTLP", 4317),
+      ["PORT_JAEGER_UI"] = ResolvePort("PORT_JAEGER_UI", 16686),
+      ["PORT_PROMETHEUS"] = ResolvePort("PORT_PROMETHEUS", 9090),
+      ["PORT_GRAFANA"] = ResolvePort("PORT_GRAFANA", 3000),
       ["NETWORK_NAME"] = ScopedNetworkName,
       ["IMAGE_TAG"] = Constants.Worktree.IsMainCheckout(RootDirectory) ? "local" : Constants.Worktree.GetSlug(RootDirectory),
       ["COOKIE_SUFFIX"] = Constants.Worktree.IsMainCheckout(RootDirectory) ? string.Empty : $".{Constants.Worktree.GetSlug(RootDirectory)}",

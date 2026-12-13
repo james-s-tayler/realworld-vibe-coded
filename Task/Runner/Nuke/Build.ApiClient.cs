@@ -1,4 +1,4 @@
-﻿using Nuke.Common;
+using Nuke.Common;
 using Nuke.Common.Tooling;
 using Serilog;
 
@@ -11,10 +11,19 @@ public partial class Build
     {
       Log.Information("Generating TypeScript API client from {ServerProject}", ServerProject);
 
+      // The generator starts the web host briefly to read its endpoint metadata.
+      // Bind it to the resolved API port so a host service already on the default
+      // port (e.g. mlflow on 5000) does not break generation. --no-launch-profile
+      // keeps launchSettings.json's applicationUrl from overriding the port.
       var result = ProcessTasks.StartProcess(
         "dotnet",
-        $"run --project {ServerProject} -- --generateclients true",
-        RootDirectory);
+        $"run --project {ServerProject} --no-launch-profile -- --generateclients true",
+        workingDirectory: RootDirectory,
+        environmentVariables: new Dictionary<string, string>
+        {
+          ["ASPNETCORE_ENVIRONMENT"] = "Development",
+          ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{ResolvePort("PORT_API_HTTP", 5000)}",
+        });
       result.AssertWaitForExit();
       result.AssertZeroExitCode();
     });

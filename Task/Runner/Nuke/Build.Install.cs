@@ -1,4 +1,4 @@
-﻿using Nuke.Common;
+using Nuke.Common;
 using Nuke.Common.IO;
 using Nuke.Common.Tooling;
 using Nuke.Common.Tools.Docker;
@@ -28,8 +28,13 @@ public partial class Build
               (packageLock.FileExists() && packageLock.ToFileInfo().LastWriteTime > nodeModules.ToDirectoryInfo().LastWriteTime))
         {
           Log.Information("Installing/updating client dependencies...");
+
+          // --include=dev: the build and test toolchain (vite, vitest, typescript)
+          // lives in devDependencies. Hosts that export NODE_ENV=production make
+          // npm omit them by default, which breaks tsc/vite with TS2688 errors.
           NpmCi(s => s
-                .SetProcessWorkingDirectory(ClientDirectory));
+                .SetProcessWorkingDirectory(ClientDirectory)
+                .SetProcessAdditionalArguments("--include=dev"));
         }
         else
         {

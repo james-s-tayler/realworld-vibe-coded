@@ -482,7 +482,7 @@ public partial class Build
   {
     Log.Information("Running Postman {CollectionName} tests with Docker Compose{BailSuffix}", collectionName, Bail ? " (with --bail)" : string.Empty);
 
-    var envVars = new Dictionary<string, string>
+    var envVars = new Dictionary<string, string>(GetWorktreeEnvVars())
     {
       ["DOCKER_BUILDKIT"] = "1",
     };
@@ -515,7 +515,7 @@ public partial class Build
     }
     finally
     {
-      var downEnvVars = new Dictionary<string, string>
+      var downEnvVars = new Dictionary<string, string>(GetWorktreeEnvVars())
       {
         ["DOCKER_BUILDKIT"] = "1",
       };
