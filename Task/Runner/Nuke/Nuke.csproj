@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <NukeTelemetryVersion>1</NukeTelemetryVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <NoWarn>CS0649</NoWarn> <!-- Suppress warning for Folder parameter which is set via environment variable -->
+    <NoWarn>CS0649;NU1901;NU1902;NU1903</NoWarn> <!-- CS0649: Folder parameter set via environment variable. NU190x: NuGet audit advisories on transitive build-tooling packages (Nuke.Common 10.1.0); advisories published after this repo's toolchain was pinned -->
   </PropertyGroup>
 
   <ItemGroup>
