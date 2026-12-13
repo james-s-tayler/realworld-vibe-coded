@@ -7,14 +7,15 @@
 #   - Exports the frozen starter commit with `git archive` into a fresh,
 #     independent Git repository (no original history, remotes or worktrees),
 #     instead of creating a worktree of the original repository.
-#   - Launches the local agent (dsh headless profile) in that workspace with a
-#     hard wall-clock timeout, preserving its trajectory as NDJSON.
+#   - Launches the local agent (dsh headless profile) in that workspace,
+#     preserving its trajectory as NDJSON. No wall-clock limit by default
+#     (TIMEOUT=0); --timeout SECS re-imposes one.
 #   - Runs all six evaluation suites, saving each report before the next
 #     suite's PathsCleanDirectories wipes the Reports directory.
 #
 # Options:
 #   --keep             Don't clean up the workspace after completion
-#   --timeout SECS     Agent timeout in seconds (default: 5400 = 90 min)
+#   --timeout SECS     Agent timeout in seconds (default: none)
 #   --workspace-base   Base directory for workspaces (default: /tmp/harness-runs)
 #   --starter-sha      Commit to export (default: HEAD of this repository)
 #   --prompt-file      Task prompt (default: scripts/starter-prompt-local.md)
@@ -37,10 +38,15 @@ export PORT_PROMETHEUS="${PORT_PROMETHEUS:-9190}"
 # The dsh provider routes reference LLAMA_API_KEY (the local servers are
 # keyless; the launcher scripts export the placeholder the same way).
 export LLAMA_API_KEY="${LLAMA_API_KEY:-local}"
+# The headless profile defaults to danger-full-access since 2026-12-13
+# (workspace-write's bwrap+userns sandbox breaks podman/crun inside agent
+# bash). Export it explicitly so the run is clean regardless of the
+# operator's environment.
+export DSH_PERMISSION_MODE="${DSH_PERMISSION_MODE:-danger-full-access}"
 
 # Defaults
 KEEP=false
-TIMEOUT=5400
+TIMEOUT=0
 WORKSPACE_BASE="/tmp/harness-runs"
 STARTER_SHA=""
 PROMPT_FILE="$SCRIPT_DIR/starter-prompt-local.md"
@@ -70,7 +76,7 @@ TRAJECTORY_FILE="$RUN_DIR-trajectory.jsonl"
 
 echo "=== Experiment: $RUN_ID ==="
 echo "Workspace: $WORKSPACE_DIR"
-echo "Timeout: ${TIMEOUT}s"
+if [[ "$TIMEOUT" -gt 0 ]]; then echo "Timeout: ${TIMEOUT}s"; else echo "Timeout: none (agent runs until it finishes)"; fi
 
 # Resolve the starter commit
 if [[ -z "$STARTER_SHA" ]]; then
@@ -118,12 +124,20 @@ START_TIME=$(date +%s)
 
 # Run the local agent (dsh headless profile). The trajectory is preserved as
 # newline-delimited run events; stderr carries the harness diagnostics.
+# TIMEOUT=0 means no wall-clock limit (the operator's standing instruction:
+# the agent runs until it finishes; the 90-min cap was a budget guess that
+# cut a feasibility-debugging agent mid-stride).
 AGENT_OUTPUT_FILE="$RUN_DIR-agent-output.log"
 AGENT_EXIT_CODE=0
-echo "Starting local agent (timeout: ${TIMEOUT}s)..."
-
-(cd "$WORKSPACE_DIR" && printf '%s' "$PROMPT_TEXT" | timeout "$TIMEOUT" dsh --profile headless --json \
-  > "$TRAJECTORY_FILE" 2> "$AGENT_OUTPUT_FILE") || AGENT_EXIT_CODE=$?
+if [[ "$TIMEOUT" -gt 0 ]]; then
+  echo "Starting local agent (timeout: ${TIMEOUT}s)..."
+  (cd "$WORKSPACE_DIR" && printf '%s' "$PROMPT_TEXT" | timeout "$TIMEOUT" dsh --profile headless --json \
+    > "$TRAJECTORY_FILE" 2> "$AGENT_OUTPUT_FILE") || AGENT_EXIT_CODE=$?
+else
+  echo "Starting local agent (no time limit)..."
+  (cd "$WORKSPACE_DIR" && printf '%s' "$PROMPT_TEXT" | dsh --profile headless --json \
+    > "$TRAJECTORY_FILE" 2> "$AGENT_OUTPUT_FILE") || AGENT_EXIT_CODE=$?
+fi
 
 AGENT_END_TIME=$(date +%s)
 AGENT_DURATION=$((AGENT_END_TIME - START_TIME))
