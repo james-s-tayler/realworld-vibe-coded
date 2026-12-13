@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -e
 
+# Global dotnet tools (liquid, dotnet-ef, ...) install into ~/.dotnet/tools, which is
+# not on PATH by default. LiquidTestReports.Cli targets net8.0/net9.0 while machines
+# running this repo may only carry the .NET 10 runtime, so allow roll-forward.
+export PATH="$HOME/.dotnet/tools:$PATH"
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-LatestMajor}"
+
 # Define paths
 BUILD_SOLUTION="Task/Runner/Nuke.sln"
 BUILD_OUTPUT="Task/Runner/Nuke/bin/Debug/Nuke.dll"
