@@ -26,6 +26,15 @@ set -euo pipefail
 # Ignore SIGPIPE — prevents death when stdout is piped through head/tail
 trap '' PIPE
 
+# Docker socket access needs the docker group. Long-running harness sessions
+# can predate the group's addition (stale supplementary groups), so when the
+# docker API is unreachable by group, re-exec this script under `newgrp docker`
+# once. No-op when the session already has the group or Docker is simply down.
+if ! docker ps >/dev/null 2>&1 && [[ -z "${_DOCKER_NEWGRP:-}" ]] && command -v newgrp >/dev/null; then
+  export _DOCKER_NEWGRP=1
+  exec newgrp docker "$0" "$@"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 

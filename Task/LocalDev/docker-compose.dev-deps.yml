@@ -42,11 +42,10 @@ services:
     volumes:
       - sqlserver-data:/var/opt/mssql
     logging:
-      # docker supports the gelf driver (ships container logs to Seq over
-      # udp://127.0.0.1:${PORT_GELF}); podman does not, and it fails container
-      # creation with "invalid log driver". json-file keeps the stack up on
-      # podman hosts at the cost of GELF shipping.
-      driver: json-file
+      driver: gelf
+      options:
+        gelf-address: "udp://127.0.0.1:${PORT_GELF:-12201}"
+        tag: "{{.Name}}"
     networks:
       - app-network
 

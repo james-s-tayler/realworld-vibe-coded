@@ -20,7 +20,7 @@ Read CLAUDE.md and follow the Session Start instructions. Then implement the Rea
 
 ## Environment notes (this machine)
 
-- The container runtime is **podman**; a `docker` shim and `podman-compose` back every `docker compose ...` call. Nothing else about the stacks changes.
+- The container runtime is **Docker Engine** (installed 2026-12-13; `docker compose` v2 plugin). The repo's compose files and `docker ...` commands run as written. (Before that date the host ran podman behind a docker shim; a few targets were adapted for it — the adaptations are engine-agnostic.)
 - Host port 5000 is occupied by another service. The build targets resolve host ports from `PORT_API_HTTP`, `PORT_API_HTTPS`, `PORT_SQL` and `PORT_PROMETHEUS` environment variables. Export before running any target:
   `export PORT_API_HTTP=5100 PORT_API_HTTPS=5101 PORT_PROMETHEUS=9190` (`PORT_SQL` stays 1433 — the backend test connection string expects it).
 - `./build.sh` is the only build entry point; the Test* targets start the dev-dependencies stack (SQL Server, Seq, Jaeger, Prometheus, Grafana) themselves.
