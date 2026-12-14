@@ -17,6 +17,14 @@
 //              never emitted. The trace starts at TransactionCreated, whose
 //              model action requires txState "Opening" — the model's Init is
 //              "Idle" — so the trace has no witness and is rejected (TL511).
+//   commit-failure — failure-path conformance: the handler closes the
+//              database connection, so the commit issued on the success
+//              branch throws — the CommitAsync statement's FAULT capture
+//              fires (CommitFailsBeforeCommit) instead of its complete
+//              capture (CommitConfirmed). The unit of work's catch branch
+//              rethrows, the exception escapes the pipeline (the
+//              InfraExceptionsEscape routing), and the workload expects the
+//              escape. Expected: trace conforms — a valid failure execution.
 //
 // Single-threaded, sequential, deterministic. args[0] is the trace file
 // (TraceRuntime.Complete); args[1] (optional) is the mode.
@@ -40,23 +48,47 @@ public record TestCommand : ICommand<string>;
 
 /// <summary>
 /// The traced handler: succeeds inside the transaction, so the commit path
-/// (result-recording -> CommitIssued -> CommitConfirmed) is exercised.
+/// (result-recording -> CommitIssued -> CommitConfirmed) is exercised. In
+/// commit-failure mode it closes the database connection first, so the
+/// commit throws and the fault capture fires.
 /// </summary>
 public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
 {
-  public Task<Result<string>> Handle(TestCommand request, CancellationToken cancellationToken) =>
-      Task.FromResult(Result<string>.Success("trace"));
+  private readonly AppDbContext _dbContext;
+
+  public TestCommandHandler(AppDbContext dbContext) => _dbContext = dbContext;
+
+  public Task<Result<string>> Handle(TestCommand request, CancellationToken cancellationToken)
+  {
+    if (Program.CommitFailureMode)
+    {
+      // Close the physical connection the transaction was opened on — the
+      // commit issued on the success branch throws on the closed connection
+      // (the failure-path capture, CommitFailsBeforeCommit at the CommitAsync
+      // fault point, is the one that fires). EF's own CloseConnectionAsync
+      // is not enough: the execution strategy may simply reopen the
+      // connection, so close the one the transaction holds.
+      _dbContext.Database.GetDbConnection().Close();
+    }
+
+    return Task.FromResult(Result<string>.Success("trace"));
+  }
 }
 
 internal static class Program
 {
+  /// <summary>Set from the workload mode before the pipeline runs.</summary>
+  internal static bool CommitFailureMode;
+
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure"))
     {
-      throw new ArgumentException("Expected healthy or corrupt workload mode.");
+      throw new ArgumentException("Expected healthy, corrupt or commit-failure workload mode.");
     }
+
+    CommitFailureMode = mode == "commit-failure";
 
     // Microsoft.Data.Sqlite resolves its native library from the app
     // directory; the generated capture project has no NuGet runtime assets,
@@ -149,7 +181,7 @@ internal static class Program
             $"Healthy trace run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
       }
     }
-    else
+    else if (mode == "corrupt")
     {
       // Corrupt control: bypass TransactionBehavior — the unit of work runs
       // directly, so BeginAttempt1 (the TransactionBehavior delegate call)
@@ -162,6 +194,32 @@ internal static class Program
       {
         throw new InvalidOperationException(
             $"Corrupt control run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
+      }
+    }
+    else
+    {
+      // Commit-failure mode: the handler closed the connection, so the
+      // commit issued on the success branch throws. The unit of work's catch
+      // branch rethrows — the exception escapes the pipeline (the
+      // InfraExceptionsEscape routing). The escape IS the expected outcome:
+      // the trace ends at CommitFailsBeforeCommit (the CommitAsync fault
+      // capture), a valid failure execution.
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      bool escaped = false;
+      try
+      {
+        await mediator.Send(new TestCommand());
+      }
+      catch (Exception)
+      {
+        escaped = true;
+      }
+
+      if (!escaped)
+      {
+        throw new InvalidOperationException(
+            "Commit-failure mode: the commit failure did not escape the pipeline — " +
+            "expected the unit of work's catch branch to rethrow.");
       }
     }
 

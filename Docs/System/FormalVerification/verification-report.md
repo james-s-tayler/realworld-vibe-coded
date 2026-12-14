@@ -161,26 +161,30 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   container's shared-runtime AspNetCore assemblies — framework-provided
   packages are absent from `bin/`), with `formal/ImplicitUsings.cs`
   restating the build's global usings (TlaLink compiles without MSBuild).
-- **Bindings (six, tool-emitted symbol ids):** `BeginAttempt1` ← the
+- **Bindings (seven, tool-emitted symbol ids):** `BeginAttempt1` ← the
   command-path entry log in `TransactionBehavior.Handle` (invoke);
   `TransactionCreated` ← the `Transaction started` log in
   `UnitOfWork.ExecuteInTransactionAsync` (invoke — after transaction and
   audit-scope creation); `HandlerRunning` ← the operation invocation
   (invoke); `HandlerSucceeds` ← the operation declaration (complete — the
-  result-recording moment); `CommitIssued` / `CommitConfirmed` ← the
-  `transaction.CommitAsync` statement (invoke / commit). Three placements
-  deviate from the ideal token because of documented TlaLink capability
-  limits (lambda-carrying statements are not capture sites; `await using`
-  declarations are not completion points; `if` statements are not
-  capturable) — each deviation lands on the semantically equivalent moment,
-  and the limits are recorded here rather than worked around.
+  result-recording moment); `CommitIssued` / `CommitConfirmed` /
+  `CommitFailsBeforeCommit` ← the `transaction.CommitAsync` statement
+  (invoke / commit / fault — the fault capture is what discriminates the
+  failure execution). Three placements deviate from the ideal token because
+  of documented TlaLink capability limits (lambda-carrying statements are
+  not capture sites; `await using` declarations are not completion points;
+  `if` statements are not capturable) — each deviation lands on the
+  semantically equivalent moment, and the limits are recorded here rather
+  than worked around.
 - **Workload (`formal/TransactionTrace.cs`):** real MediatR DI registration
   (handlers from the workload assembly, the four behaviors closed-generic
   in `MediatrConfigs` order), real `UnitOfWork` + `AppDbContext` on
   in-memory SQLite (the `UnitOfWorkTests` recipe), Audit.NET file provider
   with `InsertOnEnd`. `healthy` mode sends `TestCommand` through `IMediator`
   — the full pipeline runs; `corrupt` mode drives `IUnitOfWork` directly,
-  bypassing `TransactionBehavior`.
+  bypassing `TransactionBehavior`; `commit-failure` mode closes the
+  transaction's connection in the handler so the commit throws and the
+  failure captures fire.
 - **Outcomes:** `transaction-trace` — six events recorded in causal order
   (BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerSucceeds →
   CommitIssued → CommitConfirmed), TLC validated the execution against the
@@ -196,8 +200,29 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   assemblies) are inherent to instrumenting types that live in a referenced
   DLL, and MSB3277 version-conflict noise comes from the full-bin reference
   list — warnings only; the workload runs clean.
-- The transaction scenario's acceptance (`accepted`) covers model +
-  controls + witnesses + both trace stages.
+- **Failure-path conformance** (`transaction-trace-commit-failure`, mode
+  `commit-failure`): the handler closes the physical connection the
+  transaction holds, so the commit issued on the success branch throws —
+  the CommitAsync statement's *fault* capture fires (`CommitFailsBeforeCommit`,
+  bound at the same token as CommitIssued/CommitConfirmed: invoke → complete
+  → fault) instead of the complete capture. The unit of work's catch branch
+  rethrows and the exception escapes the pipeline (the InfraExceptionsEscape
+  routing); the workload expects the escape. Recorded trace:
+  BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerSucceeds →
+  CommitIssued → CommitFailsBeforeCommit (fault) — a valid model execution,
+  **conforms**. Success and failure paths are both exercised at the
+  conformance layer (plus the corrupt control for removed observations).
+- **A fourth capability limit, recorded not worked around:** the
+  Result-failure record (handler returns an unsuccessful Result → rollback
+  branch) has no bindable capture site. The record moment is the
+  `if (result.IsSuccess)` check — an IfStatement, not capturable — and the
+  only pre-decision token (the operation declaration's complete point) is
+  shared between outcomes, so it fires identically on success and failure
+  runs. Branch-discriminating record capture would need statement-level
+  branch selection, which TlaLink's capture grammar does not offer; the
+  failure worlds are therefore carried by the model controls (rollback
+  invariants) and the commit-failure trace above, which the fault point
+  discriminates honestly.
 
 ## 6. Discovered defects
 
@@ -378,7 +403,8 @@ WarpSpec parity (per spec, from `formal/`):
 | `19e331a9` | Milestone B: `RequestPipeline.tla` — MediatR pipeline composition, 11 invariants, controls |
 | `9f1579ba` | Milestone C: `TransactionAudit.tla` — durable effects vs audit records, 8 invariants, controls |
 | `f1c925ea` | Workflow integration: pre-commit gate, CI job, agent rule, CLAUDE.md pointers |
-| *(this commit)* | Trace conformance (bindings, scope, workload, corrupt control), formal-verification docs, `DependsOn(BuildServer)`, pre-commit budget |
+| `b2ca08e2` | Trace conformance (bindings, scope, workload, corrupt control), formal-verification docs, `DependsOn(BuildServer)`, pre-commit budget |
+| *(this commit)* | Failure-path conformance: commit-failure trace stage (fault capture), failure-path record limit recorded |
 
 **Follow-ups:** pipeline- and audit-level traces; correspondence reviews
 (`tlalink record-review` + human approval); the §6 implementation fixes

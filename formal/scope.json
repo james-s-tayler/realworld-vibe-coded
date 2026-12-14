@@ -15,7 +15,8 @@
         "ConduitTransaction::HandlerRunning",
         "ConduitTransaction::HandlerSucceeds",
         "ConduitTransaction::CommitIssued",
-        "ConduitTransaction::CommitConfirmed"
+        "ConduitTransaction::CommitConfirmed",
+        "ConduitTransaction::CommitFailsBeforeCommit"
       ]
     }
   ],

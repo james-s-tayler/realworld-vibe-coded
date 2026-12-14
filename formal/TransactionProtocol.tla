@@ -433,6 +433,7 @@ CommitAckLost ==
 (* The commit failed before the database committed (a pre-commit failure,
    not an ambiguity): the catch's rollback succeeds; the attempt is
    recorded rolled back; the audit scope was discarded. *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitFailsBeforeCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFailsBeforeCommit","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
 CommitFailsBeforeCommit ==
     /\ txState = "Committing"
     /\ dbOutcome' = "RolledBack"

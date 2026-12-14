@@ -139,13 +139,16 @@ Plus `transaction-realistic`: today's configured reality (single attempt,
 retries disabled) — the safety properties hold in both worlds; only the
 retry machinery differs.
 
-Plus the **trace conformance** pair: `transaction-trace` (one real command
+Plus the **trace conformance** trio: `transaction-trace` (one real command
 execution through the real MediatR pipeline — `TransactionBehavior.cs` +
-`UnitOfWork.cs` instrumented at six bindings, driven by
-`TransactionTrace.cs` — validated against the model) and
+`UnitOfWork.cs` instrumented at seven bindings, driven by
+`TransactionTrace.cs` — validated against the model),
 `transaction-trace-corrupt` (the unit of work driven directly, bypassing
-the pipeline entry: no witness in the model, rejected `TL511`). Details in
-the verification report §5.
+the pipeline entry: no witness in the model, rejected `TL511`), and
+`transaction-trace-commit-failure` (the handler closes the transaction's
+connection, the commit throws, the fault capture fires and the exception
+escapes the pipeline — a valid failure execution, conforms). Details in the
+verification report §5.
 
 ### `pipeline` — the MediatR composition (`RequestPipeline.tla`)
 
