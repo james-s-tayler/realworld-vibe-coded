@@ -72,13 +72,21 @@ fi
 # Run TestTlaPlus if there are formal verification changes (TLA+ specs, the
 # verification engine, or the CI workflow that invokes it). Fail-closed: a
 # missing container toolchain is an explicit failure, never a silent skip.
+# Time budget (reference project's operator decision): the suite is the full
+# aggregate including the server build the trace stages compile against —
+# over-budget runs warn, they do not silently skip.
 if [ "$formal_changes" -gt 0 ]; then
   echo "🔧 TLA+ formal verification changes detected, running TestTlaPlus..."
+  formal_start=$(date +%s)
   if ! ./build.sh TestTlaPlus --agent; then
     echo "❌ Formal verification failed. See evidence/tlaplus-dev/<scenario>/{run,acceptance.json} for the stage diagnostics."
     exit 1
   fi
-  echo "✅ Formal verification completed successfully."
+  formal_elapsed=$(( $(date +%s) - formal_start ))
+  if [ "$formal_elapsed" -gt 300 ]; then
+    echo "⚠️  TestTlaPlus took ${formal_elapsed}s (over the 300s pre-commit budget) — the suite still ran to completion; consider bounding the models if this keeps growing."
+  fi
+  echo "✅ Formal verification completed in ${formal_elapsed}s."
 fi
 
 # If no relevant changes, skip linting

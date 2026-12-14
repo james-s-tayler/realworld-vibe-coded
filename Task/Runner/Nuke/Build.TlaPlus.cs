@@ -12,6 +12,12 @@ public partial class Build
   // evidence/tlaplus-dev/<scenario> (run/ + acceptance.json) so the evidence
   // of every scenario survives side by side.
   //
+  // DependsOn(BuildServer): the trace stages compile the bound C# sources
+  // against the server's built assemblies (the project's compiler
+  // references) — the dependency keeps those references fresh, so
+  // conformance is checked against the current implementation, never a
+  // stale bin/.
+  //
   // Fail-closed by contract: a missing container repo, image or engine is an
   // explicit failure, never a silent skip; an unsatisfied, incomplete, stale
   // or blocked obligation fails the target; expected negative controls pass
@@ -20,6 +26,7 @@ public partial class Build
   // pending state, not a failure.
   internal Target TestTlaPlus => _ => _
       .Description("Formal verification (TLA+): containerized TlaLink preflight, run and acceptance over the Conduit verification scenarios (smoke; the transaction, pipeline and audit scenarios join as they land)")
+      .DependsOn(BuildServer)
       .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveTlaScenarios(TlaScenario)));
 
   // The STRICT acceptance claim (reference project, production-readiness
@@ -32,6 +39,7 @@ public partial class Build
   // promotion gate.
   internal Target TestTlaPlusAcceptance => _ => _
       .Description("Formal verification (TLA+) — STRICT authorized acceptance: the full suite where acceptance must be ACCEPTED (pending human review, rejected reviews and incomplete evidence all fail)")
+      .DependsOn(BuildServer)
       .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveTlaScenarios(TlaScenario), strict: true));
 
   // The single-scenario knob (the reference project's TLALINK_SCENARIO):

@@ -227,6 +227,7 @@ Init ==
    knob on, fresh transactional state (RetryIsolation); the mutant carries
    the previous attempt's state over.
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitTransaction::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitTransaction::BeginAttempt1","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 BeginAttempt1 ==
     /\ ProtocolEnabled
     /\ attemptNo = 0
@@ -265,6 +266,7 @@ RetryAttempt(n) ==
    and propagates to the strategy as an exception (the attempt ends; with
    retries live it is retryable).
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitTransaction::TransactionCreated","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogDebug(\"Transaction started\");"}}],"capture":[{"binding":"ConduitTransaction::TransactionCreated","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 TransactionCreated ==
     /\ txState = "Opening"
     /\ txState' = "Open"
@@ -284,6 +286,7 @@ TransactionCreationFails ==
                    cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
                    ownedTx, auditDiscarded>>
 
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerRunning","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerRunning","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 HandlerRunning ==
     /\ txState = "Open"
     /\ handlerResult = "Pending"
@@ -297,6 +300,7 @@ HandlerRunning ==
    With the uniqueness guarantee live and effect 1 already committed by a
    previous attempt, the handler's write hits the constraint instead —
    HandlerDuplicateEffect1. *)
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerSucceeds","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerSucceeds","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition"}]} *)
 HandlerSucceeds ==
     /\ txState = "Handler"
     /\ (~UniqueConstraintOnEffect1 \/ effects1Commits = 0)
@@ -370,6 +374,7 @@ HandlerThrowsCritical ==
    The commit path: decision (CommitIssued) vs observation
    (CommitConfirmed) — the acknowledgement may be lost between them.
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitIssued","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitIssued","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 CommitIssued ==
     /\ txState = "Deciding"
     /\ (CommitRequiresSuccess => IsSuccess(handlerResult))
@@ -382,6 +387,7 @@ CommitIssued ==
 (* The database durably committed; the acknowledgement arrives. The
    attempt's outcome is recorded committed; the audit scope carries
    TransactionStatus=Committed (written at disposal — Milestone C). *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
 CommitConfirmed ==
     /\ txState = "Committing"
     /\ dbOutcome' = "Committed"

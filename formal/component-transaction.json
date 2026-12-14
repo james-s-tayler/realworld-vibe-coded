@@ -13,7 +13,9 @@
     { "id": "transaction-control-cancel", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlCancel.cfg" },
     { "id": "transaction-control-premature", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlPremature.cfg" },
     { "id": "transaction-no-progress", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionNoProgress.cfg" },
-    { "id": "transaction-witnesses", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionLiveness.cfg" }
+    { "id": "transaction-witnesses", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionLiveness.cfg" },
+    { "id": "transaction-trace", "kind": "trace", "scope": "scope.json", "target": "ConduitTransaction", "depends_on": ["transaction-model"], "timeout_seconds": 240, "sources": ["../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs", "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs", "TransactionTrace.cs", "ImplicitUsings.cs"], "models": ["TransactionProtocol.tla"], "config": "Transaction.cfg" },
+    { "id": "transaction-trace-corrupt", "kind": "trace", "scope": "scope.json", "target": "ConduitTransaction", "depends_on": ["transaction-trace"], "timeout_seconds": 240, "sources": ["../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs", "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs", "TransactionTrace.cs", "ImplicitUsings.cs"], "models": ["TransactionProtocol.tla"], "config": "Transaction.cfg", "arguments": ["corrupt"] }
   ],
   "check_obligations": [
     { "id": "transaction-safety", "kind": "safety", "scenario": "transaction", "requirements": ["transaction-model", "transaction-realistic"] },

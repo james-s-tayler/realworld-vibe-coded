@@ -1,0 +1,23 @@
+{
+  "schema_version": 4,
+  "kind": "correspondence-scope",
+  "annotation_version": 4,
+  "targets": [
+    {
+      "id": "ConduitTransaction",
+      "language": "tla",
+      "inputs": [
+        "TransactionProtocol.tla"
+      ],
+      "required_bindings": [
+        "ConduitTransaction::BeginAttempt1",
+        "ConduitTransaction::TransactionCreated",
+        "ConduitTransaction::HandlerRunning",
+        "ConduitTransaction::HandlerSucceeds",
+        "ConduitTransaction::CommitIssued",
+        "ConduitTransaction::CommitConfirmed"
+      ]
+    }
+  ],
+  "omissions": []
+}

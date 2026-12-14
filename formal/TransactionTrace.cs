@@ -1,0 +1,170 @@
+// TransactionTrace — the TlaLink trace workload for TransactionProtocol.tla.
+//
+// Drives ONE real Conduit command execution through the real MediatR
+// pipeline (Tracing, Logging, Transaction, ExceptionHandling behaviors over
+// TransactionBehavior -> UnitOfWork.ExecuteInTransactionAsync -> EF Core
+// transaction on an in-memory SQLite AppDbContext) so the @link-instrumented
+// tokens in TransactionBehavior.cs and UnitOfWork.cs emit the model trace:
+//
+//   BeginAttempt1, TransactionCreated, HandlerRunning, HandlerSucceeds,
+//   CommitIssued, CommitConfirmed
+//
+// Modes:
+//   healthy  — send TestCommand through IMediator; the full pipeline runs and
+//              all six capture points fire. Expected: trace conforms.
+//   corrupt  — negative control: drive IUnitOfWork.ExecuteInTransactionAsync
+//              DIRECTLY (bypassing TransactionBehavior), so BeginAttempt1 is
+//              never emitted. The trace starts at TransactionCreated, whose
+//              model action requires txState "Opening" — the model's Init is
+//              "Idle" — so the trace has no witness and is rejected (TL511).
+//
+// Single-threaded, sequential, deterministic. args[0] is the trace file
+// (TraceRuntime.Complete); args[1] (optional) is the mode.
+using System.Runtime.InteropServices;
+using Audit.Core;
+using Finbuckle.MultiTenant;
+using Finbuckle.MultiTenant.Abstractions;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Server.Infrastructure.Data;
+using Server.SharedKernel.MediatR;
+using Server.SharedKernel.Persistence;
+using Server.SharedKernel.Result;
+using TlaLink.Runtime;
+
+/// <summary>The traced command: a minimal ICommand&lt;string&gt; request.</summary>
+public record TestCommand : ICommand<string>;
+
+/// <summary>
+/// The traced handler: succeeds inside the transaction, so the commit path
+/// (result-recording -> CommitIssued -> CommitConfirmed) is exercised.
+/// </summary>
+public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
+{
+  public Task<Result<string>> Handle(TestCommand request, CancellationToken cancellationToken) =>
+      Task.FromResult(Result<string>.Success("trace"));
+}
+
+internal static class Program
+{
+  static async Task Main(string[] args)
+  {
+    string mode = args.Length > 1 ? args[1] : "healthy";
+    if (mode is not ("healthy" or "corrupt"))
+    {
+      throw new ArgumentException("Expected healthy or corrupt workload mode.");
+    }
+
+    // Microsoft.Data.Sqlite resolves its native library from the app
+    // directory; the generated capture project has no NuGet runtime assets,
+    // so stage the shared framework's linux-x64 native next to the workload
+    // before the first SQLite call. (Container-stable workspace path.)
+    const string NativeSource =
+        "/workspace/App/Server/src/Server.Web/bin/Debug/net10.0/runtimes/linux-x64/native/libe_sqlite3.so";
+    if (!File.Exists(NativeSource))
+    {
+      throw new FileNotFoundException(
+          "libe_sqlite3.so not found at " + NativeSource +
+          " — run the server build and keep the workload's native path in sync.", NativeSource);
+    }
+
+    string nativeTarget = Path.Combine(AppContext.BaseDirectory, "libe_sqlite3.so");
+    if (!File.Exists(nativeTarget))
+    {
+      File.Copy(NativeSource, nativeTarget);
+    }
+
+    // Audit.NET: minimal file-log provider so UnitOfWork's
+    // AuditScope.CreateAsync (EventType "DatabaseTransactionEvent") works.
+    // Mirrors Server.Infrastructure/Data/AuditConfiguration.cs: file provider
+    // + InsertOnEnd creation policy (the event is written at scope disposal —
+    // the commit/rollback path sets its custom fields before then).
+    string auditDirectory = Path.Combine(Path.GetTempPath(), "conduit-transaction-trace");
+    Directory.CreateDirectory(auditDirectory);
+    Configuration.Setup()
+        .UseFileLogProvider(config => config
+            .Directory(auditDirectory)
+            .FilenameBuilder(auditEvent =>
+                $"audit_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.json"))
+        .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+
+    // AppDbContext — the proven recipe from
+    // App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs
+    // CreateTestUnitOfWorkAsync: in-memory SQLite, Finbuckle accessor,
+    // null domain-event dispatcher, open connection + EnsureCreated.
+    var options = new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlite("DataSource=:memory:")
+        .Options;
+    var multiTenantContextAccessor = new AsyncLocalMultiTenantContextAccessor<TenantInfo>();
+    var dbContext = new AppDbContext(multiTenantContextAccessor, options, dispatcher: null);
+    await dbContext.Database.OpenConnectionAsync();
+    await dbContext.Database.EnsureCreatedAsync();
+
+    var services = new ServiceCollection();
+
+    // Real MediatR registration: handlers discovered from the workload
+    // assembly (TestCommand + TestCommandHandler), exactly as MediatrConfigs
+    // does for the server assemblies.
+    services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblies(typeof(TestCommand).Assembly));
+
+    // The four pipeline behaviors for TestCommand, closed generics, in
+    // MediatrConfigs registration order (Tracing, Logging, Transaction,
+    // ExceptionHandling — MediatR reverses DI order, first-registered is
+    // outermost).
+    var requestType = typeof(TestCommand);
+    var innerType = typeof(string);
+    var resultType = typeof(Result<string>);
+    var behaviorInterface = typeof(IPipelineBehavior<,>).MakeGenericType(requestType, resultType);
+    foreach (var behaviorGenericType in new[]
+             {
+               typeof(TracingBehavior<,>),
+               typeof(LoggingBehavior<,>),
+               typeof(TransactionBehavior<,>),
+               typeof(ExceptionHandlingBehavior<,>),
+             })
+    {
+      services.AddScoped(behaviorInterface, behaviorGenericType.MakeGenericType(requestType, innerType));
+    }
+
+    services.AddLogging(builder => builder.AddProvider(NullLoggerProvider.Instance));
+    services.AddScoped<IUnitOfWork, UnitOfWork>();
+    services.AddScoped<AppDbContext>(_ => dbContext);
+
+    using var serviceProvider = services.BuildServiceProvider();
+    using var scope = serviceProvider.CreateScope();
+
+    if (mode == "healthy")
+    {
+      // The real pipeline: IMediator -> Tracing -> Logging -> Transaction
+      // (TransactionBehavior delegates to the unit of work) ->
+      // ExceptionHandling -> handler -> commit on Result.IsSuccess.
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      var result = await mediator.Send(new TestCommand());
+      if (!result.IsSuccess || result.Value != "trace")
+      {
+        throw new InvalidOperationException(
+            $"Healthy trace run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
+      }
+    }
+    else
+    {
+      // Corrupt control: bypass TransactionBehavior — the unit of work runs
+      // directly, so BeginAttempt1 (the TransactionBehavior delegate call)
+      // is never emitted and the trace has no model witness from Init.
+      var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+      var result = await unitOfWork.ExecuteInTransactionAsync(
+          cancellationToken => Task.FromResult(Result<string>.Success("trace")),
+          CancellationToken.None);
+      if (!result.IsSuccess || result.Value != "trace")
+      {
+        throw new InvalidOperationException(
+            $"Corrupt control run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
+      }
+    }
+
+    TraceRuntime.Complete(args[0]);
+  }
+}

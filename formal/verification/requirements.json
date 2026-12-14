@@ -120,6 +120,22 @@
       "config_sha256": "ebabc75d1aa70400f2875c32132192fcc5814351ad77ab18661161c3bdf4cb34"
     },
     {
+      "id": "transaction-trace",
+      "scenario": "transaction",
+      "stage": "transaction-trace",
+      "expected": "passed",
+      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+    },
+    {
+      "id": "transaction-trace-corrupt-control",
+      "scenario": "transaction",
+      "stage": "transaction-trace-corrupt",
+      "expected": "rejected",
+      "diagnostic": "TL511",
+      "diagnostic_text": "The complete recorded execution has no witness in the selected model and hidden-step assumptions.",
+      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+    },
+    {
       "id": "pipeline-model",
       "scenario": "pipeline",
       "stage": "pipeline-model",
