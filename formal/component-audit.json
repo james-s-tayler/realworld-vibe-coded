@@ -1,0 +1,22 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "audit",
+  "stages": [
+    { "id": "audit-model", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "TransactionAudit.cfg" },
+    { "id": "audit-witnesses", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "TransactionAuditLiveness.cfg" },
+    { "id": "audit-control-soundness", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlSoundness.cfg" },
+    { "id": "audit-control-persistence", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlPersistence.cfg" },
+    { "id": "audit-control-isolation", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlIsolation.cfg" },
+    { "id": "audit-control-false-commit", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlFalseCommit.cfg" },
+    { "id": "audit-control-false-rollback", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlFalseRollback.cfg" },
+    { "id": "audit-control-missing-read", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlMissingRead.cfg" },
+    { "id": "audit-control-correlation", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlCorrelation.cfg" },
+    { "id": "audit-control-duplicate", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditControlDuplicate.cfg" }
+  ],
+  "check_obligations": [
+    { "id": "audit-safety", "kind": "safety", "scenario": "audit", "requirements": ["audit-model"] },
+    { "id": "audit-progress", "kind": "progress", "scenario": "audit", "requirements": ["audit-witnesses"] }
+  ],
+  "obligations": []
+}

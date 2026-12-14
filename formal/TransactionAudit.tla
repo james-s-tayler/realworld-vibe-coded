@@ -1,0 +1,527 @@
+----------------------------- MODULE TransactionAudit -----------------------------
+(***
+ Conduit transaction auditing — formal model of the relationship between
+ durable database effects and audit records, over the audit infrastructure
+ documented in Server.Infrastructure/Data/UnitOfWork.cs (the NOTE comment on
+ AuditScope independence), Server.Infrastructure/Data/AuditConfiguration.cs
+ (file-log provider, InsertOnEnd creation policy, correlation-id enrichment)
+ and Audit.EntityFramework's EntityFrameworkEvent scopes.
+
+ The implementation facts this model encodes (from the source, 2026-12-15):
+
+   1. Audit.NET scopes are independent and do not nest. Audit.EntityFramework
+      owns its own EntityFrameworkEvent scope per SaveChangesAsync; the
+      UnitOfWork owns a separate DatabaseTransactionEvent scope. The
+      UnitOfWork cannot discard the entity events ("Believe me, I tried.").
+   2. Entity events are emitted at flush time — inside the open
+      transaction, per repository mutation (Ardalis RepositoryBase
+      auto-saves). They are written BEFORE the commit/rollback decision and
+      are never discarded: a rollback undoes the rows but NOT the audit
+      trail — the correlated-mitigation design accepts this ("make it write
+      an additional correlated log").
+   3. The DatabaseTransactionEvent is written at scope disposal (InsertOnEnd:
+      the event persists at scope end, not creation): commit path ->
+      TransactionStatus=Committed + ResultStatus; failure-Result path ->
+      TransactionStatus=RolledBack + ResultStatus; exception path ->
+      fields set, then scope.Discard() -> NOT written.
+   4. All records carry the request's CorrelationId (IUserContext), but no
+      attempt marker: retries of one command share the correlation id, and
+      entity events carry no attempt identity at all.
+   5. Audit persistence is a file write at disposal: it can fail, and the
+      process can die between the database decision and the record's
+      persistence — the outcome record can go missing while entity events
+      remain.
+
+ The contract under test (what correct audit evidence must guarantee):
+
+   * AuditSoundness: a rolled-back mutation's audit trail must carry the
+     rollback context — entity events for a rolled-back attempt are
+     unsound evidence if the outcome record is missing (they read as
+     "something happened" with no rollback context).
+   * AuditAttemptIsolation: records from different attempts must be
+     separable — entity events need attempt identity (the framework's
+     correlation id alone does not provide it across retries).
+   * AuditOutcomeConsistency / NoFalseRollback: a written outcome record
+     corresponds to the actual database outcome — never a committed
+     transaction represented as rolled back, never a rolled-back mutation
+     represented as committed.
+   * MissingOutcomeIsUnknown: missing outcome evidence is not proof of
+     success.
+   * AuditCorrelationIntegrity: records remain attributable to the logical
+     command.
+   * AuditRecordUniqueness: one outcome record per attempt.
+
+ Distinguishing guarantee from aspiration: the CURRENT implementation
+ discards the outcome record on the exception path (knob
+ ExceptionPathRecordsOutcome=FALSE) and tags entity events with no attempt
+ identity (EntityEventsAttemptTagged=FALSE) — both break the contract
+ above; the controls replay them. The positive scenario models the audit
+ infrastructure the contract requires (outcome recorded on every path,
+ attempt-tagged entity events); what the implementation would need to get
+ there is a finding, not a spec weakening.
+
+ Mutation knobs (constants) — each defect setting is a regression fixture:
+   MaxAttempts                   attempt bound (retries share the correlation id).
+   RetryEnabled                  TRUE: a settled attempt may be retried.
+   ExceptionPathRecordsOutcome   FALSE = the current implementation: the
+                                 exception path discards the outcome record
+                                 (AuditSoundness must catch the unsound
+                                 trail). TRUE: every path records.
+   EntityEventsAttemptTagged     FALSE = the current implementation: entity
+                                 events carry no attempt identity
+                                 (AuditAttemptIsolation must catch the
+                                 conflation). TRUE: tagged.
+   CorrelationIdDropped          TRUE: records lose the correlation id
+                                 (AuditCorrelationIntegrity must catch it).
+   AuditPersistenceCanFail       TRUE: the process can die / persistence can
+                                 fail before the outcome record lands
+                                 (AuditSoundness must catch the lost record).
+   MisreadMissingAsSuccess       TRUE: the reader interprets missing outcome
+                                 evidence as success (MissingOutcomeIsUnknown
+                                 must catch it).
+   AuditFalseCommit              TRUE: an ambiguous attempt's record claims
+                                 Committed (AuditOutcomeConsistency).
+   AuditFalseRollback            TRUE: a committed attempt's record claims
+                                 RolledBack (NoFalseRollback).
+   DuplicateOutcomeRecord        TRUE: the outcome record is written twice
+                                 (AuditRecordUniqueness).
+
+ Assumptions (liveness spec only):
+   A1 WF_vars(AuditProgress) — the attempt's flow (flush, decision,
+      database outcome, recording, settling, retry) is not postponed
+      forever. The reader (ReadAudit) and the failure knobs carry no
+      fairness: reading and record loss may be postponed forever.
+
+ Property inventory (stable ids; formal/verification/requirements.json):
+   SAFETY   TypeOK
+            AuditSoundness              rolled-back mutations carry rollback
+                                        context in the trail
+            AuditAttemptIsolation       entity events carry attempt identity
+            AuditOutcomeConsistency     a Committed record matches the database
+            NoFalseRollback             a committed attempt is never recorded
+                                        rolled back
+            MissingOutcomeIsUnknown     missing evidence is not success
+            AuditCorrelationIntegrity   records attributable to the command
+            AuditRecordUniqueness       one outcome record per attempt
+   PROGRESS SettlesAudit
+   WITNESS  WitnessAttemptSettled, WitnessEntityAudit, WitnessOutcomeRecorded,
+            WitnessRolledBackAudited, WitnessRetriedSharedCorrelation
+   CONTROLS (each expected-rejected, diagnostic pinned in
+             formal/verification/requirements.json)
+            AuditControlSoundness.cfg      ExceptionPathRecordsOutcome FALSE
+                                           -> AuditSoundness
+            AuditControlPersistence.cfg    AuditPersistenceCanFail TRUE
+                                           -> AuditSoundness
+            AuditControlIsolation.cfg      EntityEventsAttemptTagged FALSE
+                                           -> AuditAttemptIsolation
+            AuditControlFalseCommit.cfg    AuditFalseCommit TRUE
+                                           -> AuditOutcomeConsistency
+            AuditControlFalseRollback.cfg  AuditFalseRollback TRUE
+                                           -> NoFalseRollback
+            AuditControlMissingRead.cfg    MisreadMissingAsSuccess TRUE
+                                           -> MissingOutcomeIsUnknown
+            AuditControlCorrelation.cfg    CorrelationIdDropped TRUE
+                                           -> AuditCorrelationIntegrity
+            AuditControlDuplicate.cfg      DuplicateOutcomeRecord TRUE
+                                           -> AuditRecordUniqueness
+ ***)
+
+EXTENDS Integers, FiniteSets, TLC, ResultVocab
+
+CONSTANTS
+    MaxAttempts,                  \* attempt bound (shared correlation id).
+    RetryEnabled,                 \* TRUE: a settled attempt may be retried.
+    ExceptionPathRecordsOutcome,  \* FALSE = current: exception path discards.
+    EntityEventsAttemptTagged,    \* FALSE = current: entity events untagged.
+    CorrelationIdDropped,         \* TRUE: records lose the correlation id.
+    AuditPersistenceCanFail,      \* TRUE: record loss possible.
+    MisreadMissingAsSuccess,      \* TRUE: missing evidence read as success.
+    AuditFalseCommit,             \* TRUE: rolled-back recorded committed.
+    AuditFalseRollback,           \* TRUE: committed recorded rolled back.
+    DuplicateOutcomeRecord        \* TRUE: record written twice.
+
+VARIABLES
+    attemptNo,            \* 0 = no attempt; 1..MaxAttempts the current attempt
+    phase,                \* "Idle"|"Handler"|"Committing"|"RollingBack"|"Recording"|"Settled"|"Died"
+    handlerResult,        \* "Pending"|"Success"|"Failure"
+    dbOutcome,            \* "None"|"Committed"|"RolledBack"|"Ambiguous" (the actual database state)
+    entityEventCount,     \* entity audit events flushed for the current attempt
+    entityEventsUntagged, \* the current attempt's entity events carry no attempt identity
+    correlationOk,        \* the current attempt's records carry the correlation id
+    outcomeStatus,        \* the written outcome record's status: "None"|"Committed"|"RolledBack"
+    outcomeRecordCount,   \* outcome records written for the current attempt (0..2)
+    outcomeRecordMissing, \* the outcome record went missing (discarded/lost)
+    exceptionPath,        \* the attempt ended through the catch (exception) path
+    verdict,              \* the reader's conclusion: "None"|"Success"|"RolledBack"|"Unknown"
+    processDied           \* the process died before the outcome record persisted
+
+vars == <<attemptNo, phase, handlerResult, dbOutcome, entityEventCount,
+         entityEventsUntagged, correlationOk, outcomeStatus,
+         outcomeRecordCount, outcomeRecordMissing, exceptionPath, verdict,
+         processDied>>
+
+Phases == {"Idle", "Handler", "Committing", "RollingBack", "Recording", "Settled", "Died"}
+DbOutcomes == {"None", "Committed", "RolledBack", "Ambiguous"}
+Verdicts == {"None", "Success", "RolledBack", "Unknown"}
+Outcomes == {"None", "Committed", "RolledBack"}
+
+Init ==
+    /\ attemptNo = 0
+    /\ phase = "Idle"
+    /\ handlerResult = "Pending"
+    /\ dbOutcome = "None"
+    /\ entityEventCount = 0
+    /\ entityEventsUntagged = FALSE
+    /\ correlationOk = TRUE
+    /\ outcomeStatus = "None"
+    /\ outcomeRecordCount = 0
+    /\ outcomeRecordMissing = FALSE
+    /\ exceptionPath = FALSE
+    /\ verdict = "None"
+    /\ processDied = FALSE
+
+(* -----------------------------------------------------------------------
+   Attempts. Retries share the request's correlation id (the identity the
+   audit trail uses); only attempt-tagged entity events separate them.
+   ----------------------------------------------------------------------- *)
+BeginAttempt1 ==
+    /\ attemptNo = 0
+    /\ attemptNo' = 1
+    /\ phase' = "Handler"
+    /\ handlerResult' = "Pending"
+    /\ dbOutcome' = "None"
+    /\ entityEventCount' = 0
+    /\ entityEventsUntagged' = ~EntityEventsAttemptTagged
+    /\ correlationOk' = ~CorrelationIdDropped
+    /\ outcomeStatus' = "None"
+    /\ outcomeRecordCount' = 0
+    /\ outcomeRecordMissing' = FALSE
+    /\ exceptionPath' = FALSE
+    /\ verdict' = "None"
+    /\ processDied' = FALSE
+
+RetryAttempt(n) ==
+    /\ RetryEnabled
+    /\ phase = "Settled"
+    /\ attemptNo = n
+    /\ n < MaxAttempts
+    /\ attemptNo' = n + 1
+    /\ phase' = "Handler"
+    /\ handlerResult' = "Pending"
+    /\ dbOutcome' = "None"
+    /\ entityEventCount' = 0
+    /\ entityEventsUntagged' = ~EntityEventsAttemptTagged
+    /\ correlationOk' = ~CorrelationIdDropped
+    /\ outcomeStatus' = "None"
+    /\ outcomeRecordCount' = 0
+    /\ outcomeRecordMissing' = FALSE
+    /\ exceptionPath' = FALSE
+    /\ verdict' = "None"
+    /\ processDied' = FALSE
+
+(* The handler flushes entity events (Ardalis auto-save per mutation, inside
+   the open transaction): before any decision, never discarded. *)
+FlushEntityEvents(count) ==
+    /\ phase = "Handler"
+    /\ entityEventCount = 0
+    /\ count >= 1
+    /\ entityEventCount' = count
+    /\ entityEventsUntagged' = ~EntityEventsAttemptTagged
+    /\ correlationOk' = ~CorrelationIdDropped
+    /\ UNCHANGED <<attemptNo, phase, handlerResult, dbOutcome, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+(* PV014: every command handler calls >=1 repository mutation — and each
+   mutation auto-saves (entity event) inside the open transaction, so the
+   handler's result follows a flush. The gate forces the witness's
+   situation to arise on every attempt. *)
+HandlerReturns(res) ==
+    /\ phase = "Handler"
+    /\ handlerResult = "Pending"
+    /\ entityEventCount > 0
+    /\ handlerResult' = res
+    /\ UNCHANGED <<attemptNo, phase, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+HandlerSucceeds == HandlerReturns("Success")
+HandlerFails == HandlerReturns("Failure")
+
+(* -----------------------------------------------------------------------
+   The decision and the actual database outcome.
+   ----------------------------------------------------------------------- *)
+StartCommit ==
+    /\ phase = "Handler"
+    /\ handlerResult = "Success"
+    /\ phase' = "Committing"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+StartRollback ==
+    /\ phase = "Handler"
+    /\ handlerResult = "Failure"
+    /\ phase' = "RollingBack"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+CommitConfirmed ==
+    /\ phase = "Committing"
+    /\ dbOutcome' = "Committed"
+    /\ phase' = "Recording"
+    /\ UNCHANGED <<attemptNo, handlerResult, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+(* The ambiguous commit: the database committed, the acknowledgement was
+   lost. The entity events are sound context here (the mutation probably
+   landed) but the outcome record cannot claim anything — it goes missing,
+   and MissingOutcomeIsUnknown governs the reading. *)
+CommitAmbiguous ==
+    /\ phase = "Committing"
+    /\ dbOutcome' = "Ambiguous"
+    /\ exceptionPath' = TRUE
+    /\ phase' = "Recording"
+    /\ UNCHANGED <<attemptNo, handlerResult, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, verdict,
+                   processDied>>
+
+(* The commit failed before the database committed: the exception path —
+   the catch's rollback succeeds, the attempt is rolled back. The record:
+   ExceptionPathRecordsOutcome governs (FALSE = the current discard). *)
+CommitFails ==
+    /\ phase = "Committing"
+    /\ dbOutcome' = "RolledBack"
+    /\ exceptionPath' = TRUE
+    /\ phase' = "Recording"
+    /\ UNCHANGED <<attemptNo, handlerResult, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, verdict,
+                   processDied>>
+
+RollbackDone ==
+    /\ phase = "RollingBack"
+    /\ dbOutcome' = "RolledBack"
+    /\ phase' = "Recording"
+    /\ UNCHANGED <<attemptNo, handlerResult, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+RollbackFails ==
+    /\ phase = "RollingBack"
+    /\ dbOutcome' = "Ambiguous"
+    /\ exceptionPath' = TRUE
+    /\ phase' = "Recording"
+    /\ UNCHANGED <<attemptNo, handlerResult, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, verdict,
+                   processDied>>
+
+(* -----------------------------------------------------------------------
+   Recording the outcome (scope disposal — InsertOnEnd: the event persists
+   here, not at creation).
+   ----------------------------------------------------------------------- *)
+RecordedStatus ==
+    IF AuditFalseCommit /\ dbOutcome = "Ambiguous" THEN "Committed"
+    ELSE IF AuditFalseRollback /\ dbOutcome = "Committed" THEN "RolledBack"
+    ELSE dbOutcome
+
+WriteOutcomeRecord ==
+    /\ phase = "Recording"
+    /\ (~(dbOutcome = "Ambiguous") \/ AuditFalseCommit)
+                                           \* ambiguous: nothing to claim —
+                                           \* unless the lie knob fabricates one
+    /\ (dbOutcome # "RolledBack"           \* the failure-Result path records
+        \/ ~exceptionPath                  \* (TransactionStatus=RolledBack)
+        \/ ExceptionPathRecordsOutcome)    \* the exception path records when the
+                                           \* stronger audit infrastructure is on
+    /\ outcomeRecordCount' = outcomeRecordCount + IF DuplicateOutcomeRecord THEN 2 ELSE 1
+    /\ outcomeStatus' = RecordedStatus
+    /\ outcomeRecordMissing' = FALSE
+    /\ phase' = "Settled"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, exceptionPath, verdict,
+                   processDied>>
+
+(* The exception path's discard (the current implementation): the
+   DatabaseTransactionEvent is not written; the entity events remain. *)
+DiscardOutcomeRecord ==
+    /\ phase = "Recording"
+    /\ dbOutcome = "RolledBack"
+    /\ exceptionPath
+    /\ ~ExceptionPathRecordsOutcome        \* the current implementation
+    /\ outcomeRecordMissing' = TRUE
+    /\ phase' = "Settled"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, exceptionPath, verdict, processDied>>
+
+(* The ambiguous attempt: no sound record — the outcome goes missing. *)
+RecordMissingAmbiguous ==
+    /\ phase = "Recording"
+    /\ dbOutcome = "Ambiguous"
+    /\ outcomeRecordMissing' = TRUE
+    /\ phase' = "Settled"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, exceptionPath, verdict, processDied>>
+
+(* Record loss: the process dies / persistence fails between the database
+   decision and the record's persistence (knob-gated). *)
+LoseOutcomeRecord ==
+    /\ AuditPersistenceCanFail
+    /\ phase = "Recording"
+    /\ outcomeRecordMissing' = TRUE
+    /\ processDied' = TRUE
+    /\ phase' = "Died"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, exceptionPath, verdict>>
+
+(* -----------------------------------------------------------------------
+   The reader: the audit-trail consumer concluding from the evidence.
+   ----------------------------------------------------------------------- *)
+ReadAudit ==
+    /\ phase \in {"Settled", "Died"}
+    /\ verdict' =
+        IF outcomeStatus = "Committed" THEN "Success"
+        ELSE IF outcomeStatus = "RolledBack" THEN "RolledBack"
+        ELSE IF outcomeRecordMissing THEN
+            IF MisreadMissingAsSuccess THEN "Success" ELSE "Unknown"
+        ELSE verdict
+    /\ UNCHANGED <<attemptNo, phase, handlerResult, dbOutcome,
+                   entityEventCount, entityEventsUntagged, correlationOk,
+                   outcomeStatus, outcomeRecordCount, outcomeRecordMissing,
+                   exceptionPath, processDied>>
+
+Next ==
+    BeginAttempt1
+    \/ \E n \in 1..MaxAttempts : RetryAttempt(n)
+    \/ \E c \in 1..2 : FlushEntityEvents(c)
+    \/ HandlerSucceeds \/ HandlerFails
+    \/ StartCommit \/ StartRollback
+    \/ CommitConfirmed \/ CommitAmbiguous \/ CommitFails
+    \/ RollbackDone \/ RollbackFails
+    \/ WriteOutcomeRecord \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
+    \/ LoseOutcomeRecord
+    \/ ReadAudit
+
+Spec == Init /\ [][Next]_vars
+
+(* -----------------------------------------------------------------------
+   Fairness/assumption set (A1, module header).
+   ----------------------------------------------------------------------- *)
+AuditProgress ==
+    BeginAttempt1 \/ \E n \in 1..MaxAttempts : RetryAttempt(n)
+    \/ \E c \in 1..2 : FlushEntityEvents(c)
+    \/ HandlerSucceeds \/ HandlerFails
+    \/ StartCommit \/ StartRollback
+    \/ CommitConfirmed \/ CommitAmbiguous \/ CommitFails
+    \/ RollbackDone \/ RollbackFails
+    \/ WriteOutcomeRecord \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
+    \/ LoseOutcomeRecord
+
+FlushAction == \E c \in 1..2 : FlushEntityEvents(c)
+
+Liveness ==
+    Spec
+    /\ WF_vars(AuditProgress)   \* A1
+    /\ WF_vars(FlushAction)     \* every attempt's handler flushes (PV014:
+                                \* command handlers call >=1 repository mutation)
+
+(* -----------------------------------------------------------------------
+   SAFETY.
+   ----------------------------------------------------------------------- *)
+TypeOK ==
+    /\ attemptNo \in 0..MaxAttempts
+    /\ phase \in Phases
+    /\ handlerResult \in {"Pending", "Success", "Failure"}
+    /\ dbOutcome \in DbOutcomes
+    /\ entityEventCount \in 0..2
+    /\ entityEventsUntagged \in BOOLEAN
+    /\ correlationOk \in BOOLEAN
+    /\ outcomeStatus \in Outcomes
+    /\ outcomeRecordCount \in 0..2
+    /\ outcomeRecordMissing \in BOOLEAN
+    /\ exceptionPath \in BOOLEAN
+    /\ verdict \in Verdicts
+    /\ processDied \in BOOLEAN
+
+(* A rolled-back mutation's trail carries the rollback context: entity
+   events without the rolled-back outcome record read as "something
+   happened" with no context — the independence problem the NOTE comment
+   describes. The current implementation's exception-path discard
+   (ExceptionPathRecordsOutcome=FALSE) violates it; record loss
+   (AuditPersistenceCanFail) violates it too. *)
+AuditSoundness ==
+    phase \in {"Settled", "Died"}
+        => dbOutcome # "RolledBack" \/ entityEventCount = 0
+           \/ (outcomeRecordCount > 0 /\ outcomeStatus = "RolledBack")
+
+(* Entity events carry attempt identity: untagged events conflate the
+   attempts sharing one correlation id. The current implementation's
+   untagged entity events violate it. *)
+AuditAttemptIsolation ==
+    ~entityEventsUntagged \/ entityEventCount = 0
+
+(* A Committed outcome record matches the database. *)
+AuditOutcomeConsistency ==
+    outcomeStatus = "Committed" => dbOutcome = "Committed"
+
+(* A committed attempt is never represented as definitively rolled back. *)
+NoFalseRollback ==
+    outcomeStatus = "RolledBack" => dbOutcome = "RolledBack"
+
+(* Missing outcome evidence is not interpreted as success: a success
+   verdict requires a written outcome record. *)
+MissingOutcomeIsUnknown ==
+    verdict = "Success" => outcomeRecordCount > 0
+
+(* Records remain attributable to the logical command: records exist only
+   when the correlation id is carried. *)
+AuditCorrelationIntegrity ==
+    entityEventCount > 0 \/ outcomeRecordCount > 0 => correlationOk
+
+(* One outcome record per attempt. *)
+AuditRecordUniqueness ==
+    outcomeRecordCount <= 1
+
+(* -----------------------------------------------------------------------
+   PROGRESS.
+   ----------------------------------------------------------------------- *)
+SettlesAudit ==
+    [](phase \in {"Handler", "Committing", "RollingBack", "Recording"}
+       => <> (phase \in {"Settled", "Died"}))
+
+(* -----------------------------------------------------------------------
+   WITNESSES (vacuity/reachability), settle-style escapes.
+   ----------------------------------------------------------------------- *)
+WitnessAttemptSettled ==
+    <>(phase \in {"Settled", "Died"})
+
+WitnessEntityAudit ==
+    <>(entityEventCount > 0)
+
+(* The no-more-records regime: settled with the retry budget spent (or
+   retries disabled) — absorbing, so a record can no longer be written. *)
+NonArrivalRecorded ==
+    phase = "Settled" \/ (attemptNo >= MaxAttempts \/ ~RetryEnabled)
+
+WitnessOutcomeRecorded ==
+    <>(outcomeRecordCount > 0) \/ <>[]NonArrivalRecorded
+
+WitnessRolledBackAudited ==
+    <>(outcomeStatus = "RolledBack") \/ <>[]NonArrivalRecorded
+
+WitnessRetriedSharedCorrelation ==
+    <>(attemptNo >= 2) \/ <>[](attemptNo < 2 \/ ~RetryEnabled \/ attemptNo >= MaxAttempts)
+
+=============================================================================

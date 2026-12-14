@@ -23,7 +23,8 @@
   "components": [
     "component.json",
     "component-transaction.json",
-    "component-pipeline.json"
+    "component-pipeline.json",
+    "component-audit.json"
   ],
   "scenarios": [
     {
@@ -42,6 +43,12 @@
       "id": "pipeline",
       "components": [
         "pipeline"
+      ]
+    },
+    {
+      "id": "audit",
+      "components": [
+        "audit"
       ]
     }
   ]

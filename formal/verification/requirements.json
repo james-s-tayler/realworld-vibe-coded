@@ -204,6 +204,92 @@
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant InfraExceptionsEscape is violated.",
       "config_sha256": "9edab8b3b0f609ba51d299ce34b3e93f505af8e54c72f3e4d8dcf492e2f8175c"
+    },
+    {
+      "id": "audit-model",
+      "scenario": "audit",
+      "stage": "audit-model",
+      "expected": "passed",
+      "config_sha256": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f"
+    },
+    {
+      "id": "audit-witnesses",
+      "scenario": "audit",
+      "stage": "audit-witnesses",
+      "expected": "passed",
+      "config_sha256": "453df13a696f02c215e794751ecd607cacd16fa3e5512dd121a0d12b7a80c700"
+    },
+    {
+      "id": "audit-control-soundness",
+      "scenario": "audit",
+      "stage": "audit-control-soundness",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditSoundness is violated.",
+      "config_sha256": "8591ca826f5f4090dd6a46b987827f41651e281a4829b14b01fb437f36e6c3fc"
+    },
+    {
+      "id": "audit-control-persistence",
+      "scenario": "audit",
+      "stage": "audit-control-persistence",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditSoundness is violated.",
+      "config_sha256": "b467e0d8f301804fac3c4a3e036f50d40b334ea89d0f541f11563c8680d29422"
+    },
+    {
+      "id": "audit-control-isolation",
+      "scenario": "audit",
+      "stage": "audit-control-isolation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditAttemptIsolation is violated.",
+      "config_sha256": "139013d55c5f5ce1b48ae9e1220741f18cdee6c92c0e3a03bb6dd33d0b3be5a7"
+    },
+    {
+      "id": "audit-control-false-commit",
+      "scenario": "audit",
+      "stage": "audit-control-false-commit",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditOutcomeConsistency is violated.",
+      "config_sha256": "73d49eff64b50c227e0566c640e661c204e9e8d49af9ecd6c28b0c6d421ecbd6"
+    },
+    {
+      "id": "audit-control-false-rollback",
+      "scenario": "audit",
+      "stage": "audit-control-false-rollback",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoFalseRollback is violated.",
+      "config_sha256": "9fe0bcbb8aee1f0bbe9834e86bf2bb388fd5927b0cc2b087a6c8115b986afe24"
+    },
+    {
+      "id": "audit-control-missing-read",
+      "scenario": "audit",
+      "stage": "audit-control-missing-read",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant MissingOutcomeIsUnknown is violated.",
+      "config_sha256": "0f5a9e689bb8b3eee20eb779e4bbea0df9569dc5a953832425b2d62e77bbd11e"
+    },
+    {
+      "id": "audit-control-correlation",
+      "scenario": "audit",
+      "stage": "audit-control-correlation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditCorrelationIntegrity is violated.",
+      "config_sha256": "f7e138a3a203db83ef7b1ed139f52d940255c4471025bbea5590b281d766d40a"
+    },
+    {
+      "id": "audit-control-duplicate",
+      "scenario": "audit",
+      "stage": "audit-control-duplicate",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditRecordUniqueness is violated.",
+      "config_sha256": "f462f27b41dbb285c05b7943fcc0f8a25acbc515677bb90056334946495bd2d4"
     }
   ]
 }
