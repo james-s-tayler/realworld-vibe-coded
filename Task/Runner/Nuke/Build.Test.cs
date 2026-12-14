@@ -192,9 +192,17 @@ public partial class Build
     {
       Log.Information("Running E2E tests with Docker Compose");
 
+      // The benchmark scores against the FULL suite, never a subset: the base
+      // compose command only lists the namespaces that pass on the starter, so
+      // layer every tier overlay on top. The overlays' union is exactly the
+      // twelve E2eTests.Tests.* namespaces declared in the test project, and
+      // later -f files override the earlier command, so the full set wins.
+      var e2eOverlays = string.Join(
+          " ",
+          ExperimentE2eTiers.Select(t => $"-f Test/e2e/docker-compose.{t}.yml"));
       var composeFiles = SkipPublish
-          ? "-f Test/e2e/docker-compose.yml -f Test/e2e/docker-compose.ci.yml"
-          : "-f Test/e2e/docker-compose.yml";
+          ? $"-f Test/e2e/docker-compose.yml {e2eOverlays} -f Test/e2e/docker-compose.ci.yml"
+          : $"-f Test/e2e/docker-compose.yml {e2eOverlays}";
       var upArgs = SkipPublish
           ? $"compose {composeFiles} up --no-build --abort-on-container-exit"
           : $"compose {composeFiles} up --build --abort-on-container-exit";

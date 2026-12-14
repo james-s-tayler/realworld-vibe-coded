@@ -34,6 +34,18 @@ public partial class Build
     ("TestServerPostmanFeedAndArticles", "FeedAndArticles"),
   };
 
+  // The tier overlays whose union is the full E2E suite: every
+  // E2eTests.Tests.* namespace declared in Test/e2e/E2eTests. The benchmark
+  // always scores against this full set, never the starter's subset.
+  private static readonly string[] ExperimentE2eTiers =
+  {
+    "Auth",
+    "Articles",
+    "Feed",
+    "Mobile",
+    "Multitenancy",
+  };
+
   internal Target RunExperiment => _ => _
       .Description("Run one RealWorld benchmark experiment: export the frozen starter, launch the dsh headless agent, run the six evaluation suites, parse and score")
       .Executes(() =>

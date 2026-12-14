@@ -87,15 +87,13 @@ AGENT_DURATION=$(echo "$RUN_DATA" | jq '.agent_duration_seconds')
 SUITES_OK=$(echo "$RUN_DATA" | jq '[.suite_exit_codes[]] | all(. == 0)')
 
 # Full-suite gate: the score is only ever out of the FULL suite, never a subset.
-# The E2E stack runs an explicit -namespace filter in Test/e2e/docker-compose.yml;
-# a run whose filter admits fewer tests than the full suite (i.e. the agent never
-# unlocked the later feature namespaces) scored a subset and is not valid. The
-# full-suite E2E count is whatever the most complete prior run recorded.
+# The full E2E count is mechanical: every [Fact]/[Theory] in the twelve
+# E2eTests.Tests.* namespaces declared in Test/e2e/E2eTests. The runner layers
+# all tier overlays so TestE2e always executes this set; a TRX that reports
+# fewer ran a subset and the result is not valid.
 E2E_TOTAL=$(echo "$TEST_RESULTS" | jq -r '.e2e.total // 0')
-E2E_FULL=$(jq -s '[.[] | .test_results.e2e.total // 0] | max' \
-  "$(dirname "$RESULTS_FILE")"/*-results.json 2>/dev/null || echo 0)
-[[ "$E2E_FULL" -gt "$E2E_TOTAL" ]] && E2E_FULL="$E2E_TOTAL"
-if [[ "$E2E_TOTAL" -lt "$E2E_FULL" ]]; then
+E2E_FULL=$(grep -rh '\[Fact\]\|\[Theory\]' "$REPO_ROOT/Test/e2e/E2eTests" --include='*.cs' 2>/dev/null | wc -l | tr -d ' ')
+if [[ "$E2E_FULL" -gt 0 && "$E2E_TOTAL" -lt "$E2E_FULL" ]]; then
   echo "E2E ran $E2E_TOTAL of $E2E_FULL full-suite tests — subset run, not valid." >&2
   ALL_PASSING="false"
 fi
