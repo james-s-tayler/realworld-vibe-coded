@@ -42,8 +42,10 @@ That single command: exports the frozen starter (`git archive` of HEAD) into
 a fresh independent repo, writes the starter prompt + supplementary
 instructions + `Docs/benchmark-baseline.md`, launches the headless dsh agent
 (no time limit), then runs all six evaluation suites, saving each report
-before `PathsCleanDirectories` wipes `Reports/`. Results land in
-`/tmp/harness-runs/<run-id>-results.json`.
+before `PathsCleanDirectories` wipes `Reports/`. After the scored suites it
+also runs `TestServer` and records the merged code-coverage line-rate as
+`code_coverage_percent` in the results (starter baseline: 23.81%). Results
+land in `/tmp/harness-runs/<run-id>-results.json`.
 
 Useful flags: `--experiment-baseline-file F` (override the baseline),
 `--experiment-timeout SECS` (re-impose a cap),
