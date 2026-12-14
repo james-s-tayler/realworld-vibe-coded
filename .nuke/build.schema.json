@@ -24,6 +24,9 @@
     "ExecutableTarget": {
       "type": "string",
       "enum": [
+        "Benchmark",
+        "BenchmarkRun",
+        "BenchmarkScore",
         "BuildClient",
         "BuildGenerateApiClient",
         "BuildRoslynMcp",
@@ -156,6 +159,18 @@
         "Bail": {
           "type": "boolean",
           "description": "Stop tests on first test failure"
+        },
+        "BenchmarkNoRecord": {
+          "type": "boolean",
+          "description": "Print the score JSON without recording an iteration"
+        },
+        "BenchmarkResultsFile": {
+          "type": "string",
+          "description": "Results JSON to score (default: the newest run in the workspace base)"
+        },
+        "BenchmarkRunsBase": {
+          "type": "string",
+          "description": "Base directory holding run directories (default: /tmp/harness-runs)"
         },
         "DbContext": {
           "type": "string",

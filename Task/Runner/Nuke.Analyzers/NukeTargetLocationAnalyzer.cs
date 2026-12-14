@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.IO;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -22,6 +22,7 @@ public class NukeTargetLocationAnalyzer : DiagnosticAnalyzer
   private static readonly ImmutableHashSet<string> AllowedFileNames = ImmutableHashSet.Create(
       "Build.cs",
       "Build.ApiClient.cs",
+      "Build.Benchmark.cs",
       "Build.Build.cs",
       "Build.Db.cs",
       "Build.Experiment.cs",

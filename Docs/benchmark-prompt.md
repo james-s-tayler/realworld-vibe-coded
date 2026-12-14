@@ -48,9 +48,9 @@ Inspect the existing experiment, particularly:
 - `CLAUDE.md`
 - `Docs/workflow.md`
 - `scripts/starter-prompt.md`
-- `scripts/run-experiment.sh`
+- `Task/Runner/Nuke/Build.Experiment.cs` (the `RunExperiment` runner)
 - `scripts/parse-results.sh`
-- `scripts/score.sh`
+- `Task/Runner/Nuke/Build.Benchmark.cs` (the `BenchmarkScore` scorer)
 - `iterations.jsonl`
 
 Understand the intended starter state, implementation requirements, architectural constraints, evaluation infrastructure and historical experiment results.
@@ -156,7 +156,7 @@ Commit reusable runner adaptations to the prepared branch.
 Note the existing scoring defects:
 
 - `scripts/parse-results.sh` can incorrectly report success when evaluation reports are missing.
-- `scripts/score.sh` can award failing implementations more than the intended 45-point maximum by including the alignment bonus.
+- `scripts/score.sh` (now the `BenchmarkScore` nuke target) can award failing implementations more than the intended 45-point maximum by including the alignment bonus.
 
 Make minimal corrections to ensure that missing reports, skipped tests, incomplete test execution and unsuccessful suite exit codes cannot produce a valid result.
 

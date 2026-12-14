@@ -16,8 +16,9 @@ This branch (`harness-autoresearch-dsh`) is the benchmark starting point:
 `harness-autoresearch` adapted for dsh on this machine. Everything needed to
 run an episode is inside the repo:
 
-- **Kick off:** `./build.sh RunExperiment` (no arguments needed — the
-  baseline, prompt and scoring defaults all live here).
+- **Kick off:** `./build.sh Benchmark` (no arguments needed — the baseline,
+  prompt and scoring defaults all live here; it runs the experiment via
+  `BenchmarkRun` then scores it via `BenchmarkScore`).
 - **Runbook:** [Docs/benchmark-runbook.md](./Docs/benchmark-runbook.md) —
   prerequisites, live-watch one-liner, scoring, iteration history.
 - **Governing spec:** [Docs/benchmark-prompt.md](./Docs/benchmark-prompt.md)

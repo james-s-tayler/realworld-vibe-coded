@@ -35,17 +35,20 @@ defaults (`PORT_API_HTTP=5100` etc. — mlflow owns 5000, engine-prometheus
 
 ```bash
 cd /run/media/me/big_monster/source/rw-baseline-worktree
-./build.sh RunExperiment
+./build.sh Benchmark
 ```
 
-That single command: exports the frozen starter (`git archive` of HEAD) into
-a fresh independent repo, writes the starter prompt + supplementary
+`Benchmark` chains `BenchmarkRun` (the experiment) and `BenchmarkScore` (the
+scoring). The experiment half: exports the frozen starter (`git archive` of
+HEAD) into a fresh independent repo, writes the starter prompt + supplementary
 instructions + `Docs/benchmark-baseline.md`, launches the headless dsh agent
 (no time limit), then runs all six evaluation suites, saving each report
 before `PathsCleanDirectories` wipes `Reports/`. After the scored suites it
 also runs `TestServer` and records the merged code-coverage line-rate as
 `code_coverage_percent` in the results (starter baseline: 23.81%). Results
-land in `/tmp/harness-runs/<run-id>-results.json`.
+land in `/tmp/harness-runs/<run-id>-results.json`, then `BenchmarkScore`
+scores them (see *Score it* below). To run the experiment without scoring,
+use `./build.sh RunExperiment` (= `BenchmarkRun`).
 
 Useful flags: `--experiment-baseline-file F` (override the baseline),
 `--experiment-timeout SECS` (re-impose a cap),
@@ -65,9 +68,16 @@ The agent's own session can also be attached:
 
 ## Score it
 
+`./build.sh Benchmark` already scores a fresh run. To re-score an existing
+results JSON without re-running the experiment:
+
 ```bash
-./scripts/score.sh --skip-experiment --results-file /tmp/harness-runs/<run-id>-results.json
+./build.sh BenchmarkScore --benchmark-results-file /tmp/harness-runs/<run-id>-results.json
 ```
+
+Add `--benchmark-no-record` to print the score without appending to
+`iterations.jsonl`. With no `--benchmark-results-file` it scores the newest
+`*-results.json` under `/tmp/harness-runs`.
 
 Score = 50 (all six suites green, complete, no skips) + alignment ≤ 30
 (`scripts/alignment-audit.sh`) + time ≤ 20 (`max(0, floor(20*(90-min)/60))`;
@@ -101,7 +111,9 @@ run appends to `iterations.jsonl` — commit it.
 
 ## Where things live
 
-- Runner / parser / scorer / audit: `scripts/`
+- Runner + scorer: `BenchmarkRun`/`RunExperiment` and `BenchmarkScore` nuke
+  targets (`Task/Runner/Nuke/Build.Experiment.cs`, `Build.Benchmark.cs`)
+- Parser + audit: `scripts/parse-results.sh`, `scripts/alignment-audit.sh`
 - Starter prompt (agent-facing): `scripts/starter-prompt-local.md`
 - Governing spec: `Docs/benchmark-prompt.md`
 - Readiness record: `Docs/benchmark-readiness.md`

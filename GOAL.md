@@ -26,15 +26,18 @@ Any passing run (50+) always beats any failing run (max 45).
 ## Fitness Function
 
 ```bash
-# Full experiment (runs agent + tests + audit):
-./scripts/score.sh
+# Full experiment (runs agent + six suites + audit, then scores):
+./build.sh Benchmark
 
 # Alignment audit only (fast, no experiment):
-./scripts/score.sh --audit-only
+./scripts/alignment-audit.sh
 
-# Reuse existing experiment results:
-./scripts/score.sh --skip-experiment --results-file /tmp/harness-runs/run-xxx-results.json
+# Reuse existing experiment results (score without re-running):
+./build.sh BenchmarkScore --benchmark-results-file /tmp/harness-runs/run-xxx-results.json
 ```
+
+The scorer is the `BenchmarkScore` nuke target (`Task/Runner/Nuke/Build.Benchmark.cs`);
+the runner is `BenchmarkRun`/`RunExperiment`. `./build.sh Benchmark` chains both.
 
 ## Principle Alignment Checklist (30 items, 1 pt each)
 
@@ -123,8 +126,8 @@ Audited by `scripts/alignment-audit.sh`. Grouped by source principle:
 1. Read GOAL.md (this file) and iterations.jsonl
 2. Pick the highest-impact pending action from the Action Catalog
 3. Implement ONE change (constraint: one change per iteration)
-4. Run ./scripts/score.sh --audit-only to check alignment impact
-5. If alignment improved: run ./scripts/score.sh for full experiment
+4. Run ./scripts/alignment-audit.sh to check alignment impact
+5. If alignment improved: run ./build.sh Benchmark for a full experiment
 6. Record result in iterations.jsonl
 7. Update action status in this file
 8. Repeat from step 1
