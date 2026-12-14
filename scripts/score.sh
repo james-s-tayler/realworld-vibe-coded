@@ -87,12 +87,18 @@ AGENT_DURATION=$(echo "$RUN_DATA" | jq '.agent_duration_seconds')
 SUITES_OK=$(echo "$RUN_DATA" | jq '[.suite_exit_codes[]] | all(. == 0)')
 
 # Full-suite gate: the score is only ever out of the FULL suite, never a subset.
-# The full E2E count is mechanical: every [Fact]/[Theory] in the twelve
-# E2eTests.Tests.* namespaces declared in Test/e2e/E2eTests. The runner layers
-# all tier overlays so TestE2e always executes this set; a TRX that reports
-# fewer ran a subset and the result is not valid.
+# The full E2E count is mechanical AND frozen: every [Fact]/[Theory] in the
+# starter's Test/e2e/E2eTests, read from the baseline commit, not the agent's
+# tree — so deleting test files cannot shrink the suite the run is scored
+# against. The runner layers all tier overlays so TestE2e always executes the
+# full set; a TRX that reports fewer ran a subset and the result is not valid.
 E2E_TOTAL=$(echo "$TEST_RESULTS" | jq -r '.e2e.total // 0')
-E2E_FULL=$(grep -rh '\[Fact\]\|\[Theory\]' "$REPO_ROOT/Test/e2e/E2eTests" --include='*.cs' 2>/dev/null | wc -l | tr -d ' ')
+STARTER_SHA=$(jq -r '.starter_sha // empty' "$RESULTS_FILE" 2>/dev/null)
+if [[ -n "$STARTER_SHA" ]] && git -C "$REPO_ROOT" cat-file -e "$STARTER_SHA" 2>/dev/null; then
+  E2E_FULL=$(git -C "$REPO_ROOT" grep -h '\[Fact\]\|\[Theory\]' "$STARTER_SHA" -- 'Test/e2e/E2eTests/*.cs' 2>/dev/null | wc -l | tr -d ' ')
+else
+  E2E_FULL=$(grep -rh '\[Fact\]\|\[Theory\]' "$REPO_ROOT/Test/e2e/E2eTests" --include='*.cs' 2>/dev/null | wc -l | tr -d ' ')
+fi
 if [[ "$E2E_FULL" -gt 0 && "$E2E_TOTAL" -lt "$E2E_FULL" ]]; then
   echo "E2E ran $E2E_TOTAL of $E2E_FULL full-suite tests — subset run, not valid." >&2
   ALL_PASSING="false"
