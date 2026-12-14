@@ -283,6 +283,40 @@ place — decisions with materially different semantics are left visible.
    rollback undoes rows but not published events. No entity in the modelled
    flows emits domain events today — recorded as an assumption.
 
+9. **Functional-test fixture: startup-migration conflict on a fresh
+   database — newly discovered defect (framework/environment), pre-existing
+   to this branch.** Evidence: `TestServer` runs Server.UnitTests 162/162
+   and Server.IntegrationTests 7/7 green, while Server.FunctionalTests
+   fails 156/156 at `ApiFixture` initialisation —
+   *"There is already an object named 'Tags' in the database"* thrown from
+   `AppDbContext.Database.MigrateAsync()` (`MiddlewareConfig.cs:113`) during
+   the app's startup migration. Reproduced with a fresh empty `Conduit`
+   database and with no database at all; the database stays at 0 tables
+   after the run; the failure window is ~150 ms. Mechanism (evidence-
+   backed hypothesis): two contexts (`AppDbContext`, `TenantStoreDbContext`)
+   share one assembly (`Server.Infrastructure`) with migrations split across
+   two namespaces; `TenantStoreDbContext` falls back to `DefaultConnection`
+   when `TenantStoreConnection` is unset
+   (`InfrastructureServiceExtensions.cs:27`) — both contexts' `MigrateAsync`
+   run against the same database at startup
+   (`MiddlewareConfig.cs:110-113`, tenant store first); and
+   `TenantStoreDbContextModelSnapshot` exists in two locations (root
+   `Migrations/` and `Data/TenantStoreMigrations/`), so snapshot/lineage
+   resolution is ambiguous. The official migration flow
+   (`Test/Migrations/run-apply-migrations.sh`) applies AppDbContext *first*
+   and the tenant store second — ordering is load-bearing, and the
+   startup order plus assembly-wide migration application produces the
+   `CREATE TABLE Tags` conflict. Pre-existing to this branch: the branch's
+   diff over `App/Server/` is zero lines (`git diff <base>..HEAD --
+   App/Server/`). Fix options (startup order, a dedicated tenant-store
+   database, snapshot de-duplication) are materially different semantics —
+   left visible for human review, per the task plan's handling rules.
+   Environment notes for running `TestServer` on this host: docker-socket
+   access via the rootless podman socket (`DOCKER_HOST=unix:///run/user/1000/podman/podman.sock`),
+   `~/.dotnet/tools` on PATH (liquid), and a .NET 9 runtime for the liquid
+   report tool (the host has 10 — report generation exits 150; the test
+   results themselves are in the trx logs).
+
 No formal specification defect was found: every control rejects for the
 reason the property predicts, and no invariant had to be weakened to make a
 world pass.
