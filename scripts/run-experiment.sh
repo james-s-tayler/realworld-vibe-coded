@@ -64,7 +64,7 @@ TIMEOUT=0
 WORKSPACE_BASE="/tmp/harness-runs"
 STARTER_SHA=""
 PROMPT_FILE="$SCRIPT_DIR/starter-prompt-local.md"
-BASELINE_FILE=""
+BASELINE_FILE="$SCRIPT_DIR/../Docs/benchmark-baseline.md"  # override with --baseline-file
 
 # Parse args
 while [[ $# -gt 0 ]]; do
