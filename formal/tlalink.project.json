@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "analysis-project",
+  "annotation_version": 4,
+  "id": "conduit-tlaplus",
+  "tools": {
+    "jar": {
+      "path": "/opt/tlalink/.tools/tla/v1.8.0/tla2tools.jar",
+      "sha256": "D15655EEAFF4B3F7B3D65C46B838BC0F35D131B2EF4B1E473689B62C98D4726F"
+    }
+  },
+  "compiler": {
+    "target_framework": "net10.0",
+    "language_version": "14",
+    "nullable": "enable",
+    "checked": false,
+    "allow_unsafe": true,
+    "references": []
+  },
+  "requirements": "verification/requirements.json",
+  "review_directory": "verification/reviews",
+  "result_store": "/evidence/tlc-store",
+  "components": [
+    "component.json"
+  ],
+  "scenarios": [
+    {
+      "id": "smoke",
+      "components": [
+        "smoke"
+      ]
+    }
+  ]
+}

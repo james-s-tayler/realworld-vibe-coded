@@ -1,0 +1,15 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "smoke",
+  "stages": [
+    { "id": "smoke-model", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "Smoke.cfg" },
+    { "id": "smoke-control", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeControl.cfg" },
+    { "id": "smoke-witnesses", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeLiveness.cfg" }
+  ],
+  "check_obligations": [
+    { "id": "smoke-safety", "kind": "safety", "scenario": "smoke", "requirements": ["smoke-model"] },
+    { "id": "smoke-progress", "kind": "progress", "scenario": "smoke", "requirements": ["smoke-witnesses"] }
+  ],
+  "obligations": []
+}

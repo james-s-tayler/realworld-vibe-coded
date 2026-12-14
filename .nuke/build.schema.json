@@ -84,7 +84,9 @@
         "TestServerPostmanArticlesEmpty",
         "TestServerPostmanAuth",
         "TestServerPostmanFeedAndArticles",
-        "TestServerPostmanProfiles"
+        "TestServerPostmanProfiles",
+        "TestTlaPlus",
+        "TestTlaPlusAcceptance"
       ]
     },
     "Verbosity": {
@@ -185,6 +187,10 @@
         "SkipPublish": {
           "type": "boolean",
           "description": "Toggle special behavior for CI environment"
+        },
+        "TlaScenario": {
+          "type": "string",
+          "description": "Optional: verify a single scenario (default: all declared scenarios)"
         }
       }
     },

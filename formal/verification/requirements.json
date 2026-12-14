@@ -1,0 +1,30 @@
+{
+  "schema_version": 4,
+  "kind": "acceptance-policy",
+  "project": "conduit-tlaplus",
+  "requirements": [
+    {
+      "id": "smoke-model",
+      "scenario": "smoke",
+      "stage": "smoke-model",
+      "expected": "passed",
+      "config_sha256": "255b4876da9b1b54a52a928f1c56ee8c87268d766c8b85ad9a152b75ba1647ab"
+    },
+    {
+      "id": "smoke-control",
+      "scenario": "smoke",
+      "stage": "smoke-control",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommitOnFailure is violated.",
+      "config_sha256": "f5f6fe05a3b3addb5ee949d18c32ee770cf226793f1e4305773a17951dda1b82"
+    },
+    {
+      "id": "smoke-witnesses",
+      "scenario": "smoke",
+      "stage": "smoke-witnesses",
+      "expected": "passed",
+      "config_sha256": "a241c127f4c5e34bff36e514dccaf95bbd1956ee259efbaa6dd3965ab7d8675f"
+    }
+  ]
+}
