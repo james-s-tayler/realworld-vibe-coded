@@ -38,6 +38,16 @@ public partial class Build
       .Description("Run one RealWorld benchmark experiment: export the frozen starter, launch the dsh headless agent, run the six evaluation suites, parse and score")
       .Executes(() =>
       {
+        // Host port overrides: this machine runs mlflow on 5000 and
+        // engine-prometheus on 9090; the benchmark stacks shift to
+        // 5100/5101/9190. PORT_SQL stays 1433 (the backend test connection
+        // string hard-codes it). Operator-set values win. Without these the
+        // suite stacks collide with mlflow (BuildGenerateApiClient died with
+        // "address already in use" on :5000 in run-20261214-053956).
+        Environment.SetEnvironmentVariable("PORT_API_HTTP", Environment.GetEnvironmentVariable("PORT_API_HTTP") ?? "5100");
+        Environment.SetEnvironmentVariable("PORT_API_HTTPS", Environment.GetEnvironmentVariable("PORT_API_HTTPS") ?? "5101");
+        Environment.SetEnvironmentVariable("PORT_PROMETHEUS", Environment.GetEnvironmentVariable("PORT_PROMETHEUS") ?? "9190");
+
         var runId = $"run-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Environment.ProcessId}";
         var workspaceBase = ExperimentWorkspaceBase is null
             ? (AbsolutePath)"/tmp/harness-runs"
