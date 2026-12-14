@@ -1,0 +1,563 @@
+----------------------------- MODULE RequestPipeline -----------------------------
+(***
+ Conduit MediatR request pipeline — formal model of the pipeline COMPOSITION:
+ Server.Web/Configurations/MediatrConfigs.cs (registration order), the four
+ pipeline behaviors (Server.SharedKernel/MediatR/) and the response path
+ (Server.Infrastructure/ResultExtensions.cs, Server.Web/
+ Infrastructure/GlobalExceptionHandler.cs).
+
+ The registered order (first-registered = outermost; MediatR reverses the
+ DI registration order, so the runtime nesting is):
+
+   TracingBehavior -> LoggingBehavior -> TransactionBehavior
+     -> ExceptionHandlingBehavior -> RequestHandler
+
+ for every concrete request type (closed-generic registrations). Commands
+ enter the transaction protocol (TransactionProtocol.tla owns the
+ transaction's internal lifecycle — this module reuses its settled-outcome
+ vocabulary, not its internals); queries bypass TransactionBehavior's
+ transaction creation.
+
+ Contract under test:
+
+   * The four behaviors wrap every request in the intended order; none may
+     be silently bypassed.
+   * Handler exceptions are converted to Results by ExceptionHandlingBehavior
+     (inside TransactionBehavior): duplicate-key/concurrency -> Conflict,
+     Timeout -> Unavailable, everything else (including
+     OperationCanceledException and transient database exceptions) ->
+     CriticalError. The execution strategy therefore observes normal
+     completion for handler exceptions.
+   * Exceptions from transaction infrastructure (begin/commit/rollback/
+     disposal) occur OUTSIDE ExceptionHandlingBehavior's reach: they escape
+     the pipeline and GlobalExceptionHandler answers 500.
+   * The Result propagates through the behaviors unchanged; the HTTP
+     response corresponds to the final application outcome; a successful
+     command response never precedes confirmed transaction success. A
+     committed command does not necessarily imply the client received the
+     response.
+
+ Refinement notes:
+   * TransactionBehavior's command-vs-query decision is the runtime check
+     `request is not ICommand<T>`; queries pass straight through.
+   * Tracing/Logging observe and propagate; they carry no decision. Their
+     modelled content is their presence in the chain (the ordering and
+     bypass properties).
+   * The ResultStatus -> HTTP mapping is deterministic; only the
+     success/error class split is modelled here (the interaction with the
+     protocol), the full mapping belongs to parameterised tests.
+   * Retries are TransactionProtocol's subject; the pipeline sees
+     ExecuteInTransactionAsync's settled outcome.
+
+ Mutation knobs (constants) — each defect setting is a regression fixture:
+   ReorderEntryOrder        TRUE = ExceptionHandling registered before
+                            Transaction (the entry order differs;
+                            PipelineOrdering must catch it).
+   SkipLogging              TRUE = Logging not entered (presence violation;
+                            RequiredBehaviorsCannotBeBypassed must catch it).
+   QueryOpensTransaction    TRUE = queries open a command transaction
+                            (QueryDoesNotOpenOwnedTransaction must catch it).
+   QueryHandlerWrites       TRUE = query handlers write durable effects —
+                            the framework does NOT make queries read-only
+                            (QueryDoesNotWrite must catch it; this is the
+                            assumption-audit knob: the guarantee only holds
+                            while query handlers stay read-only by
+                            convention).
+   MapExceptionToSuccess    TRUE = a handler exception maps to a successful
+                            Result (ExceptionMappingCorrectness must catch it).
+   ResultDrift              TRUE = a Critical result propagates as
+                            Unavailable — the result's meaning changes on
+                            the way out (ResultPropagation must catch it).
+   PrematureResponse        TRUE = a successful command response is sent
+                            before commit confirmation (NoPrematureSuccess-
+                            Response must catch it).
+   ExceptionHandlingOutermost TRUE = transaction-infrastructure exceptions
+                            are caught and converted instead of escaping
+                            (InfraExceptionsEscape must catch it — the
+                            routing contract of the current registration).
+
+ Assumptions (liveness spec only):
+   A1 WF_vars(PipelineProgress) — the pipeline does not stall between
+      behaviors: entry, handler outcomes, exits, the transaction decision
+      and the response always eventually act.
+   Environment failures (infrastructure exceptions, response transmission
+   loss) carry no fairness — they may be postponed forever (the happy path).
+
+ Property inventory (stable ids; formal/verification/requirements.json):
+   SAFETY   TypeOK
+            RequiredBehaviorsCannotBeBypassed  all four behaviors entered
+            PipelineOrdering                   the intended entry order
+            QueryDoesNotOpenOwnedTransaction   queries open no command transaction
+            QueryDoesNotWrite                  queries produce no durable mutation
+                                               (under the read-only assumption)
+            ExceptionMappingCorrectness        handler exceptions map to the
+                                               defined unsuccessful statuses
+            HandlerExceptionsConverted         handler exceptions are always
+                                               converted (order-robust)
+            InfraExceptionsEscape              infrastructure exceptions escape
+                                               the pipeline (current routing)
+            ResultPropagation                  the result's meaning cannot change
+                                               in propagation
+            ResponseConsistency                the response corresponds to the
+                                               final outcome
+            NoPrematureSuccessResponse         a successful command response
+                                               follows confirmed commit
+   PROGRESS SettlesPipeline
+   WITNESS  WitnessQueryCompleted, WitnessCommittedSuccessResponse,
+            WitnessCommittedWithoutResponse, WitnessEscapedError
+   CONTROLS (each expected-rejected, diagnostic pinned in
+             formal/verification/requirements.json)
+            PipelineControlOrder.cfg           ReorderEntryOrder TRUE
+                                               -> PipelineOrdering
+            PipelineControlSkip.cfg            SkipLogging TRUE
+                                               -> RequiredBehaviorsCannotBeBypassed
+            PipelineControlQueryTx.cfg         QueryOpensTransaction TRUE
+                                               -> QueryDoesNotOpenOwnedTransaction
+            PipelineControlQueryWrite.cfg      QueryHandlerWrites TRUE
+                                               -> QueryDoesNotWrite
+            PipelineControlMapToSuccess.cfg    MapExceptionToSuccess TRUE
+                                               -> ExceptionMappingCorrectness
+            PipelineControlDrift.cfg           ResultDrift TRUE
+                                               -> ResultPropagation
+            PipelineControlPremature.cfg       PrematureResponse TRUE
+                                               -> NoPrematureSuccessResponse
+            PipelineControlRouting.cfg         ExceptionHandlingOutermost TRUE
+                                               -> InfraExceptionsEscape
+ ***)
+
+EXTENDS Integers, FiniteSets, TLC, ResultVocab, Sequences
+
+CONSTANTS
+    ReorderEntryOrder,          \* TRUE: ExceptionHandling entered before Transaction.
+    SkipLogging,                \* TRUE: Logging is not entered.
+    QueryOpensTransaction,      \* TRUE: queries open a command transaction.
+    QueryHandlerWrites,         \* TRUE: query handlers write durable effects.
+    MapExceptionToSuccess,      \* TRUE: handler exceptions map to success.
+    ResultDrift,                \* TRUE: a Critical result propagates as Unavailable.
+    PrematureResponse,          \* TRUE: success response before commit confirmation.
+    ExceptionHandlingOutermost  \* TRUE: infra exceptions converted, not escaping.
+
+VARIABLES
+    reqKind,            \* "None"|"Command"|"Query"
+    pos,                \* "Idle"|"Tracing"|"Logging"|"Transaction"|"ExceptionHandling"|"Handler"|"PipelineDone"|"Escaped"|"Responded"
+    entered,            \* the entry sequence (behaviors, in entry order)
+    resultRecorded,     \* the Result recorded at the handler/exception point
+    resultPropagated,   \* the Result as it propagates out of the pipeline
+    converted,          \* an exception was converted to a Result (ExceptionHandlingBehavior)
+    escaped,            \* an exception escaped the pipeline (infrastructure)
+    infraFailed,        \* transaction infrastructure raised an exception
+    handlerException,   \* the handler raised an exception (mapped or unmapped)
+    txOpened,           \* a command transaction was opened for this request
+    txOutcome,          \* "None"|"Pending"|"Committed"|"RolledBack"|"Escaped"
+    responseSent,       \* "None"|"Success"|"Error"
+    queryWrites         \* durable effects produced during a query
+
+vars == <<reqKind, pos, entered, resultRecorded, resultPropagated, converted,
+         escaped, infraFailed, handlerException, txOpened, txOutcome,
+         responseSent, queryWrites>>
+
+Behaviors == {"Tracing", "Logging", "Transaction", "ExceptionHandling", "Handler"}
+(* The entry chain is one-way; the return path unwinds through distinct
+   Ret positions, so a behavior can never be re-entered. *)
+Positions == {"Idle", "Tracing", "Logging", "Transaction", "ExceptionHandling",
+              "Handler", "RetExceptionHandling", "RetTransaction", "RetLogging",
+              "RetTracing", "PipelineDone", "Escaped", "Responded"}
+RequestKinds == {"None", "Command", "Query"}
+TxOutcomes == {"None", "Pending", "Committed", "RolledBack", "Escaped"}
+
+(* The set of behaviors entered so far (sequence membership is not a
+   set-membership check in TLA+ — project the entries). *)
+EnteredElements == {entered[i] : i \in DOMAIN entered}
+
+(* The intended entry order, position by position (1-based, TLA+ Seq). *)
+RequiredBehavior(i) ==
+    CASE i = 1 -> "Tracing"
+      [] i = 2 -> "Logging"
+      [] i = 3 -> "Transaction"
+      [] i = 4 -> "ExceptionHandling"
+      [] i = 5 -> "Handler"
+
+Init ==
+    /\ reqKind = "None"
+    /\ pos = "Idle"
+    /\ entered = <<>>
+    /\ resultRecorded = "Pending"
+    /\ resultPropagated = "Pending"
+    /\ converted = FALSE
+    /\ escaped = FALSE
+    /\ infraFailed = FALSE
+    /\ handlerException = FALSE
+    /\ txOpened = FALSE
+    /\ txOutcome = "None"
+    /\ responseSent = "None"
+    /\ queryWrites = {}
+
+(* -----------------------------------------------------------------------
+   Request entry. The kind is the environment's choice; both kinds enter
+   the same behavior chain (all four are registered for commands AND
+   queries — MediatrConfigs reflects over ICommand<> and IQuery<> alike).
+   ----------------------------------------------------------------------- *)
+SendRequest(kind) ==
+    /\ reqKind = "None"
+    /\ reqKind' = kind
+    /\ pos' = "Tracing"
+    /\ entered' = << "Tracing" >>
+    /\ UNCHANGED <<resultRecorded, resultPropagated, converted, escaped,
+                   infraFailed, handlerException, txOpened, txOutcome,
+                   responseSent, queryWrites>>
+
+SendCommandRequest == SendRequest("Command")
+SendQueryRequest == SendRequest("Query")
+
+(* Behavior entry. The entry order is fixed by the guards; SkipLogging is
+   the bypass mutant, ReorderEntryOrder the registration-swap mutant. *)
+EnterLogging ==
+    /\ ~SkipLogging
+    /\ pos = "Tracing"
+    /\ pos' = "Logging"
+    /\ entered' = Append(entered, "Logging")
+    /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
+
+(* The transaction boundary. Commands: the transaction opens (txOutcome
+   Pending). Queries: pass-through — unless the QueryOpensTransaction
+   mutant. With SkipLogging the chain arrives here straight from Tracing. *)
+EnterTransaction ==
+    /\ pos = "Logging" \/ (SkipLogging /\ pos = "Tracing")
+    /\ pos' = "Transaction"
+    /\ entered' = Append(entered, "Transaction")
+    /\ txOpened' = IF reqKind = "Query" THEN QueryOpensTransaction ELSE TRUE
+    /\ txOutcome' = IF reqKind = "Command" THEN "Pending" ELSE "None"
+    /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, responseSent,
+                   queryWrites>>
+
+EnterExceptionHandling ==
+    /\ (ReorderEntryOrder /\ pos = "Logging") \/ (~ReorderEntryOrder /\ pos = "Transaction")
+    /\ pos' = "ExceptionHandling"
+    /\ entered' = Append(entered, "ExceptionHandling")
+    /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
+
+InvokeHandler ==
+    /\ pos = "ExceptionHandling"
+    /\ pos' = "Handler"
+    /\ entered' = Append(entered, "Handler")
+    /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
+
+(* -----------------------------------------------------------------------
+   Handler outcomes (inside ExceptionHandlingBehavior's reach).
+   ----------------------------------------------------------------------- *)
+HandlerReturnsResult(res) ==
+    /\ pos = "Handler"
+    /\ resultRecorded = "Pending"
+    /\ resultRecorded' = res
+    /\ UNCHANGED <<reqKind, pos, entered, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
+
+HandlerSucceeds == HandlerReturnsResult("Success")
+HandlerFails == HandlerReturnsResult("Failure")
+
+(* Handler exception -> ExceptionHandlingBehavior's classification. All
+   three mapped outcomes are UNSUCCESSFUL Results — with the
+   MapExceptionToSuccess mutant they are not, and ExceptionMappingCorrectness
+   must catch it. OperationCanceledException and transient database
+   exceptions land in the generic catch (Critical) — there is no special
+   cancellation mapping. *)
+HandlerThrows(mapped) ==
+    /\ pos = "Handler"
+    /\ resultRecorded = "Pending"
+    /\ handlerException' = TRUE
+    /\ converted' = TRUE
+    /\ resultRecorded' = IF MapExceptionToSuccess THEN "Success" ELSE mapped
+    /\ UNCHANGED <<reqKind, pos, entered, resultPropagated, escaped,
+                   infraFailed, txOpened, txOutcome, responseSent, queryWrites>>
+
+HandlerThrowsConflict == HandlerThrows("Conflict")
+HandlerThrowsUnavailable == HandlerThrows("Unavailable")
+HandlerThrowsCritical == HandlerThrows("Critical")
+
+(* The assumption-audit knob: query handlers writing durable effects. The
+   framework does not prevent it — a query runs without a transaction, so
+   the writes auto-commit immediately. QueryDoesNotWrite holds only while
+   the read-only convention holds. *)
+QueryHandlerWrite ==
+    /\ reqKind = "Query"
+    /\ pos = "Handler"
+    /\ QueryHandlerWrites
+    /\ queryWrites' = queryWrites \cup {"w1"}
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent>>
+
+(* -----------------------------------------------------------------------
+   The way out: return path + the transaction decision.
+   ----------------------------------------------------------------------- *)
+HandlerDone ==
+    /\ pos = "Handler"
+    /\ resultRecorded # "Pending"
+    /\ pos' = IF ReorderEntryOrder THEN "RetTransaction" ELSE "RetExceptionHandling"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+ExitExceptionHandling ==
+    /\ pos = "RetExceptionHandling"
+    /\ pos' = IF ReorderEntryOrder THEN "RetLogging" ELSE "RetTransaction"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+(* The transaction decision (TransactionBehavior/UnitOfWork's commit-iff-
+   IsSuccess rule): a successful Result commits, an unsuccessful one rolls
+   back. Queries (and the QueryOpensTransaction mutant's query transaction)
+   skip the decision. The confirmed outcome is the commit's; ambiguity and
+   infrastructure failure are TransactionProtocol's and the escape routing's
+   subject respectively. *)
+DecideTransaction ==
+    /\ pos = "RetTransaction"
+    /\ reqKind = "Command"
+    /\ resultRecorded # "Pending"
+    /\ txOutcome = "Pending"
+    /\ txOutcome' = IF IsSuccess(resultRecorded) THEN "Committed" ELSE "RolledBack"
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, responseSent, queryWrites>>
+
+ExitFromTransaction ==
+    /\ pos = "RetTransaction"
+    /\ (reqKind = "Query" \/ txOutcome # "Pending")
+    /\ pos' = IF SkipLogging THEN "RetTracing"
+              ELSE IF ReorderEntryOrder THEN "RetExceptionHandling"
+              ELSE "RetLogging"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+ExitLogging ==
+    /\ pos = "RetLogging"
+    /\ pos' = "RetTracing"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+(* The result's propagation: unchanged on the way out — unless the
+   ResultDrift mutant re-states a Critical result as Unavailable. *)
+ExitTracing ==
+    /\ pos = "RetTracing"
+    /\ pos' = "PipelineDone"
+    /\ resultPropagated' =
+        IF ResultDrift /\ resultRecorded = "Critical" THEN "Unavailable"
+        ELSE resultRecorded
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, converted, escaped,
+                   infraFailed, handlerException, txOpened, txOutcome,
+                   responseSent, queryWrites>>
+
+(* -----------------------------------------------------------------------
+   Transaction-infrastructure exceptions (begin/commit/rollback/disposal):
+   OUTSIDE ExceptionHandlingBehavior's reach in the current registration —
+   they escape the pipeline (GlobalExceptionHandler -> 500). With the
+   ExceptionHandlingOutermost mutant they are caught and converted instead.
+   ----------------------------------------------------------------------- *)
+InfraExceptionAt(kind) ==
+    /\ infraFailed = FALSE
+    /\ (kind = "begin" /\ pos = "Transaction" /\ resultRecorded = "Pending")
+       \/ (kind = "commit" /\ pos = "RetTransaction" /\ resultRecorded # "Pending"
+           /\ IsSuccess(resultRecorded))
+       \/ (kind = "rollback" /\ pos = "RetTransaction" /\ resultRecorded # "Pending"
+           /\ ~IsSuccess(resultRecorded))
+    /\ infraFailed' = TRUE
+    /\ IF ExceptionHandlingOutermost
+       THEN /\ converted' = TRUE
+            /\ resultRecorded' = "Critical"
+            /\ UNCHANGED <<escaped, pos, txOutcome>>
+       ELSE /\ escaped' = TRUE
+            /\ pos' = "Escaped"
+            /\ txOutcome' = "Escaped"
+            /\ UNCHANGED <<converted, resultRecorded>>
+    /\ UNCHANGED <<reqKind, entered, resultPropagated, handlerException,
+                   txOpened, responseSent, queryWrites>>
+
+BeginInfraFails == InfraExceptionAt("begin")
+CommitInfraFails == InfraExceptionAt("commit")
+RollbackInfraFails == InfraExceptionAt("rollback")
+
+(* -----------------------------------------------------------------------
+   The response path.
+   ----------------------------------------------------------------------- *)
+SendResponse ==
+    /\ pos = "PipelineDone"
+    /\ responseSent' = ResponseClassOf(resultPropagated)
+    /\ pos' = "Responded"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, queryWrites>>
+
+(* The transmission-loss environment action: the request completed and the
+   durable outcome is settled, but the client never received the response.
+   A committed command does not necessarily imply a delivered response. *)
+ResponseTransmissionFails ==
+    /\ pos = "PipelineDone"
+    /\ IsSuccess(resultPropagated)
+    /\ pos' = "Responded"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+(* The premature-success mutant: a successful command response leaves
+   before the commit decision. *)
+PrematureSuccessResponse ==
+    /\ PrematureResponse
+    /\ pos = "RetTransaction"
+    /\ reqKind = "Command"
+    /\ IsSuccess(resultRecorded)
+    /\ txOutcome = "Pending"
+    /\ responseSent' = "Success"
+    /\ resultPropagated' = resultRecorded
+    /\ pos' = "Responded"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, converted, escaped,
+                   infraFailed, handlerException, txOpened, txOutcome,
+                   queryWrites>>
+
+(* The escape response: GlobalExceptionHandler answers 500. *)
+SendEscapeResponse ==
+    /\ pos = "Escaped"
+    /\ responseSent' = "Error"
+    /\ pos' = "Responded"
+    /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, queryWrites>>
+
+Next ==
+    SendCommandRequest \/ SendQueryRequest
+    \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
+    \/ HandlerSucceeds \/ HandlerFails
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ QueryHandlerWrite
+    \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
+    \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
+    \/ BeginInfraFails \/ CommitInfraFails \/ RollbackInfraFails
+    \/ SendResponse \/ ResponseTransmissionFails \/ PrematureSuccessResponse
+    \/ SendEscapeResponse
+
+Spec == Init /\ [][Next]_vars
+
+(* -----------------------------------------------------------------------
+   Fairness/assumption set (A1, module header). Environment failures carry
+   no fairness: they may be postponed forever (the happy path).
+   ----------------------------------------------------------------------- *)
+PipelineProgress ==
+    SendCommandRequest \/ SendQueryRequest
+    \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
+    \/ HandlerSucceeds \/ HandlerFails
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
+    \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
+    \/ SendResponse \/ SendEscapeResponse
+
+Liveness ==
+    Spec
+    /\ WF_vars(PipelineProgress)   \* A1
+
+(* -----------------------------------------------------------------------
+   SAFETY.
+   ----------------------------------------------------------------------- *)
+TypeOK ==
+    /\ reqKind \in RequestKinds
+    /\ pos \in Positions
+    /\ entered \in Seq(Behaviors)
+    /\ Len(entered) <= 5
+    /\ resultRecorded \in Results
+    /\ resultPropagated \in Results
+    /\ converted \in BOOLEAN
+    /\ escaped \in BOOLEAN
+    /\ infraFailed \in BOOLEAN
+    /\ handlerException \in BOOLEAN
+    /\ txOpened \in BOOLEAN
+    /\ txOutcome \in TxOutcomes
+    /\ responseSent \in ResponseClasses
+    /\ queryWrites \subseteq {"w1"}
+
+(* All four required behaviors were entered once the handler ran. *)
+RequiredBehaviorsCannotBeBypassed ==
+    "Handler" \in EnteredElements
+        => {"Tracing", "Logging", "Transaction", "ExceptionHandling"} \subseteq EnteredElements
+
+(* The intended entry order, position by position. *)
+PipelineOrdering ==
+    \A i \in 1..Len(entered) : entered[i] = RequiredBehavior(i)
+
+(* Queries open no command transaction through the framework. *)
+QueryDoesNotOpenOwnedTransaction ==
+    reqKind = "Query" => ~txOpened
+
+(* Queries produce no durable mutation — under the read-only convention
+   (the assumption-audit knob QueryHandlerWrites breaks it: the framework
+   offers no enforcement). *)
+QueryDoesNotWrite ==
+    reqKind = "Query" => queryWrites = {}
+
+(* Handler exceptions map to the defined unsuccessful statuses. *)
+ExceptionMappingCorrectness ==
+    converted => resultRecorded \in MappedExceptionResults
+
+(* Handler exceptions are always converted — robust across the two
+   registration orders (ExceptionHandling wraps the handler region in both). *)
+HandlerExceptionsConverted ==
+    handlerException => converted
+
+(* Transaction-infrastructure exceptions escape the pipeline (the routing
+   contract of the current registration — ExceptionHandlingBehavior sits
+   inside TransactionBehavior). *)
+InfraExceptionsEscape ==
+    infraFailed => escaped
+
+(* The Result's meaning cannot change in propagation. *)
+ResultPropagation ==
+    responseSent # "None" /\ ~escaped => resultPropagated = resultRecorded
+
+(* The response corresponds to the final application outcome. *)
+ResponseConsistency ==
+    /\ (responseSent = "Success" => IsSuccess(resultRecorded))
+    /\ (responseSent = "Error" => ~IsSuccess(resultRecorded) \/ escaped)
+
+(* A successful command response follows confirmed transaction success. *)
+NoPrematureSuccessResponse ==
+    responseSent = "Success" => reqKind = "Query" \/ txOutcome = "Committed"
+
+(* -----------------------------------------------------------------------
+   PROGRESS.
+   ----------------------------------------------------------------------- *)
+SettlesPipeline ==
+    [](pos # "Responded" => <> (pos = "Responded"))
+
+(* -----------------------------------------------------------------------
+   WITNESSES (vacuity/reachability), settle-style escapes: each governed
+   situation actually arises, or the run eventually settles into a regime
+   where it can no longer arise. Responded is terminal, so a settled
+   state without the witnessed outcome is absorbing.
+   ----------------------------------------------------------------------- *)
+WitnessQueryCompleted ==
+    <>(reqKind = "Query" /\ pos = "Responded") \/ <>[](reqKind # "Query")
+
+WitnessCommittedSuccessResponse ==
+    <>(txOutcome = "Committed" /\ responseSent = "Success")
+    \/ <>[](pos = "Responded"
+        /\ ~(txOutcome = "Committed" /\ responseSent = "Success"))
+
+WitnessCommittedWithoutResponse ==
+    <>(txOutcome = "Committed" /\ pos = "Responded" /\ responseSent = "None")
+    \/ <>[](pos = "Responded"
+        /\ ~(txOutcome = "Committed" /\ responseSent = "None"))
+
+WitnessEscapedError ==
+    <>(pos = "Responded" /\ responseSent = "Error" /\ escaped)
+    \/ <>[](pos = "Responded"
+        /\ ~(responseSent = "Error" /\ escaped))
+
+=============================================================================

@@ -1,0 +1,22 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "pipeline",
+  "stages": [
+    { "id": "pipeline-model", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "RequestPipeline.cfg" },
+    { "id": "pipeline-witnesses", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "RequestPipelineLiveness.cfg" },
+    { "id": "pipeline-control-order", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlOrder.cfg" },
+    { "id": "pipeline-control-skip", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlSkip.cfg" },
+    { "id": "pipeline-control-query-tx", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlQueryTx.cfg" },
+    { "id": "pipeline-control-query-write", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlQueryWrite.cfg" },
+    { "id": "pipeline-control-map-to-success", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlMapToSuccess.cfg" },
+    { "id": "pipeline-control-drift", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlDrift.cfg" },
+    { "id": "pipeline-control-premature", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlPremature.cfg" },
+    { "id": "pipeline-control-routing", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineControlRouting.cfg" }
+  ],
+  "check_obligations": [
+    { "id": "pipeline-safety", "kind": "safety", "scenario": "pipeline", "requirements": ["pipeline-model"] },
+    { "id": "pipeline-progress", "kind": "progress", "scenario": "pipeline", "requirements": ["pipeline-witnesses"] }
+  ],
+  "obligations": []
+}

@@ -22,7 +22,8 @@
   "result_store": "/evidence/tlc-store",
   "components": [
     "component.json",
-    "component-transaction.json"
+    "component-transaction.json",
+    "component-pipeline.json"
   ],
   "scenarios": [
     {
@@ -35,6 +36,12 @@
       "id": "transaction",
       "components": [
         "transaction"
+      ]
+    },
+    {
+      "id": "pipeline",
+      "components": [
+        "pipeline"
       ]
     }
   ]

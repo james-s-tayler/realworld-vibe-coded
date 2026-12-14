@@ -161,7 +161,7 @@
                                               (witness spec) -> WitnessAttempted
  ***)
 
-EXTENDS Integers, FiniteSets, TLC
+EXTENDS Integers, FiniteSets, TLC, ResultVocab
 
 CONSTANTS
     CommitRequiresSuccess,      \* TRUE: the commit path requires handler success.
@@ -197,17 +197,15 @@ vars == <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
 
 TxStates == {"Idle", "Opening", "Open", "Handler", "Deciding", "Committing",
              "RollingBack", "Disposing", "AttemptDone"}
-Results == {"Pending", "Success", "Failure", "Conflict", "Unavailable", "Critical"}
 Outcomes == {"None", "Committed", "RolledBack", "Ambiguous"}
 SettledOutcomes == {"None", "Committed", "RolledBack"}
 AttemptNums == 1..3
 
-(* The framework's success rule: Result.IsSuccess = Status \in {Ok, Created,
-   NoContent}. Handler outcomes map to statuses: Success -> Ok (success);
+(* The framework's success rule (Result.IsSuccess) and the Results set
+   come from ResultVocab — the shared vocabulary: Success -> Ok;
    Failure, Conflict, Unavailable, Critical -> unsuccessful Results. *)
-IsSuccess(res) == res = "Success"
 
-Init ==
+Init == 
     /\ attemptNo = 0
     /\ txState = "Idle"
     /\ handlerResult = "Pending"

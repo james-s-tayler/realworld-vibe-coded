@@ -118,6 +118,92 @@
       "stage": "transaction-witnesses",
       "expected": "passed",
       "config_sha256": "ebabc75d1aa70400f2875c32132192fcc5814351ad77ab18661161c3bdf4cb34"
+    },
+    {
+      "id": "pipeline-model",
+      "scenario": "pipeline",
+      "stage": "pipeline-model",
+      "expected": "passed",
+      "config_sha256": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16"
+    },
+    {
+      "id": "pipeline-witnesses",
+      "scenario": "pipeline",
+      "stage": "pipeline-witnesses",
+      "expected": "passed",
+      "config_sha256": "e3764b87bc52d4f58c8eb3c0cf72e774a4f0304f28ec1715537bb38790f3f856"
+    },
+    {
+      "id": "pipeline-control-order",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-order",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant PipelineOrdering is violated.",
+      "config_sha256": "862b9cc1fb30aac6313fc039a5db65a1f2e0356a7038216209932692efa3400b"
+    },
+    {
+      "id": "pipeline-control-skip",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-skip",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant PipelineOrdering is violated.",
+      "config_sha256": "f103edf91dcada3b302ae35216eaa690e35cb09c90533bafe45c04440108e158"
+    },
+    {
+      "id": "pipeline-control-query-tx",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-query-tx",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant QueryDoesNotOpenOwnedTransaction is violated.",
+      "config_sha256": "c173c7c630b2cb88ee5da097bb6d2989232b1b9bc2f43a46c196999de5434cba"
+    },
+    {
+      "id": "pipeline-control-query-write",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-query-write",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant QueryDoesNotWrite is violated.",
+      "config_sha256": "7611ebaf089aa4afbdcfe1f3c07d05bafa20a1722aa782ead27e211dcf033042"
+    },
+    {
+      "id": "pipeline-control-map-to-success",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-map-to-success",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant ExceptionMappingCorrectness is violated.",
+      "config_sha256": "f127a9c3b3a89fdf4d5663f60c3d329ad902ac229a319b50898b4d7946365682"
+    },
+    {
+      "id": "pipeline-control-drift",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-drift",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant ResultPropagation is violated.",
+      "config_sha256": "24d343a60989ff0d32a22a71cef3366afbec9bbfe4fe725769051587d84d983b"
+    },
+    {
+      "id": "pipeline-control-premature",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-premature",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoPrematureSuccessResponse is violated.",
+      "config_sha256": "286da72989c194ada6cf8ada7746fead05882674db2cc046abc348ba3e944f61"
+    },
+    {
+      "id": "pipeline-control-routing",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-routing",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant InfraExceptionsEscape is violated.",
+      "config_sha256": "9edab8b3b0f609ba51d299ce34b3e93f505af8e54c72f3e4d8dcf492e2f8175c"
     }
   ]
 }
