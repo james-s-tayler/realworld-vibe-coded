@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -190,6 +190,25 @@ public partial class Build
         suiteExitCodes["TestE2e"] = ExperimentRunSuite(workspace, "TestE2e", (AbsolutePath)(runDir + "-suite-TestE2e.log"));
         Log.Information("  TestE2e: exit {Exit}", suiteExitCodes["TestE2e"]);
 
+        // --- Code coverage (TestServer: xUnit + coverlet + ReportGenerator) -----
+        // Not one of the six scored suites, but the benchmark's coverage record:
+        // run it after the scored suites so its Reports/ output cannot overwrite
+        // a saved newman report, and capture the line-rate from the generated
+        // coverage summary into results.json.
+        Log.Information("  Running TestServer (code coverage)...");
+        suiteExitCodes["TestServer"] = ExperimentRunSuite(workspace, "TestServer", (AbsolutePath)(runDir + "-suite-TestServer.log"));
+        Log.Information("  TestServer: exit {Exit}", suiteExitCodes["TestServer"]);
+
+        var coveragePercent = ExperimentReadCoveragePercent(workspace);
+        if (coveragePercent.HasValue)
+        {
+          Log.Information("  Code coverage: {Coverage}%", coveragePercent.Value);
+        }
+        else
+        {
+          Log.Warning("  Code coverage: no coverage.cobertura.xml found after TestServer");
+        }
+
         // Copy saved reports back so parse-results.sh finds them.
         foreach (var (_, collection) in ExperimentPostmanSuites)
         {
@@ -223,7 +242,8 @@ public partial class Build
             testResults,
             actionLog,
             workspace,
-            trajectoryFile);
+            trajectoryFile,
+            coveragePercent);
         Log.Information("Results written to {Results}", resultsFile);
 
         // --- Cleanup --------------------------------------------------------------
@@ -297,10 +317,33 @@ public partial class Build
   private static int ExperimentRunSuite(AbsolutePath workspace, string suite, AbsolutePath logFile)
   {
     logFile.Parent.CreateDirectory();
+
+    // Docker socket access needs the docker group. This process may predate
+    // the group's addition (stale supplementary groups), so when the docker
+    // API is unreachable by group, re-exec the suite under `newgrp docker`
+    // once — the same guard the bash runner carried. No-op when the session
+    // already has the group.
+    var probe = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+    {
+      FileName = "docker",
+      Arguments = "ps",
+      UseShellExecute = false,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+    })!;
+    probe.WaitForExit();
+    var needsNewgrp = probe.ExitCode != 0;
+
+    var command = suite + " --agent";
+    if (needsNewgrp)
+    {
+      command = "newgrp docker -c " + QuoteForShell("cd '" + (string)workspace + "' && ./build.sh " + command);
+    }
+
     var psi = new System.Diagnostics.ProcessStartInfo
     {
-      FileName = "./build.sh",
-      Arguments = suite + " --agent",
+      FileName = "/bin/bash",
+      Arguments = "-c " + QuoteForShell(command),
       WorkingDirectory = (string)workspace,
       RedirectStandardOutput = true,
       RedirectStandardError = true,
@@ -358,6 +401,73 @@ public partial class Build
     return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
   }
 
+  /// <summary>Reads the overall line-rate (0-100) from the cobertura coverage
+  /// reports TestServer generates. The solution has two test projects, so
+  /// dotnet test produces one coverage.cobertura.xml per project; merge them
+  /// the way ReportGenerator does (sum lines-covered / lines-valid across all
+  /// files) instead of reading whichever file happens to come first. Returns
+  /// null when no report exists.</summary>
+  private static double? ExperimentReadCoveragePercent(AbsolutePath workspace)
+  {
+    var resultsDir = workspace / "Reports" / "Server" / "Results";
+    if (!resultsDir.DirectoryExists())
+    {
+      return null;
+    }
+
+    var coberturaFiles = resultsDir.GlobFiles("**/coverage.cobertura.xml").ToList();
+    if (coberturaFiles.Count == 0)
+    {
+      return null;
+    }
+
+    double totalCovered = 0;
+    double totalValid = 0;
+    foreach (var file in coberturaFiles)
+    {
+      var doc = System.Xml.Linq.XDocument.Parse(file.ReadAllText());
+      var root = doc.Root;
+      if (root is null)
+      {
+        continue;
+      }
+
+      // Prefer the explicit counters; fall back to the line-rate attribute.
+      var linesCovered = root.Attribute("lines-covered")?.Value;
+      var linesValid = root.Attribute("lines-valid")?.Value;
+      if (double.TryParse(
+              linesCovered,
+              System.Globalization.NumberStyles.Float,
+              System.Globalization.CultureInfo.InvariantCulture,
+              out var covered)
+          && double.TryParse(
+              linesValid,
+              System.Globalization.NumberStyles.Float,
+              System.Globalization.CultureInfo.InvariantCulture,
+              out var valid))
+      {
+        totalCovered += covered;
+        totalValid += valid;
+      }
+      else if (double.TryParse(
+          root.Attribute("line-rate")?.Value,
+          System.Globalization.NumberStyles.Float,
+          System.Globalization.CultureInfo.InvariantCulture,
+          out var rate)
+          && double.TryParse(
+              root.Attribute("lines-valid")?.Value,
+              System.Globalization.NumberStyles.Float,
+              System.Globalization.CultureInfo.InvariantCulture,
+              out var validFromRate))
+      {
+        totalCovered += rate * validFromRate;
+        totalValid += validFromRate;
+      }
+    }
+
+    return totalValid > 0 ? Math.Round(totalCovered / totalValid * 100, 2) : null;
+  }
+
   private static void WriteExperimentResults(
       AbsolutePath resultsFile,
       string runId,
@@ -371,7 +481,8 @@ public partial class Build
       string testResults,
       string actionLog,
       AbsolutePath workspace,
-      AbsolutePath trajectory)
+      AbsolutePath trajectory,
+      double? coveragePercent)
   {
     resultsFile.Parent.CreateDirectory();
     var commitsJson = commits.Length == 0
@@ -395,6 +506,9 @@ public partial class Build
     json.AppendLine("  \"agent_commit_count\": " + commits.Length + ",");
     json.AppendLine("  \"agent_commits\": " + commitsJson + ",");
     json.AppendLine("  \"suite_exit_codes\": " + suiteJson + ",");
+    json.AppendLine("  \"code_coverage_percent\": " + (coveragePercent.HasValue
+        ? coveragePercent.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+        : "null") + ",");
     json.AppendLine("  \"test_results\": " + testResults + ",");
     json.AppendLine("  \"action_log\": " + actionLog + ",");
     json.AppendLine("  \"workspace\": " + JsonSerializer.Serialize((string)workspace) + ",");
