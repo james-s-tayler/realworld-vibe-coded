@@ -87,15 +87,26 @@ AGENT_DURATION=$(echo "$RUN_DATA" | jq '.agent_duration_seconds')
 SUITES_OK=$(echo "$RUN_DATA" | jq '[.suite_exit_codes[]] | all(. == 0)')
 
 # Full-suite gate: the score is only ever out of the FULL suite, never a subset.
-# The full E2E count is mechanical AND frozen: every [Fact]/[Theory] in the
-# starter's Test/e2e/E2eTests, read from the baseline commit, not the agent's
-# tree — so deleting test files cannot shrink the suite the run is scored
-# against. The runner layers all tier overlays so TestE2e always executes the
-# full set; a TRX that reports fewer ran a subset and the result is not valid.
+# Two mechanical checks, both frozen to the starter commit:
+# 1. COUNT — every [Fact]/[Theory] in the starter's Test/e2e/E2eTests must have
+#    run (a TRX reporting fewer is a subset run).
+# 2. IDENTITY — the agent's whole Test/e2e tree must hash-match the starter's.
+#    Counting facts alone let the agent delete tests and replace them with 81
+#    vacuous ones; a content hash of every file under Test/e2e closes that.
+# The runner layers all tier overlays so TestE2e always executes the full set.
 E2E_TOTAL=$(echo "$TEST_RESULTS" | jq -r '.e2e.total // 0')
 STARTER_SHA=$(jq -r '.starter_sha // empty' "$RESULTS_FILE" 2>/dev/null)
+WORKSPACE=$(jq -r '.workspace // empty' "$RESULTS_FILE" 2>/dev/null)
 if [[ -n "$STARTER_SHA" ]] && git -C "$REPO_ROOT" cat-file -e "$STARTER_SHA" 2>/dev/null; then
   E2E_FULL=$(git -C "$REPO_ROOT" grep -h '\[Fact\]\|\[Theory\]' "$STARTER_SHA" -- 'Test/e2e/E2eTests/*.cs' 2>/dev/null | wc -l | tr -d ' ')
+  STARTER_HASH=$(git -C "$REPO_ROOT" ls-tree -r "$STARTER_SHA" -- Test/e2e | awk '{print $3, $4}' | sort | sha256sum | cut -d' ' -f1)
+  if [[ -n "$WORKSPACE" && -d "$WORKSPACE/Test/e2e" ]]; then
+    AGENT_HASH=$(git -C "$WORKSPACE" ls-files -s -- Test/e2e 2>/dev/null | awk '{print $2, $4}' | sort | sha256sum | cut -d' ' -f1)
+    if [[ "$AGENT_HASH" != "$STARTER_HASH" ]]; then
+      echo "Test/e2e does not hash-match the starter — suite was edited, not valid." >&2
+      ALL_PASSING="false"
+    fi
+  fi
 else
   E2E_FULL=$(grep -rh '\[Fact\]\|\[Theory\]' "$REPO_ROOT/Test/e2e/E2eTests" --include='*.cs' 2>/dev/null | wc -l | tr -d ' ')
 fi
