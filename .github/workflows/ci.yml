@@ -39,6 +39,7 @@ jobs:
       task_runner: ${{ steps.filter.outputs.task_runner }}
       test_postman: ${{ steps.filter.outputs.test_postman }}
       test_e2e: ${{ steps.filter.outputs.test_e2e }}
+      formal: ${{ steps.filter.outputs.formal }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,6 +61,12 @@ jobs:
               - 'Test/Postman/**'
             test_e2e:
               - 'Test/e2e/**'
+            formal:
+              - 'formal/**'
+              - 'Task/Runner/Nuke/Build.TlaPlus.cs'
+              - 'Task/Runner/Nuke/TlaPlusVerification.cs'
+              - 'Task/Runner/Nuke.Analyzers/NukeTargetLocationAnalyzer.cs'
+              - '.github/workflows/ci.yml'
   build-nuke:
     name: build-nuke
     runs-on: ubuntu-latest
@@ -876,3 +883,60 @@ jobs:
           name: deployment-package
           path: publish/
           retention-days: 7
+
+  # Formal verification (TLA+). CI is the same Nuke control surface a
+  # developer runs locally — it never re-implements the workflow: the
+  # container toolchain lives in the sibling tlalink-container repository
+  # (no published registry image yet), CI checks it out beside the repo,
+  # builds the pinned image once, and invokes ./build.sh TestTlaPlus
+  # exactly as locally. Prerequisite: tlalink-container pushed under the
+  # same GitHub owner (same prerequisite the reference project's CI
+  # documents). Evidence (machine-readable run + acceptance receipts) is
+  # published as an artifact.
+  formal-verification:
+    name: formal-verification
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.formal == 'true' }}
+    timeout-minutes: 45
+    env:
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      # The sibling checkout lives inside the workspace in CI, not beside
+      # the repo — point the engine at it explicitly (same as the reference
+      # project's CI).
+      TLALINK_CONTAINER_REPO: ${{ github.workspace }}/tlalink-container
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out the tlalink-container toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/tlalink-container
+          path: tlalink-container
+          persist-credentials: false
+
+      - name: Setup .NET (from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: App/Server/global.json
+
+      - name: Verify .NET version
+        run: dotnet --info
+
+      - name: Provision the verification container image (once)
+        run: tlalink-container/scripts/build.sh --engine docker --tag tlalink-container:local
+
+      - name: Formal verification (TestTlaPlus)
+        run: ./build.sh TestTlaPlus --agent
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlaplus-evidence
+          path: evidence/tlaplus-dev
+          retention-days: 14

@@ -19,6 +19,9 @@ e2e_test_changes=$(echo "$staged_files" | grep "^Test/e2e/" | wc -l)
 # Check if there are any changes in Server.Infrastructure/Data or Server.Core
 migration_changes=$(echo "$staged_files" | grep -E "^App/Server/src/Server\.(Infrastructure/Data|Core)/" | wc -l)
 
+# Check if there are any changes in the TLA+ formal verification surfaces
+formal_changes=$(echo "$staged_files" | grep -E "^(formal/|Task/Runner/Nuke/(Build\.TlaPlus|TlaPlusVerification)\.cs|Task/Runner/Nuke\.Analyzers/NukeTargetLocationAnalyzer\.cs)" | wc -l)
+
 # Run lint-server-fix if there are server changes
 if [ "$server_changes" -gt 0 ]; then
   echo "🔧 Server changes detected, running lint-server-verify..."
@@ -66,9 +69,21 @@ if [ "$migration_changes" -gt 0 ]; then
   echo "✅ Database migrations verification completed successfully."
 fi
 
+# Run TestTlaPlus if there are formal verification changes (TLA+ specs, the
+# verification engine, or the CI workflow that invokes it). Fail-closed: a
+# missing container toolchain is an explicit failure, never a silent skip.
+if [ "$formal_changes" -gt 0 ]; then
+  echo "🔧 TLA+ formal verification changes detected, running TestTlaPlus..."
+  if ! ./build.sh TestTlaPlus --agent; then
+    echo "❌ Formal verification failed. See evidence/tlaplus-dev/<scenario>/{run,acceptance.json} for the stage diagnostics."
+    exit 1
+  fi
+  echo "✅ Formal verification completed successfully."
+fi
+
 # If no relevant changes, skip linting
-if [ "$server_changes" -eq 0 ] && [ "$client_changes" -eq 0 ] && [ "$task_runner_changes" -eq 0 ] && [ "$e2e_test_changes" -eq 0 ] && [ "$migration_changes" -eq 0 ]; then
-  echo "ℹ️  No changes detected in App/Server, App/Client, Task/Runner, Test/e2e, or database migration directories. Skipping linting."
+if [ "$server_changes" -eq 0 ] && [ "$client_changes" -eq 0 ] && [ "$task_runner_changes" -eq 0 ] && [ "$e2e_test_changes" -eq 0 ] && [ "$migration_changes" -eq 0 ] && [ "$formal_changes" -eq 0 ]; then
+  echo "ℹ️  No changes detected in App/Server, App/Client, Task/Runner, Test/e2e, database migration, or formal verification directories. Skipping linting."
 fi
 
 echo "🎉 Pre-commit hook completed successfully."
