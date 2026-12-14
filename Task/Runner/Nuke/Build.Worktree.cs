@@ -1,4 +1,4 @@
-using Nuke;
+﻿using Nuke;
 using Serilog;
 
 public partial class Build

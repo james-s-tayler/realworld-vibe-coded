@@ -55,6 +55,7 @@
         "LintServerVerify",
         "PathsCleanDirectories",
         "PathsShowWorktreeInfo",
+        "RunExperiment",
         "RunLocalClient",
         "RunLocalDependencies",
         "RunLocalDependenciesDown",
@@ -159,6 +160,31 @@
         "DbContext": {
           "type": "string",
           "description": "DbContext name for migrations (e.g., AppDbContext, TenantStoreDbContext)"
+        },
+        "ExperimentBaselineFile": {
+          "type": "string",
+          "description": "Baseline results file relative to the repo root (empty = default)"
+        },
+        "ExperimentDelete": {
+          "type": "boolean",
+          "description": "Delete the workspace after the run instead of preserving it"
+        },
+        "ExperimentPromptFile": {
+          "type": "string",
+          "description": "Task prompt file relative to the repo root"
+        },
+        "ExperimentStarterSha": {
+          "type": "string",
+          "description": "Commit to export as the frozen starter (default: HEAD)"
+        },
+        "ExperimentTimeout": {
+          "type": "integer",
+          "description": "Agent timeout in seconds (0 = no limit, the operator's standing instruction)",
+          "format": "int32"
+        },
+        "ExperimentWorkspaceBase": {
+          "type": "string",
+          "description": "Base directory for experiment workspaces"
         },
         "Force": {
           "type": "boolean",
