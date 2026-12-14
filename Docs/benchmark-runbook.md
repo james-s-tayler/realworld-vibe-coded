@@ -35,7 +35,7 @@ defaults (`PORT_API_HTTP=5100` etc. — mlflow owns 5000, engine-prometheus
 
 ```bash
 cd /run/media/me/big_monster/source/rw-baseline-worktree
-./scripts/run-experiment.sh
+./build.sh RunExperiment
 ```
 
 That single command: exports the frozen starter (`git archive` of HEAD) into
@@ -45,10 +45,11 @@ instructions + `Docs/benchmark-baseline.md`, launches the headless dsh agent
 before `PathsCleanDirectories` wipes `Reports/`. Results land in
 `/tmp/harness-runs/<run-id>-results.json`.
 
-Useful flags: `--baseline-file F` (override the baseline), `--timeout SECS`
-(re-impose a cap), `--starter-sha SHA` (export a different starter),
-`--delete` (clean the workspace up instead of preserving it),
-`--workspace-base DIR`.
+Useful flags: `--experiment-baseline-file F` (override the baseline),
+`--experiment-timeout SECS` (re-impose a cap),
+`--experiment-starter-sha SHA` (export a different starter),
+`--experiment-delete` (clean the workspace up instead of preserving it),
+`--experiment-workspace-base DIR`.
 
 ## Watch it live
 
