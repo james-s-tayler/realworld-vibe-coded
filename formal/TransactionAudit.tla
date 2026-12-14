@@ -184,6 +184,7 @@ Init ==
    Attempts. Retries share the request's correlation id (the identity the
    audit trail uses); only attempt-tagged entity events separate them.
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitAudit::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitAudit::BeginAttempt1","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the attempt starts here; the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 BeginAttempt1 ==
     /\ attemptNo = 0
     /\ attemptNo' = 1
@@ -221,6 +222,7 @@ RetryAttempt(n) ==
 
 (* The handler flushes entity events (Ardalis auto-save per mutation, inside
    the open transaction): before any decision, never discarded. *)
+(* @link {"bind":[{"id":"ConduitAudit::FlushEntityEvents","source":{"symbol":"M:TestCommandHandler.Handle(TestCommand,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await _dbContext.SaveChangesAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::FlushEntityEvents","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"One mutation plus one SaveChanges is the model's single entity-event flush (PV014: the handler's repository mutation auto-saves inside the open transaction).","arguments":["1"]}]} *)
 FlushEntityEvents(count) ==
     /\ phase = "Handler"
     /\ entityEventCount = 0
@@ -246,12 +248,14 @@ HandlerReturns(res) ==
                    outcomeRecordCount, outcomeRecordMissing, exceptionPath,
                    verdict, processDied>>
 
+(* @link {"bind":[{"id":"ConduitAudit::HandlerSucceeds","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::HandlerSucceeds","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"The operation's completion is the result-recording moment \u2014 the same token the transaction target binds as HandlerSucceeds."}]} *)
 HandlerSucceeds == HandlerReturns("Success")
 HandlerFails == HandlerReturns("Failure")
 
 (* -----------------------------------------------------------------------
    The decision and the actual database outcome.
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitAudit::StartCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::StartCommit","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The success branch's commit statement \u2014 the decision to commit, issued."}]} *)
 StartCommit ==
     /\ phase = "Handler"
     /\ handlerResult = "Success"
@@ -270,6 +274,7 @@ StartRollback ==
                    outcomeRecordCount, outcomeRecordMissing, exceptionPath,
                    verdict, processDied>>
 
+(* @link {"bind":[{"id":"ConduitAudit::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::CommitConfirmed","actor":"\"audit\"","operation":"\"audit\"","point":"commit","classification":"transition","reason":"The commit statement's completion \u2014 the database outcome is committed."}]} *)
 CommitConfirmed ==
     /\ phase = "Committing"
     /\ dbOutcome' = "Committed"
@@ -334,6 +339,7 @@ RecordedStatus ==
     ELSE IF AuditFalseRollback /\ dbOutcome = "Committed" THEN "RolledBack"
     ELSE dbOutcome
 
+(* @link {"bind":[{"id":"ConduitAudit::WriteOutcomeRecord","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"scope.SetCustomField(\"TransactionStatus\", \"Committed\");"}}],"capture":[{"binding":"ConduitAudit::WriteOutcomeRecord","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"The record is stamped here; InsertOnEnd persists it at scope disposal \u2014 the stamp is the bindable approximation of the record write."}]} *)
 WriteOutcomeRecord ==
     /\ phase = "Recording"
     /\ (~(dbOutcome = "Ambiguous") \/ AuditFalseCommit)

@@ -313,6 +313,20 @@
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant AuditRecordUniqueness is violated.",
       "config_sha256": "f462f27b41dbb285c05b7943fcc0f8a25acbc515677bb90056334946495bd2d4"
+    },
+    {
+      "id": "pipeline-trace",
+      "scenario": "pipeline",
+      "stage": "pipeline-trace",
+      "expected": "passed",
+      "config_sha256": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16"
+    },
+    {
+      "id": "audit-trace",
+      "scenario": "audit",
+      "stage": "audit-trace",
+      "expected": "passed",
+      "config_sha256": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f"
     }
   ]
 }

@@ -170,6 +170,14 @@ audit: the framework does not make queries read-only),
 reorder, skip, query transaction, query write, map-to-success, result drift,
 premature response, routing.
 
+Plus the **trace conformance** stage `pipeline-trace`: the same real
+pipeline run that drives the transaction trace emits the phase lifecycle
+(eight bindings over the behavior sources — entry/exit anchored at each
+behavior's first/last observable statement) — the recorded execution
+`SendCommandRequest → EnterLogging → EnterTransaction → InvokeHandler →
+HandlerSucceeds → DecideTransaction → ExitFromTransaction → ExitLogging`
+conforms to the model.
+
 ### `audit` — durable effects vs audit records (`TransactionAudit.tla`)
 
 The Audit.NET independence problem documented in UnitOfWork's NOTE comment:
@@ -182,6 +190,15 @@ record uniqueness), progress + 5 witnesses, 8 controls. Two controls replay
 the current implementation's gaps (exception-path discard; untagged entity
 events): the positive scenario models the audit infrastructure the contract
 requires, and the controls prove each invariant catches the gap.
+
+Plus the **trace conformance** stage `audit-trace`: the workload's handler
+performs one repository mutation and auto-saves inside the open transaction
+(PV014-faithful), so the audit lifecycle is exercised for real — the
+recorded execution `BeginAttempt1 → FlushEntityEvents → HandlerSucceeds →
+StartCommit → CommitConfirmed → WriteOutcomeRecord` conforms to the model
+(the outcome record's disposal-time persistence is approximated by the last
+pre-disposal observable — the `await using` scope disposal is not a
+completion point; recorded capability limit).
 
 ## Obligations and reviews
 

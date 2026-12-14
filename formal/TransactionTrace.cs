@@ -37,6 +37,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Server.Core.AuthorAggregate;
+using Server.SharedKernel.DomainEvents;
+using Server.SharedKernel.Persistence;
 using Server.Infrastructure.Data;
 using Server.SharedKernel.MediatR;
 using Server.SharedKernel.Persistence;
@@ -47,10 +50,12 @@ using TlaLink.Runtime;
 public record TestCommand : ICommand<string>;
 
 /// <summary>
-/// The traced handler: succeeds inside the transaction, so the commit path
-/// (result-recording -> CommitIssued -> CommitConfirmed) is exercised. In
-/// commit-failure mode it closes the database connection first, so the
-/// commit throws and the fault capture fires.
+/// The traced handler: performs one repository mutation inside the open
+/// transaction (PV014 — the audit model's flush gate requires at least one
+/// entity event before the handler's result), then succeeds, so the commit
+/// path (result-recording -> commit) is exercised. In commit-failure mode
+/// it closes the database connection first, so the commit throws and the
+/// fault capture fires.
 /// </summary>
 public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
 {
@@ -58,8 +63,19 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
 
   public TestCommandHandler(AppDbContext dbContext) => _dbContext = dbContext;
 
-  public Task<Result<string>> Handle(TestCommand request, CancellationToken cancellationToken)
+  public async Task<Result<string>> Handle(TestCommand request, CancellationToken cancellationToken)
   {
+    // PV014: a repository mutation auto-saves inside the open transaction —
+    // the mutation plus its save is the audit model's FlushEntityEvents
+    // (one mutation, one entity-event flush). ChangeCheck is the
+    // rowversion concurrency token: SQL Server generates it store-side;
+    // SQLite has no store generation, so the workload seeds it.
+    var author = new Author(Guid.NewGuid(), "trace-author", "traced", null);
+    author.ChangeCheck = new byte[] { 1 };
+    _dbContext.Authors.Add(author);
+    _dbContext.Entry(author).Property(nameof(EntityBase.ChangeCheck)).IsModified = true;
+    await _dbContext.SaveChangesAsync(cancellationToken);
+
     if (Program.CommitFailureMode)
     {
       // Close the physical connection the transaction was opened on — the
@@ -71,8 +87,42 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
       _dbContext.Database.GetDbConnection().Close();
     }
 
-    return Task.FromResult(Result<string>.Success("trace"));
+    return Result<string>.Success("trace");
   }
+}
+
+/// <summary>
+/// Trace scaffolding: the workload's SQLite database has no store-side
+/// rowversion generation, so the rowversion concurrency token the real app
+/// gets from SQL Server (ChangeCheck, IsRowVersion in AppDbContext's model)
+/// would insert NULL and violate the NOT NULL column. The derived context
+/// makes the property value-generated-never for the trace (the handler
+/// seeds the value); model, pipeline, transaction and save pipeline are the
+/// real AppDbContext's.
+/// </summary>
+internal sealed class TraceAppDbContext : AppDbContext
+{
+  public TraceAppDbContext(
+    IMultiTenantContextAccessor multiTenantContextAccessor,
+    DbContextOptions<AppDbContext> options,
+    IDomainEventDispatcher? dispatcher)
+    : base(multiTenantContextAccessor, options, dispatcher) { }
+
+  protected override void OnModelCreating(ModelBuilder modelBuilder)
+  {
+    base.OnModelCreating(modelBuilder);
+    modelBuilder.Entity<Author>().Property(a => a.ChangeCheck).ValueGeneratedNever();
+  }
+}
+
+/// <summary>Fixed tenant context accessor — the repo's test pattern
+/// (Server.IntegrationTests' TestMultiTenantContextAccessor); the Finbuckle
+/// async-local accessor's context is read-only.</summary>
+internal sealed class FixedMultiTenantContextAccessor : IMultiTenantContextAccessor
+{
+  public FixedMultiTenantContextAccessor(IMultiTenantContext context) => MultiTenantContext = context;
+
+  public IMultiTenantContext MultiTenantContext { get; }
 }
 
 internal static class Program
@@ -130,8 +180,13 @@ internal static class Program
     var options = new DbContextOptionsBuilder<AppDbContext>()
         .UseSqlite("DataSource=:memory:")
         .Options;
-    var multiTenantContextAccessor = new AsyncLocalMultiTenantContextAccessor<TenantInfo>();
-    var dbContext = new AppDbContext(multiTenantContextAccessor, options, dispatcher: null);
+    // The handler's repository mutation is a multi-tenant entity change:
+    // Finbuckle rejects a change without a tenant context. The Finbuckle
+    // accessor's context is read-only, so use the repo's fixed-context
+    // test pattern (Server.IntegrationTests TestMultiTenantContextAccessor).
+    var multiTenantContextAccessor = new FixedMultiTenantContextAccessor(
+        new MultiTenantContext<TenantInfo>(new TenantInfo(Guid.NewGuid().ToString(), "trace", "Trace")));
+    var dbContext = new TraceAppDbContext(multiTenantContextAccessor, options, dispatcher: null);
     await dbContext.Database.OpenConnectionAsync();
     await dbContext.Database.EnsureCreatedAsync();
 
@@ -178,7 +233,8 @@ internal static class Program
       if (!result.IsSuccess || result.Value != "trace")
       {
         throw new InvalidOperationException(
-            $"Healthy trace run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
+            $"Healthy trace run failed: IsSuccess={result.IsSuccess}, Status={result.Status}, " +
+            $"Value={result.Value}, Errors={string.Join("; ", result.ErrorDetails.Select(e => e.ErrorMessage))}.");
       }
     }
     else if (mode == "corrupt")

@@ -206,11 +206,13 @@ SendRequest(kind) ==
                    infraFailed, handlerException, txOpened, txOutcome,
                    responseSent, queryWrites>>
 
+(* @link {"bind":[{"id":"ConduitPipeline::SendCommandRequest","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"var result = await mediator.Send(new TestCommand());"}}],"capture":[{"binding":"ConduitPipeline::SendCommandRequest","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition"}]} *)
 SendCommandRequest == SendRequest("Command")
 SendQueryRequest == SendRequest("Query")
 
 (* Behavior entry. The entry order is fixed by the guards; SkipLogging is
    the bypass mutant, ReorderEntryOrder the registration-swap mutant. *)
+(* @link {"bind":[{"id":"ConduitPipeline::EnterLogging","source":{"symbol":"M:Server.SharedKernel.MediatR.LoggingBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var sw = Stopwatch.StartNew();"}}],"capture":[{"binding":"ConduitPipeline::EnterLogging","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition"}]} *)
 EnterLogging ==
     /\ ~SkipLogging
     /\ pos = "Tracing"
@@ -223,6 +225,7 @@ EnterLogging ==
 (* The transaction boundary. Commands: the transaction opens (txOutcome
    Pending). Queries: pass-through — unless the QueryOpensTransaction
    mutant. With SkipLogging the chain arrives here straight from Tracing. *)
+(* @link {"bind":[{"id":"ConduitPipeline::EnterTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::EnterTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 EnterTransaction ==
     /\ pos = "Logging" \/ (SkipLogging /\ pos = "Tracing")
     /\ pos' = "Transaction"
@@ -241,6 +244,7 @@ EnterExceptionHandling ==
                    escaped, infraFailed, handlerException, txOpened,
                    txOutcome, responseSent, queryWrites>>
 
+(* @link {"bind":[{"id":"ConduitPipeline::InvokeHandler","source":{"symbol":"M:Server.SharedKernel.MediatR.ExceptionHandlingBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ReturnStatement","tokens":"return await next(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::InvokeHandler","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"Return statements support the invoke point only; the delegate invocation is the handler's entry."}]} *)
 InvokeHandler ==
     /\ pos = "ExceptionHandling"
     /\ pos' = "Handler"
@@ -260,6 +264,7 @@ HandlerReturnsResult(res) ==
                    escaped, infraFailed, handlerException, txOpened,
                    txOutcome, responseSent, queryWrites>>
 
+(* @link {"bind":[{"id":"ConduitPipeline::HandlerSucceeds","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::HandlerSucceeds","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","reason":"The operation's completion is the result-recording moment \u2014 the same token the transaction target binds as HandlerSucceeds."}]} *)
 HandlerSucceeds == HandlerReturnsResult("Success")
 HandlerFails == HandlerReturnsResult("Failure")
 
@@ -319,6 +324,7 @@ ExitExceptionHandling ==
    skip the decision. The confirmed outcome is the commit's; ambiguity and
    infrastructure failure are TransactionProtocol's and the escape routing's
    subject respectively. *)
+(* @link {"bind":[{"id":"ConduitPipeline::DecideTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::DecideTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The if(response.IsSuccess) decision is not capturable (if statements are not capture sites); the commit statement's invoke is the observable decision moment."}]} *)
 DecideTransaction ==
     /\ pos = "RetTransaction"
     /\ reqKind = "Command"
@@ -329,6 +335,7 @@ DecideTransaction ==
                    converted, escaped, infraFailed, handlerException,
                    txOpened, responseSent, queryWrites>>
 
+(* @link {"bind":[{"id":"ConduitPipeline::ExitFromTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Transaction committed for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::ExitFromTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition"}]} *)
 ExitFromTransaction ==
     /\ pos = "RetTransaction"
     /\ (reqKind = "Query" \/ txOutcome # "Pending")
@@ -339,6 +346,7 @@ ExitFromTransaction ==
                    converted, escaped, infraFailed, handlerException,
                    txOpened, txOutcome, responseSent, queryWrites>>
 
+(* @link {"bind":[{"id":"ConduitPipeline::ExitLogging","source":{"symbol":"M:Server.SharedKernel.MediatR.LoggingBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Handled {RequestName} in {ms} ms status: {@ResultStatus}\", typeof(TRequest).Name, sw.ElapsedMilliseconds, response.Status);"}}],"capture":[{"binding":"ConduitPipeline::ExitLogging","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The completion log announces the behavior's exit; the Information branch is deterministic under the workload's null logger."}]} *)
 ExitLogging ==
     /\ pos = "RetLogging"
     /\ pos' = "RetTracing"

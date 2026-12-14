@@ -18,6 +18,56 @@
         "ConduitTransaction::CommitConfirmed",
         "ConduitTransaction::CommitFailsBeforeCommit"
       ]
+    },
+    {
+      "id": "ConduitPipeline",
+      "language": "tla",
+      "inputs": [
+        "RequestPipeline.tla"
+      ],
+      "hidden_actions": [
+        {
+          "endpoint": "EnterExceptionHandling",
+          "reason": "ExceptionHandlingBehavior.Handle opens with the try statement (no capturable entry statement); the delegate invocation inside it is bound as InvokeHandler. The entry bridge between EnterTransaction and InvokeHandler is hidden."
+        },
+        {
+          "endpoint": "HandlerDone",
+          "reason": "Handler completion coincides with the result-recording moment (the operation declaration's complete point, bound as HandlerSucceeds); no separate capturable statement \u2014 hidden."
+        },
+        {
+          "endpoint": "ExitExceptionHandling",
+          "reason": "The result's exit through ExceptionHandlingBehavior is the return-await-next statement's completion; return statements support the invoke point only (bound as InvokeHandler) \u2014 hidden."
+        },
+        {
+          "endpoint": "ExitTracing",
+          "reason": "TracingBehavior's null-activity path exits via return-await-next (invoke-only); the tracing exit has no completion point \u2014 hidden. The trace ends at ExitLogging."
+        }
+      ],
+      "required_bindings": [
+        "ConduitPipeline::SendCommandRequest",
+        "ConduitPipeline::EnterLogging",
+        "ConduitPipeline::EnterTransaction",
+        "ConduitPipeline::InvokeHandler",
+        "ConduitPipeline::HandlerSucceeds",
+        "ConduitPipeline::DecideTransaction",
+        "ConduitPipeline::ExitFromTransaction",
+        "ConduitPipeline::ExitLogging"
+      ]
+    },
+    {
+      "id": "ConduitAudit",
+      "language": "tla",
+      "inputs": [
+        "TransactionAudit.tla"
+      ],
+      "required_bindings": [
+        "ConduitAudit::BeginAttempt1",
+        "ConduitAudit::FlushEntityEvents",
+        "ConduitAudit::HandlerSucceeds",
+        "ConduitAudit::StartCommit",
+        "ConduitAudit::CommitConfirmed",
+        "ConduitAudit::WriteOutcomeRecord"
+      ]
     }
   ],
   "omissions": []

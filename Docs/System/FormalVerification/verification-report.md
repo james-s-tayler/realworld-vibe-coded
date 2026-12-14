@@ -224,6 +224,29 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   invariants) and the commit-failure trace above, which the fault point
   discriminates honestly.
 
+**Pipeline composition** (`RequestPipeline.tla`, target `ConduitPipeline`,
+eight bindings): the same real pipeline run emits the phase lifecycle —
+recorded trace `SendCommandRequest → EnterLogging → EnterTransaction →
+InvokeHandler → HandlerSucceeds → DecideTransaction → ExitFromTransaction →
+ExitLogging` (behavior entry/exit anchored at each behavior's first/last
+observable statement, e.g. `EnterLogging` at `Stopwatch.StartNew()` in
+`LoggingBehavior.Handle`). Stage `pipeline-trace` (component-pipeline.json,
+`depends_on` pipeline-model): **conforms**; the pipeline scenario is
+`accepted`.
+
+**Transaction auditing** (`TransactionAudit.tla`, target `ConduitAudit`,
+six bindings): the workload's handler performs one repository mutation and
+auto-saves inside the open transaction (PV014-faithful — the analyzer's
+command contract), so the audit lifecycle is exercised for real: recorded
+trace `BeginAttempt1 → FlushEntityEvents → HandlerSucceeds → StartCommit →
+CommitConfirmed → WriteOutcomeRecord`. Stage `audit-trace`
+(component-audit.json, `depends_on` audit-model): **conforms**; the audit
+scenario is `accepted`. The audit scope's disposal-time persistence is
+approximated by the last pre-disposal observable (`WriteOutcomeRecord` at
+the commit confirmation) — the scope disposal itself is a `await using`
+declaration, not a completion point (the recorded capability limit); the
+approximation is recorded in the spec's binding comment.
+
 ## 6. Discovered defects
 
 Classified per the task plan (confirmed implementation defect / formal
@@ -374,9 +397,10 @@ registration tests — carry those properties (noted per-property in §4).
   model+config fingerprint), ~45 s cold; the full gate including the trace
   stages and the server build ~62 s (warm server build). Pre-commit runs
   the full suite inside the 300 s budget; CI runs the same target.
-- **Conformance coverage:** the transaction lifecycle's healthy execution
-  is bound to real C# (§5); pipeline- and audit-level traces are the
-  documented next expansion.
+- **Conformance coverage:** all three protocol specs are bound to real
+  C# — the transaction lifecycle (healthy + corrupt + commit-failure
+  traces), the pipeline composition (healthy trace) and the audit
+  infrastructure (healthy trace) (§5).
 
 ## 9. Limitations and assumptions
 
@@ -390,9 +414,14 @@ registration tests — carry those properties (noted per-property in §4).
   (fingerprinted against the bound sources; a bound-source change re-opens
   the review — WF015) is available and recording the reviews is the
   documented next step (§11).
+- Query-path and failure-path conformance drives (query bypass, rollback,
+  ambiguous commit, exception-path audit discard) are not yet bound — the
+  healthy commit path is; each needs its own workload mode + bindings.
 - The audit framework is abstracted to event records (type, status,
   correlation, uniqueness); Audit.NET's internal scope machinery is not
-  modelled.
+  modelled, and the audit trace's `WriteOutcomeRecord` is the
+  last-pre-disposal observable (the disposal itself is not a completion
+  point — recorded capability limit).
 - Cross-request interleaving (shared DbContext pools, connection contention)
   is out of scope — the models are per-request.
 - CI prerequisite: `tlalink-container` must be pushed under the same GitHub
@@ -438,9 +467,13 @@ WarpSpec parity (per spec, from `formal/`):
 | `9f1579ba` | Milestone C: `TransactionAudit.tla` — durable effects vs audit records, 8 invariants, controls |
 | `f1c925ea` | Workflow integration: pre-commit gate, CI job, agent rule, CLAUDE.md pointers |
 | `b2ca08e2` | Trace conformance (bindings, scope, workload, corrupt control), formal-verification docs, `DependsOn(BuildServer)`, pre-commit budget |
-| *(this commit)* | Failure-path conformance: commit-failure trace stage (fault capture), failure-path record limit recorded |
+| `eda8d45e` | Failure-path conformance: commit-failure trace stage (fault capture), failure-path record limit recorded |
+| `51288217` | Report: functional-test startup-migration conflict (finding 9) |
+| *(this commit)* | Pipeline + audit trace conformance (items 7-8): `pipeline-trace` + `audit-trace` stages, bindings, workload mutation, doc updates |
 
-**Follow-ups:** pipeline- and audit-level traces; correspondence reviews
+**Follow-ups:** query-path and failure-path conformance drives (query
+bypass, rollback, ambiguous commit, exception-path audit discard — each
+needs a workload mode + bindings); correspondence reviews
 (`tlalink record-review` + human approval); the §6 implementation fixes
 (each has a model knob that turns the gap into a rejected world); push
 `tlalink-container` under the repo owner to activate CI; port the
