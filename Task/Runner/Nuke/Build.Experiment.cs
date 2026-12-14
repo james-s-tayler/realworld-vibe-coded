@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -200,6 +200,19 @@ public partial class Build
         suiteExitCodes["TestE2e"] = ExperimentRunSuite(workspace, "TestE2e", (AbsolutePath)(runDir + "-suite-TestE2e.log"));
         Log.Information("  TestE2e: exit {Exit}", suiteExitCodes["TestE2e"]);
 
+        // TestE2e's PathsCleanDirectories runs at ITS start, but TestServer's
+        // runs after and wipes Reports/Test/e2e too — save the E2E TRX now,
+        // before TestServer erases it (run-20261214-063806 lost it this way:
+        // 53 tests ran, parse saw "missing").
+        var e2eTrx = workspace / "Reports" / "Test" / "e2e" / "Results" / "e2e-results.trx";
+        var savedE2eTrx = savedReports / "e2e" / "Results" / "e2e-results.trx";
+        if (e2eTrx.FileExists())
+        {
+          savedE2eTrx.Parent.CreateDirectory();
+          savedE2eTrx.WriteAllText(e2eTrx.ReadAllText());
+          Log.Information("  Saved E2E TRX report");
+        }
+
         // --- Code coverage (TestServer: xUnit + coverlet + ReportGenerator) -----
         // Not one of the six scored suites, but the benchmark's coverage record:
         // run it after the scored suites so its Reports/ output cannot overwrite
@@ -229,6 +242,13 @@ public partial class Build
             target.Parent.CreateDirectory();
             target.WriteAllText(saved.ReadAllText());
           }
+        }
+
+        if (savedE2eTrx.FileExists())
+        {
+          var target = workspace / "Reports" / "Test" / "e2e" / "Results" / "e2e-results.trx";
+          target.Parent.CreateDirectory();
+          target.WriteAllText(savedE2eTrx.ReadAllText());
         }
 
         var totalDuration = (int)(DateTime.UtcNow - startTime).TotalSeconds;
