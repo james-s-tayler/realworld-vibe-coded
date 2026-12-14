@@ -1,0 +1,23 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "transaction",
+  "stages": [
+    { "id": "transaction-model", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "Transaction.cfg" },
+    { "id": "transaction-realistic", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionRealistic.cfg" },
+    { "id": "transaction-control-commit", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlCommit.cfg" },
+    { "id": "transaction-control-no-unique", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlNoUnique.cfg" },
+    { "id": "transaction-control-ambiguous", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlAmbiguous.cfg" },
+    { "id": "transaction-control-retry-state", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlRetryState.cfg" },
+    { "id": "transaction-control-cleanup", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlCleanup.cfg" },
+    { "id": "transaction-control-cancel", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlCancel.cfg" },
+    { "id": "transaction-control-premature", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionControlPremature.cfg" },
+    { "id": "transaction-no-progress", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionNoProgress.cfg" },
+    { "id": "transaction-witnesses", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionLiveness.cfg" }
+  ],
+  "check_obligations": [
+    { "id": "transaction-safety", "kind": "safety", "scenario": "transaction", "requirements": ["transaction-model", "transaction-realistic"] },
+    { "id": "transaction-progress", "kind": "progress", "scenario": "transaction", "requirements": ["transaction-witnesses"] }
+  ],
+  "obligations": []
+}

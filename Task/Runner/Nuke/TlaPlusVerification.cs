@@ -57,7 +57,7 @@ internal sealed class TlaPlusVerification
   /// The scenarios the suite verifies, in order. Every scenario the project
   /// declares must run; a failure anywhere is an explicit failure.
   /// </summary>
-  public static readonly string[] Scenarios = ["smoke"];
+  public static readonly string[] Scenarios = ["smoke", "transaction"];
 
   public void RunScenarios(IEnumerable<string> scenarios, bool strict = false)
   {

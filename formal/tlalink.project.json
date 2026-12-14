@@ -21,13 +21,20 @@
   "review_directory": "verification/reviews",
   "result_store": "/evidence/tlc-store",
   "components": [
-    "component.json"
+    "component.json",
+    "component-transaction.json"
   ],
   "scenarios": [
     {
       "id": "smoke",
       "components": [
         "smoke"
+      ]
+    },
+    {
+      "id": "transaction",
+      "components": [
+        "transaction"
       ]
     }
   ]
