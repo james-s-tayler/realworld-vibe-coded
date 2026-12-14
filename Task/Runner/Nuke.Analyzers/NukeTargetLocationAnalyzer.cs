@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.IO;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -24,6 +24,7 @@ public class NukeTargetLocationAnalyzer : DiagnosticAnalyzer
       "Build.ApiClient.cs",
       "Build.Build.cs",
       "Build.Db.cs",
+      "Build.Experiment.cs",
       "Build.Install.cs",
       "Build.Lint.cs",
       "Build.Paths.cs",
