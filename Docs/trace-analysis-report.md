@@ -233,12 +233,20 @@ blind-polling, no context compactions. The inefficiencies below are
 ### 1. Ad-hoc data extraction is the top repeated pattern (mechanism gap)
 Python heredocs parsing JSON/logs: **ep1 98, ep6 65, ep7 57, ep9 74, pre81
 113** calls. Targets: Postman collection JSON (ep9: **25 re-parses of the
-same files**), TRX/Report.md results, Serilog logs, i18n en.json. The repo
-has rich artifacts (Reports/, TRX, Playwright traces) but no
-*query* interface — every run re-derives "what failed / what does this
-collection contain" with throwaway python. **Candidate:** a `TestSummary`
-nuke target (failed-tests + counts + collection request list) would retire
-most of these calls.
+same files**), TRX/Report.md results, Serilog logs, i18n en.json.
+
+**Corrected framing (operator pushback):** the published Report.md ALREADY
+carries failed test name + full message + stack trace per failure — the
+race-era report's line 3082 holds the exact campaign signature. The gap is
+**surfacing, not generation**: `ExtractReportSummary` deliberately truncates
+at the first `---` (by design — the PR comment shows counts, "the full report
+won't scale"), and `PrintReportSummary --agent` prints only that summary, so
+the agent digs the 3600-line report (or the TRX) for the failure lines.
+**Candidate (shrunk):** extend the *agent-facing* path — `PrintReportSummary`
+or an agent-only failures tier — to append failed test names + first message
+lines; the data is already in the file the extractor reads. Leave
+`ExtractReportSummary` alone (CI/PR design). The Postman-collection parsing
+(endpoint discovery, ep9 x25) is a separate class this does not cover.
 
 ### 2. `newgrp docker` wrapper tax — 40/53 build.sh calls in ep9 (28–41 per
 run). Confirmed necessary *today* (agent shells lack the docker gid; socket
