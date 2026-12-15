@@ -184,16 +184,19 @@ Not agent failures — operator-side boot gaps hit while launching ep5:
 defects — and none of them is a fair measure of agent behavior:
 
 1. **xUnit feature-flag race (ep8, ep10) — a scorer-time flake.**
-   `FeatureFlagOverrideTests` mutates the shared `ApiFixture`; without
-   `[Collection("FeatureFlags")]` xUnit runs the FeatureFlags classes in
-   parallel and races `ListFeatureFlags`. The race is low-probability
-   scheduling luck: **ep8 ran TestServer 6x in-run and it never fired** (it
-   first appeared when the scorer invoked the suite); ep10 didn't run
-   TestServer in-run at all. Only **ep7 observed it** (it fired in ep7's own
-   gate) — ep7 quoted the readiness doc's "known flaky test" note,
-   investigated per CLAUDE.md rule 9, A/B'd ep6's green run, diagnosed the
-   mechanism, and fixed it with the collection attribute. One attribute makes
-   the invalid state unrepresentable.
+    `[assembly: AssemblyFixture(typeof(ApiFixture))]` makes ONE app instance
+    for the whole assembly; its `FeatureFlagOverrideProvider` (Configuration-
+    Provider over a mutable dict) is global config. `FeatureFlagOverrideTests`
+    mutates it and clears in Dispose; with `parallelizeTestCollections=true`
+    and no `[Collection]` attribute, xUnit runs the FeatureFlags classes in
+    parallel and races `ListFeatureFlags`. The race is low-probability
+    scheduling luck: **ep8 ran TestServer 6x in-run and it never fired** (it
+    first appeared when the scorer invoked the suite); ep10 didn't run
+    TestServer in-run at all. Only **ep7 observed it** (it fired in ep7's own
+    gate) — ep7 quoted the readiness doc's "known flaky test" note,
+    investigated per CLAUDE.md rule 9, A/B'd ep6's green run, diagnosed the
+    mechanism, and fixed it with the collection attribute. One attribute makes
+    the invalid state unrepresentable.
 2. **Identity gate vs encoding churn (ep9) — FIXED 2026-12-15** (commits
    `f51c1f6a` + `5fa63e80`): the identity hash is now encoding-normalized
    (BOM stripped, CRLF→LF before hashing — negative control red→green, 17/17)
