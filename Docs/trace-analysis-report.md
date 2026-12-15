@@ -1,0 +1,132 @@
+# RealWorld Benchmark Campaign — Trace Analysis Report
+
+**Status: DRAFT — ep5 cooking; ep6–10 pending.** Written 2026-12-15.
+**Campaign target (operator):** 10 full, complete, **valid** runs. Invalid
+runs are signal, not count. Ep2/ep3 predate the framework fix and do not
+count; ep4 was killed to land the fix. **Ledger at draft time: 1/10 valid
+(ep1).**
+
+---
+
+## 1. Campaign statistics
+
+| Ep | Run id | Starter | Score | Valid | Tests | Coverage | Commits | Agent time | Failure mode |
+|----|--------|---------|-------|-------|-------|----------|---------|------------|--------------|
+| 1 | run-20261214-164328-1694925 | de8ac2c6 | **76** | ✅ | 552/552 | 51.4% | 10 | 90.5 min | none — time bonus 0 (90.5 min > 90 min threshold) |
+| 2 | run-20261214-182032-2299244 | de8ac2c6 | 45 | ❌ identity | 552/552 | 37.2% | 6 | 120 min | added `Test/e2e/docker-compose.Full.yml` → frozen-tree hash changed |
+| 3 | run-20261214-202719-3079660 | de8ac2c6 | 45 | ❌ count | 473/473 | 38.3% | 8 | 199 min | runner's TestE2e collapsed to 2/81 (compose last-wins) |
+| 4 | run-20261214-235326-4043088 | de8ac2c6 | — | killed | — | — | 0 (+2 in flight) | 47 min | operator kill to land framework fix |
+| 5 | run-20261215-004738-193606 | **f0c64adc** | — | — | — | — | — | — | *cooking — first run on fixed starter* |
+| 6–10 | — | f0c64adc | — | — | — | — | — | — | pending |
+
+Scoring notes: invalid runs score `floor(passed/total × 45)` (test-score
+only, no alignment/time bonuses) — hence the identical 45s. Valid ep1:
+alignment 26 + time 0 + tests 50 → 76.
+
+## 2. The framework defect (the campaign's biggest finding)
+
+**Failure class:** evaluation-harness silent subset — the *scored* gate ran
+2 of 81 E2e tests while every *in-session* gate was green.
+
+**Root cause:** docker compose **replaces** sequence values across `-f`
+files; the last `-f` file's `command` wins. The starter's `TestE2e` layered
+five tier overlays (Auth→Articles→Feed→Mobile→Multitenancy) with a comment
+claiming "the full set wins" — false. Multitenancy (last) won: 2 tests.
+
+**Why it took two invalid runs to surface:** each agent *worked around it
+differently*:
+- **Ep1** invented the correct affordance in-workspace:
+  `Infra/docker-compose.e2e-full-suite.yml` (12-namespace union) placed
+  *outside* the frozen `Test/e2e/` identity tree, applied last. Its
+  `Test/e2e` diff vs starter was empty → identity preserved → **valid, 76**.
+  (Negative control: the fix is proven by the one run that found it.)
+- **Ep2** solved E2e (81/81 in-session) but put its union overlay *inside*
+  `Test/e2e/` → identity gate broke → invalid.
+- **Ep3** fixed neither; its agent ran tiers individually (all green), the
+  runner's re-invocation collapsed to 2/81 → invalid. 75 reasoning blocks
+  spent wrestling gate scripts; slowest run (199 min, 1048 steps).
+
+**The divergence that made both invalid:** agent-visible verification and
+runner-visible verification were *different invocations of the same target*.
+The gates did their job — they rejected greenness that was not reproducible
+under the frozen contract.
+
+**Fix (landed, starter `f0c64adc`):** port ep1's proven shape into the
+starter — `Infra/docker-compose.e2e-full-suite.yml` applied last by
+`TestE2e`; `ExperimentE2eTiers` layering removed. Prevention-ladder rung:
+*make the invalid state unrepresentable* — the canonical invocation now
+mechanically IS the full suite; a green-but-subset score is no longer
+reachable. Doctrine ledger: `~/.config/opencode/doctrine/FACTORY.md`
+(2026-12-15 entry, with negative control).
+
+**Verification:** bucketed-port checkout — fixed invocation ran **81/81**
+(53 pass on bare starter; 28 failures are exactly the stories' work).
+Negative control: ep3's tier-stack invocation on the same tree ran **2**.
+
+## 3. Failure-mode taxonomy (pre-fix, n=3 scored + 1 killed)
+
+| Mode | Instances | Description | Mechanism that prevents it |
+|------|-----------|-------------|---------------------------|
+| Gated-tree edit | ep2 | Agent edits files inside the frozen `Test/e2e/` to solve a problem the frozen tree should have already solved | Full-suite overlay in `Infra/` (starter) — agent never needs to touch `Test/e2e` for the full run |
+| Scored-vs-session divergence | ep2, ep3 | Agent's private gate green; runner's canonical re-run not | Same mechanism: runner and agent now share one invocation |
+| Gate-script thrash | ep3 | 75 reasoning blocks re-deriving overlay layering; OOM-sqlserver kill (exit 137) burned a cycle | Affordance in starter removes the derivation task |
+| Time-bonus cliff | ep1 | 90.5 min vs 90-min threshold → time bonus 0 (−6 pts) | Harness-side: none yet (candidate: raise threshold or measure differently) |
+
+## 4. Harness/environment incidents (campaign infrastructure)
+
+Not agent failures — operator-side boot gaps hit while launching ep5:
+
+1. **Docker group staleness:** the opencode shell lacked group 955
+   (`docker.sock` = root:docker); verification runs needed `newgrp docker`.
+   The runbook already documents the runner's `newgrp` re-exec.
+2. **systemd-run env stripping:** first ep5 launch died exit 127 (no PATH →
+   `dsh` not found); second died exit 1 (no `DSH_HOME`/`DSH_PROFILE_DIR` →
+   fresh empty `~/.dsh/profiles/headless` shadowed cream's r9700 route).
+   Fixed by explicit env block on the service unit. **Candidate mechanism:**
+   a `d-run-benchmark` launcher script carrying the env block, so every
+   episode launch is one command with no drift.
+3. **Scope-guard `nohup` rejection:** background jobs must use
+   `systemd-run --user --unit=…` (own scope), not `nohup`/`&`.
+
+## 5. Ranked opportunities (post-fix)
+
+1. **~~Full-suite affordance~~ — LANDED** (f0c64adc). Test: ep5 validity.
+2. **`d-run-benchmark` launcher** — codifies the env block (PATH, DSH_HOME,
+   DSH_PROFILE_DIR, LLAMA_API_KEY, DSH_PERMISSION_MODE) + `newgrp docker`
+   re-exec; removes the two boot-failure modes above. Rung: mechanism over
+   prose.
+3. **Time-bonus calibration** — ep1 lost 6 points to a 30-second overshoot
+   of the 90-min threshold. Options: measure agent-active time only
+   (exclude suite scoring), or widen the window. Needs ≥2 valid runs'
+   duration data before deciding (ep5+ supplies it).
+4. **Identity-gate ergonomics** — ep2's mistake (edit inside `Test/e2e`) is
+   now mostly unrepresentable for the full-suite case, but other
+   `Test/e2e` edits (new test fixtures) still break identity silently at
+   scoring time. Candidate: a cheap pre-score identity check the agent can
+   run itself (the gate script ep3 invented — promote it into the starter).
+5. **Coverage signal** — ep1 51.4% vs ep2/3 ~37–38%: valid full-suite runs
+   more than double coverage. Coverage is not scored; worth reporting as a
+   secondary metric in the campaign table (already done above).
+
+## 6. Negative controls (mechanism inventory)
+
+| Mechanism | Negative control | Status |
+|-----------|------------------|--------|
+| Full-suite Infra overlay | ep3's tier-stack invocation = 2/81 on same tree; fixed = 81/81 | ✅ proven |
+| Identity gate (frozen `Test/e2e`) | ep2 added a file → invalid (gate fires) | ✅ proven |
+| COUNT gate (81 baseline) | ep3 ran 473 total → invalid (gate fires) | ✅ proven |
+| `newgrp docker` re-exec (runbook) | pre-fix shells hit `permission denied` on socket | ✅ documented + hit |
+| d-run-benchmark env block | ep5 launches 1 & 2 died on stripped env | ⏳ candidate |
+
+## 7. Pending sections (ep5–10)
+
+- Per-run stats rows + validity outcomes.
+- Does the framework fix hold? (ep5 = hypothesis test; expect valid.)
+- New failure modes on the fixed starter (taxonomy growth).
+- Final ranked opportunities with 10-run evidence.
+- Time-bonus calibration data (durations of valid runs).
+
+---
+*Sources: `/tmp/harness-runs/campaign.log`, `iterations.jsonl`,
+`run-*-results.json`, session traces under `~/.dsh/cream/sessions/`,
+`ep[1-5]-benchmark.log`.*
