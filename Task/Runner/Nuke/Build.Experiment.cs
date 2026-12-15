@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -34,17 +34,10 @@ public partial class Build
     ("TestServerPostmanFeedAndArticles", "FeedAndArticles"),
   };
 
-  // The tier overlays whose union is the full E2E suite: every
-  // E2eTests.Tests.* namespace declared in Test/e2e/E2eTests. The benchmark
-  // always scores against this full set, never the starter's subset.
-  private static readonly string[] ExperimentE2eTiers =
-  {
-    "Auth",
-    "Articles",
-    "Feed",
-    "Mobile",
-    "Multitenancy",
-  };
+  // NOTE: the full E2E suite's namespace list lives in
+  // Infra/docker-compose.e2e-full-suite.yml (applied last by TestE2e, because
+  // docker compose replaces sequence values across -f files). The tier
+  // overlays in Test/e2e/ are used by the per-tier TestE2e* targets only.
 
   internal Target RunExperiment => _ => _
       .Description("Run one RealWorld benchmark experiment: export the frozen starter, launch the dsh headless agent, run the six evaluation suites, parse and score")

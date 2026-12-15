@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Nuke;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -192,17 +192,17 @@ public partial class Build
     {
       Log.Information("Running E2E tests with Docker Compose");
 
-      // The benchmark scores against the FULL suite, never a subset: the base
-      // compose command only lists the namespaces that pass on the starter, so
-      // layer every tier overlay on top. The overlays' union is exactly the
-      // twelve E2eTests.Tests.* namespaces declared in the test project, and
-      // later -f files override the earlier command, so the full set wins.
-      var e2eOverlays = string.Join(
-          " ",
-          ExperimentE2eTiers.Select(t => $"-f Test/e2e/docker-compose.{t}.yml"));
+      // The benchmark scores against the FULL suite, never a subset. Docker
+      // compose REPLACES sequence values across -f files (the last -f file's
+      // command wins), so layering the tier overlays would run only the final
+      // overlay's namespaces. Infra/docker-compose.e2e-full-suite.yml restates
+      // the union of every tier overlay command — all twelve E2eTests.Tests.*
+      // namespaces declared in the test project — and is applied last, so the
+      // full set wins. (Test/e2e/ is frozen by the benchmark identity gate;
+      // the tier overlays remain for the per-tier TestE2e* targets.)
       var composeFiles = SkipPublish
-          ? $"-f Test/e2e/docker-compose.yml {e2eOverlays} -f Test/e2e/docker-compose.ci.yml"
-          : $"-f Test/e2e/docker-compose.yml {e2eOverlays}";
+          ? $"-f Test/e2e/docker-compose.yml -f Infra/docker-compose.e2e-full-suite.yml -f Test/e2e/docker-compose.ci.yml"
+          : $"-f Test/e2e/docker-compose.yml -f Infra/docker-compose.e2e-full-suite.yml";
       var upArgs = SkipPublish
           ? $"compose {composeFiles} up --no-build --abort-on-container-exit"
           : $"compose {composeFiles} up --build --abort-on-container-exit";

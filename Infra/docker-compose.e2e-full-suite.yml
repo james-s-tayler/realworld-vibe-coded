@@ -1,0 +1,15 @@
+# Full E2E suite override — applied LAST by the TestE2e target.
+#
+# Why this file exists: docker compose replaces (not merges) sequence values
+# across -f files, so the LAST -f file's `command` wins. The tier overlays in
+# Test/e2e/ each carry a subset of namespaces, therefore layering them only
+# runs the final overlay (Multitenancy = 2 tests). This file restates the full
+# union of every overlay command — all twelve E2eTests.Tests.* namespaces —
+# so the benchmark's full-suite gate (every starter [Fact]/[Theory] must run)
+# is satisfied mechanically.
+#
+# Test/e2e/ is frozen (benchmark identity gate), so this override lives outside
+# it. Keep the namespace list in sync with Test/e2e/E2eTests/Tests/.
+services:
+  playwright:
+    command: ["-trx", "/Reports/Test/e2e/Results/e2e-results.trx", "-namespace", "E2eTests.Tests.DashboardPage", "-namespace", "E2eTests.Tests.LoginPage", "-namespace", "E2eTests.Tests.RegisterPage", "-namespace", "E2eTests.Tests.SwaggerPage", "-namespace", "E2eTests.Tests.SettingsPage", "-namespace", "E2eTests.Tests.UsersPage", "-namespace", "E2eTests.Tests.ProfilePage", "-namespace", "E2eTests.Tests.Multitenancy", "-namespace", "E2eTests.Tests.Mobile", "-namespace", "E2eTests.Tests.HomePage", "-namespace", "E2eTests.Tests.ArticlePage", "-namespace", "E2eTests.Tests.EditorPage"]
