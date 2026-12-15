@@ -69,7 +69,7 @@ Negative control: ep3's tier-stack invocation on the same tree ran **2**.
 |------|-----------|-------------|---------------------------|
 | Gated-tree edit | ep2 | Agent edits files inside the frozen `Test/e2e/` to solve a problem the frozen tree should have already solved | Full-suite overlay in `Infra/` (starter) — agent never needs to touch `Test/e2e` for the full run |
 | Scored-vs-session divergence | ep2, ep3 | Agent's private gate green; runner's canonical re-run not | Same mechanism: runner and agent now share one invocation |
-| Gate-script thrash | ep3 | 75 reasoning blocks re-deriving overlay layering; OOM-sqlserver kill (exit 137) burned a cycle | Affordance in starter removes the derivation task |
+| Gate-script thrash | ep3 only | 75 reasoning blocks re-deriving overlay layering (ep2: 0 — it solved via one overlay file instead; ep3 never created the overlay and thrashed); 238 exit-137 mentions + 15 OOM mentions — a sqlserver OOM kill burned cycles | Affordance in starter removes the derivation task |
 | Time-bonus cliff | ep1 | 90.5 min vs 90-min threshold → time bonus 0 (−6 pts) | Harness-side: none yet (candidate: raise threshold or measure differently) |
 
 ## 4. Harness/environment incidents (campaign infrastructure)
