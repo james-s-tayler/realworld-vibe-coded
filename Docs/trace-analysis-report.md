@@ -24,8 +24,13 @@ ep4 = killed to land the framework fix; ep5 = killed to land the port fix
 | 5 | run-20261215-004738-193606 | f0c64adc | — | killed | — | — | ~2 (in flight) | ~45 min | operator kill to land port determinism; friction baseline (23 port-export + 27 newgrp tool calls) |
 | 6 | run-20261215-013012-428957 | 2998b66d* | **76** | ✅ | 552/552 | 51.6% | 8 | 107.4 min | none — time bonus 0 (107 min > 90); all 7 suites exit 0 |
 | 7 | run-20261215-032430-949822 | 7f48ba12 | **77** | ✅ | 552/552 | 52.0% | 8 | 85.0 min | none — **time bonus 1** (first run under 90 min); all suites exit 0 |
-| 8 | run-20261215-045619-1434824 | 4511b5e2* | — | — | — | — | — | — | *cooking (chained)* |
-| 9–10 | — | — | — | — | — | — | — | — | chained via d-run-benchmark |
+| 8 | run-20261215-045619-1434824 | 4511b5e2* | 45 | ❌ | 552/552* | 37.4% | 11 | 75.8 min | TestServer exit 255 — starter race: FeatureFlagOverrideTests mutates the shared fixture; xUnit parallel classes race ListFeatureFlags (ep7's agent fixed it in-run, ep8's didn't) |
+| 9 | run-20261215-061845-1807834 | d895dcb9 | — | — | — | — | — | — | *cooking (chained)* |
+| 10 | — | — | — | — | — | — | — | — | chained via d-run-benchmark |
+
+\* Ep8's 552/552 counts the five Postman suites + e2e; TestServer's own
+functional run had 1 failure (77/78) which flips validity. The race is a
+**starter defect** — two of three mechanism runs surfaced it independently.
 
 \* Starter 7f48ba12 is a docs-only delta on 2998b66d (report updates; the
 Test/e2e tree and runner are byte-identical), so ep6/ep7 share one mechanism
