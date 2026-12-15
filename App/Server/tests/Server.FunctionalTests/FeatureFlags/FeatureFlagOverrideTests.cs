@@ -3,6 +3,7 @@ using Server.Web.FeatureFlags.List;
 
 namespace Server.FunctionalTests.FeatureFlags;
 
+[Collection("FeatureFlags")]
 public class FeatureFlagOverrideTests : AppTestBase, IDisposable
 {
   public FeatureFlagOverrideTests(ApiFixture apiFixture, ITestOutputHelper output) : base(apiFixture, output)

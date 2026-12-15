@@ -22,6 +22,9 @@ public partial class Build
   [Parameter("Suppress verbose output for agent context efficiency")]
   internal readonly bool Agent;
 
+  [Parameter("Optional dotnet-test filter expression, e.g. FullyQualifiedName~Server.FunctionalTests.FeatureFlags")]
+  internal readonly string? Filter;
+
   internal Target TestServer => _ => _
       .Description("Run backend tests and generate test and coverage reports")
       .DependsOn(InstallDotnetToolLiquidReports)
@@ -36,6 +39,7 @@ public partial class Build
           var connectionString = $"Server=localhost,{sqlPort};Database=Conduit;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true";
           DotNetTest(s => s
                 .SetProjectFile(ServerSolution)
+                .SetFilter(string.IsNullOrWhiteSpace(Filter) ? null : Filter)
                 .SetLoggers("trx")
                 .SetResultsDirectory(ReportsServerResultsDirectory)
                 .SetSettingsFile(RootDirectory / "App" / "Server" / "coverlet.runsettings")

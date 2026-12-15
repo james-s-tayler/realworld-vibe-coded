@@ -201,6 +201,10 @@
           "type": "string",
           "description": "Base directory for experiment workspaces"
         },
+        "Filter": {
+          "type": "string",
+          "description": "Optional dotnet-test filter expression, e.g. FullyQualifiedName~Server.FunctionalTests.FeatureFlags"
+        },
         "Force": {
           "type": "boolean",
           "description": "Force operation without confirmation"

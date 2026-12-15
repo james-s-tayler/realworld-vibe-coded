@@ -2,6 +2,7 @@
 
 namespace Server.FunctionalTests.FeatureFlags;
 
+[Collection("FeatureFlags")]
 public class ListFeatureFlagsTests : AppTestBase
 {
   public ListFeatureFlagsTests(ApiFixture apiFixture, ITestOutputHelper output) : base(apiFixture, output)

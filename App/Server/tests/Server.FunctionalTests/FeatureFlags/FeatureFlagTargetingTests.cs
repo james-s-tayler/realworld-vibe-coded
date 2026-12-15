@@ -2,6 +2,7 @@
 
 namespace Server.FunctionalTests.FeatureFlags;
 
+[Collection("FeatureFlags")]
 public class FeatureFlagTargetingTests : AppTestBase
 {
   private const int TenantCount = 15;
