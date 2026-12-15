@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Text;
+using System.Text.Json;
 using Nuke;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -24,6 +25,11 @@ public partial class Build
 
   [Parameter("Optional dotnet-test filter expression, e.g. FullyQualifiedName~Server.FunctionalTests.FeatureFlags")]
   internal readonly string? Filter;
+
+  /// <summary>Maximum number of failed tests the agent-facing failures
+  /// overview lists with line anchors; RenderFailuresOverview summarises the
+  /// remainder as "…and N more". Package-private for the unit tests.</summary>
+  internal const int MaxListedFailures = 20;
 
   internal Target TestServer => _ => _
       .Description("Run backend tests and generate test and coverage reports")
@@ -64,7 +70,7 @@ public partial class Build
                   .SetTargetDirectory(ReportsServerArtifactsDirectory / "Coverage")
                   .SetReportTypes(ReportTypes.Html, ReportTypes.Cobertura)));
 
-        Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestServer)} Results\"");
+        Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --template {SlimTestReportTemplate} --title \"nuke {nameof(TestServer)} Results\"");
 
         // Extract summary from Report.md (everything before first "---")
         var reportSummaryFile = ReportsServerArtifactsDirectory / "Tests" / "ReportSummary.md";
@@ -73,6 +79,7 @@ public partial class Build
         if (Agent)
         {
           PrintReportSummary(reportSummaryFile);
+          PrintFailuresOverview(reportFile);
         }
 
         coverageTask.Wait();
@@ -113,7 +120,7 @@ public partial class Build
 
         try
         {
-          Liquid($"--inputs \"File=*.trx;Folder={ReportsClientResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestClient)} Results\"");
+          Liquid($"--inputs \"File=*.trx;Folder={ReportsClientResultsDirectory}\" --output-file {reportFile} --template {SlimTestReportTemplate} --title \"nuke {nameof(TestClient)} Results\"");
 
           // Extract summary from Report.md (everything before first "---")
           var reportSummaryFile = ReportsClientArtifactsDirectory / "ReportSummary.md";
@@ -122,6 +129,7 @@ public partial class Build
           if (Agent)
           {
             PrintReportSummary(reportSummaryFile);
+            PrintFailuresOverview(reportFile);
           }
         }
         catch (Exception ex)
@@ -248,7 +256,7 @@ public partial class Build
         try
         {
           Liquid(
-            $"--inputs \"File=*.trx;Folder={ReportsTestE2eResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestE2e)} Results\"");
+            $"--inputs \"File=*.trx;Folder={ReportsTestE2eResultsDirectory}\" --output-file {reportFile} --template {SlimTestReportTemplate} --title \"nuke {nameof(TestE2e)} Results\"");
 
           // Extract summary from Report.md (everything before first "---")
           var reportSummaryFile = ReportsTestE2eArtifactsDirectory / "ReportSummary.md";
@@ -257,6 +265,7 @@ public partial class Build
           if (Agent)
           {
             PrintReportSummary(reportSummaryFile);
+            PrintFailuresOverview(reportFile);
           }
         }
         catch (Exception ex)
@@ -314,6 +323,222 @@ public partial class Build
       .DependsOn(PathsCleanDirectories)
       .Executes(() => RunE2eCollection("Mobile"));
 
+  // Failures surfacing: the published Report.md already carries failed test
+  // name + full message + stack trace, but the default LiquidTestReports
+  // shape buried them under ~3000 lines of per-test SUCCESS detail, so
+  // agents re-parsed it with throwaway python heredocs. The slim template
+  // (SlimTestReportTemplate) inverts that — stats + failures only — and the
+  // helpers below turn the result into an agent-facing index: per-failure
+  // line anchors the agent can ranged-read
+  // (offset=line_i, limit=line_{i+1}-line_i; the last failure ends at
+  // totalLines). Pure statics so Nuke.Tests can test them without a build
+  // context; thin instance wrappers do the logging.
+
+  /// <summary>Scans a LiquidTestReport Report.md for per-test ❌ failure
+  /// blocks and returns one entry per failed test: the 1-based LINE NUMBER of
+  /// the ❌ test-name line, the test name, and the FIRST line of its Message
+  /// blockquote (multi-line messages truncate to that first line). The
+  /// "❌ Failed (N)" group header is a block label, not a test — it carries
+  /// the ❌ mid-line, while a per-test name line sits directly under a lone
+  /// "&lt;summary&gt;" line. Capped at <see cref="MaxListedFailures"/>;
+  /// RenderFailuresOverview summarises the remainder via
+  /// <see cref="CountFailureBlocks"/>. Package-private for the unit tests.</summary>
+  internal static List<(int Line, string Test, string Message)> ExtractFailures(AbsolutePath reportFile)
+  {
+    var failures = new List<(int Line, string Test, string Message)>();
+    if (!reportFile.FileExists())
+    {
+      return failures;
+    }
+
+    var lines = reportFile.ReadAllLines();
+    for (var i = 0; i < lines.Length && failures.Count < MaxListedFailures; i++)
+    {
+      if (!IsFailureNameLine(lines, i))
+      {
+        continue;
+      }
+
+      var name = lines[i].Trim()["❌ ".Length..].Trim();
+      failures.Add((i + 1, name, FirstMessageLine(lines, i)));
+    }
+
+    return failures;
+  }
+
+  /// <summary>Counts ALL per-test ❌ failure blocks — the uncapped total
+  /// ExtractFailures truncates. Same block signature, so the
+  /// "❌ Failed (N)" group header never counts. Package-private for the unit
+  /// tests.</summary>
+  internal static int CountFailureBlocks(AbsolutePath reportFile)
+  {
+    if (!reportFile.FileExists())
+    {
+      return 0;
+    }
+
+    var lines = reportFile.ReadAllLines();
+    var count = 0;
+    for (var i = 0; i < lines.Length; i++)
+    {
+      if (IsFailureNameLine(lines, i))
+      {
+        count++;
+      }
+    }
+
+    return count;
+  }
+
+  /// <summary>Renders the agent-facing failures overview: the report file
+  /// name, its TOTAL line count, and one line per failed test
+  /// ("[i] line {N} — {Test}: {firstMessageLine}") so the agent can index
+  /// into a specific failure block with a ranged read
+  /// (offset=line_i, limit=line_{i+1}-line_i; the last failure ends at
+  /// totalLines). Green runs render "Failures: none"; past
+  /// <see cref="MaxListedFailures"/> the remainder becomes "…and N more".
+  /// Package-private for the unit tests.</summary>
+  internal static string RenderFailuresOverview(AbsolutePath reportFile, string fileName)
+  {
+    var totalLines = reportFile.FileExists() ? reportFile.ReadAllLines().Length : 0;
+    var failures = ExtractFailures(reportFile);
+    var total = CountFailureBlocks(reportFile);
+
+    var sb = new StringBuilder();
+    sb.Append("Test report: ").Append(fileName).Append(" (").Append(totalLines).Append(" lines)");
+    sb.Append('\n').Append("Failures: ").Append(total == 0 ? "none" : total.ToString());
+    for (var i = 0; i < failures.Count; i++)
+    {
+      sb.Append('\n')
+        .Append('[').Append(i + 1).Append("] line ").Append(failures[i].Line)
+        .Append(" — ").Append(failures[i].Test).Append(": ").Append(failures[i].Message);
+    }
+
+    if (total > failures.Count)
+    {
+      sb.Append('\n').Append("…and ").Append(total - failures.Count).Append(" more");
+    }
+
+    return sb.ToString();
+  }
+
+  /// <summary>
+  /// Extracts the summary section from a LiquidTestReport Report.md file.
+  /// The summary is everything before the first "---" separator.
+  ///
+  /// In the CI pipeline we output the full report to the job summary,
+  /// and we append the link to the full report to this ReportSummary.md.
+  /// That way the PR comment shows the high level pass/fail stats,
+  /// and allows developers to click through to the full report if needed.
+  ///
+  /// This is necessary since having the full report in the comment wont scale
+  /// and is likely to hit size limits on comments.
+  ///
+  /// Behavior-identical under the slim report: the first "---" still closes
+  /// the Run Summary block, so the CI ReportSummary.md (counts + link)
+  /// artifact is unchanged. Package-private for the unit tests.
+  /// </summary>
+  internal static void ExtractReportSummary(AbsolutePath reportFile, AbsolutePath summaryFile)
+  {
+    if (!reportFile.FileExists())
+    {
+      Log.Warning("Report file not found: {ReportFile}", reportFile);
+      return;
+    }
+
+    var lines = reportFile.ReadAllLines();
+    var summaryLines = new List<string>();
+
+    foreach (var line in lines)
+    {
+      if (line.Trim() == "---")
+      {
+        break;
+      }
+
+      summaryLines.Add(line);
+    }
+
+    summaryFile.WriteAllLines(summaryLines);
+    Log.Information("Extracted report summary to: {SummaryFile}", summaryFile);
+  }
+
+  /// <summary>A per-test failure name line: the trimmed line starts with the
+  /// ❌ marker AND the previous line is a lone "&lt;summary&gt;" tag. The
+  /// "❌ Failed (N)" group header fails both conditions (❌ mid-line; previous
+  /// line "&lt;details&gt;"), which is the parser's negative control.</summary>
+  private static bool IsFailureNameLine(string[] lines, int index)
+  {
+    return index > 0
+        && lines[index].Trim().StartsWith("❌ ", StringComparison.Ordinal)
+        && lines[index - 1].Trim() == "<summary>";
+  }
+
+  /// <summary>The first line of the Message blockquote following a failed
+  /// test's name line: the text after "&lt;blockquote&gt;" on the first
+  /// blockquote line (trailing "&lt;/blockquote&gt;" stripped), or the first
+  /// non-empty line when the blockquote opens empty. String.Empty when the
+  /// block has no Message section.</summary>
+  private static string FirstMessageLine(string[] lines, int nameLineIndex)
+  {
+    const string blockquoteOpen = "<blockquote>";
+    const string blockquoteClose = "</blockquote>";
+
+    for (var i = nameLineIndex + 1; i < lines.Length; i++)
+    {
+      var trimmed = lines[i].Trim();
+      if (trimmed == "</details>")
+      {
+        break; // this failure block ended without a Message section
+      }
+
+      if (trimmed != "Message:")
+      {
+        continue;
+      }
+
+      for (var j = i + 1; j < lines.Length; j++)
+      {
+        var openIndex = lines[j].IndexOf(blockquoteOpen, StringComparison.Ordinal);
+        if (openIndex < 0)
+        {
+          if (!string.IsNullOrWhiteSpace(lines[j]))
+          {
+            return lines[j].Trim();
+          }
+
+          continue;
+        }
+
+        var text = lines[j][(openIndex + blockquoteOpen.Length)..];
+        var closeIndex = text.IndexOf(blockquoteClose, StringComparison.Ordinal);
+        if (closeIndex >= 0)
+        {
+          text = text[..closeIndex];
+        }
+
+        text = text.Trim();
+        if (text.Length > 0)
+        {
+          return text;
+        }
+
+        // Blockquote opened empty — the message starts on a later line.
+        for (var k = j + 1; k < lines.Length; k++)
+        {
+          if (!string.IsNullOrWhiteSpace(lines[k]) && lines[k].Trim() != blockquoteClose)
+          {
+            return lines[k].Trim();
+          }
+        }
+
+        return string.Empty;
+      }
+    }
+
+    return string.Empty;
+  }
+
   private void RunE2eCollection(string collectionName)
   {
     Log.Information("Running E2E {CollectionName} tests with Docker Compose", collectionName);
@@ -360,7 +585,7 @@ public partial class Build
       try
       {
         Liquid(
-          $"--inputs \"File=*.trx;Folder={ReportsTestE2eResultsDirectory}\" --output-file {reportFile} --title \"nuke TestE2e{collectionName} Results\"");
+          $"--inputs \"File=*.trx;Folder={ReportsTestE2eResultsDirectory}\" --output-file {reportFile} --template {SlimTestReportTemplate} --title \"nuke TestE2e{collectionName} Results\"");
 
         var reportSummaryFile = ReportsTestE2eArtifactsDirectory / "ReportSummary.md";
         ExtractReportSummary(reportFile, reportSummaryFile);
@@ -368,6 +593,7 @@ public partial class Build
         if (Agent)
         {
           PrintReportSummary(reportSummaryFile);
+          PrintFailuresOverview(reportFile);
         }
       }
       catch (Exception ex)
@@ -453,41 +679,28 @@ public partial class Build
     }
   }
 
-  /// <summary>
-  /// Extracts the summary section from a LiquidTestReport Report.md file.
-  /// The summary is everything before the first "---" separator.
-  ///
-  /// In the CI pipeline we output the full report to the job summary,
-  /// and we append the link to the full report to this ReportSummary.md.
-  /// That way the PR comment shows the high level pass/fail stats,
-  /// and allows developers to click through to the full report if needed.
-  ///
-  /// This is necessary since having the full report in the comment wont scale
-  /// and is likely to hit size limits on comments.
-  /// </summary>
-  private void ExtractReportSummary(AbsolutePath reportFile, AbsolutePath summaryFile)
+  /// <summary>Prints the agent-facing failures overview for a Report.md under
+  /// the same Agent gate as PrintReportSummary — stats first, then the
+  /// failure index with line anchors, as one consolidated agent-facing block.
+  /// The file name is the report path relative to the repo root so the agent
+  /// can ranged-read it directly.</summary>
+  private void PrintFailuresOverview(AbsolutePath reportFile)
   {
     if (!reportFile.FileExists())
     {
-      Log.Warning("Report file not found: {ReportFile}", reportFile);
       return;
     }
 
-    var lines = reportFile.ReadAllLines();
-    var summaryLines = new List<string>();
+    var rootPrefix = ((string)RootDirectory).TrimEnd('/') + "/";
+    var fullPath = (string)reportFile;
+    var fileName = fullPath.StartsWith(rootPrefix, StringComparison.Ordinal)
+        ? fullPath[rootPrefix.Length..]
+        : fullPath;
 
-    foreach (var line in lines)
+    foreach (var line in RenderFailuresOverview(reportFile, fileName).Split('\n'))
     {
-      if (line.Trim() == "---")
-      {
-        break;
-      }
-
-      summaryLines.Add(line);
+      Log.Information(line);
     }
-
-    summaryFile.WriteAllLines(summaryLines);
-    Log.Information("Extracted report summary to: {SummaryFile}", summaryFile);
   }
 
   private void RunPostmanCollection(string collectionName)

@@ -58,6 +58,11 @@ public partial class Build
 
   internal AbsolutePath LocalNuGetFeedDirectory => RootDirectory / ".local-nuget";
 
+  /// <summary>The repo-local LiquidTestReports template that renders the SLIM
+  /// test report (Run Summary stats + failed-test blocks only, no per-test
+  /// success table). Passed to every Liquid invocation in Build.Test.cs.</summary>
+  internal AbsolutePath SlimTestReportTemplate => TaskRunnerDirectory / "Nuke" / "templates" / "slim-test-report.liquid";
+
   #endregion
 
   #region Claude
