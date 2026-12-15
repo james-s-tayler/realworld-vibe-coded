@@ -82,19 +82,28 @@ Not agent failures — operator-side boot gaps hit while launching ep5:
 2. **systemd-run env stripping:** first ep5 launch died exit 127 (no PATH →
    `dsh` not found); second died exit 1 (no `DSH_HOME`/`DSH_PROFILE_DIR` →
    fresh empty `~/.dsh/profiles/headless` shadowed cream's r9700 route).
-   Fixed by explicit env block on the service unit. **Candidate mechanism:**
-   a `d-run-benchmark` launcher script carrying the env block, so every
-   episode launch is one command with no drift.
-3. **Scope-guard `nohup` rejection:** background jobs must use
+   Fixed by explicit env block on the service unit.
+3. **Agent-side env friction (operator flag):** ep5 burned 23/390 tool calls
+   re-exporting ports and 27 on `newgrp docker` wrappers — the starter prompt
+   *instructs* the per-call export, so the friction was prompt-shaped.
+   **Mechanism LANDED:** `scripts/d-run-benchmark` — engine-liveness
+   fail-fast, DSH env block, `PORT_*` pre-exported at launch (runner passes
+   env through; prompt's export demoted to a manual-launch pointer). Docker
+   group turned out non-blocking: the agent's bash transport re-execs with
+   group 955 itself (0 permission-denied results in ep5); systemd `Group=`
+   on a user unit fails "Operation not permitted" — measured, not assumed.
+   **A/B for the report:** ep5 = friction launch (baseline) vs ep6+ =
+   mechanism launch.
+4. **Scope-guard `nohup` rejection:** background jobs must use
    `systemd-run --user --unit=…` (own scope), not `nohup`/`&`.
 
 ## 5. Ranked opportunities (post-fix)
 
 1. **~~Full-suite affordance~~ — LANDED** (f0c64adc). Test: ep5 validity.
-2. **`d-run-benchmark` launcher** — codifies the env block (PATH, DSH_HOME,
-   DSH_PROFILE_DIR, LLAMA_API_KEY, DSH_PERMISSION_MODE) + `newgrp docker`
-   re-exec; removes the two boot-failure modes above. Rung: mechanism over
-   prose.
+2. **~~`d-run-benchmark` launcher~~ — LANDED** (`scripts/d-run-benchmark`,
+   2026-12-15): engine-liveness check + DSH env block + PORT pre-export;
+   prompt's port instruction demoted to pointer. Negative control: ep5
+   (friction launch, 50 env-friction tool calls) vs ep6+ (mechanism launch).
 3. **Time-bonus calibration** — ep1 lost 6 points to a 30-second overshoot
    of the 90-min threshold. Options: measure agent-active time only
    (exclude suite scoring), or widen the window. Needs ≥2 valid runs'
