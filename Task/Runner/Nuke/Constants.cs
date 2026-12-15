@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using Nuke.Common.IO;
 
 namespace Nuke;

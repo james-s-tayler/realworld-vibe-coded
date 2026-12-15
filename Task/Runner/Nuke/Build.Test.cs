@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Nuke;
 using Nuke.Common;
 using Nuke.Common.IO;
