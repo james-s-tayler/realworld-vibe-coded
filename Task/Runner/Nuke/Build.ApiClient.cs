@@ -1,4 +1,4 @@
-﻿using Nuke.Common;
+using Nuke.Common;
 using Nuke.Common.Tooling;
 using Serilog;
 
@@ -22,7 +22,7 @@ public partial class Build
         environmentVariables: new Dictionary<string, string>
         {
           ["ASPNETCORE_ENVIRONMENT"] = "Development",
-          ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{ResolvePort("PORT_API_HTTP", 5000)}",
+          ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{ResolvePort("PORT_API_HTTP", 5100)}",
         });
       result.AssertWaitForExit();
       result.AssertZeroExitCode();
