@@ -3,7 +3,8 @@
 **Status: DRAFT — campaign reset; ep6 cooking on the fully-fixed starter.**
 Written 2026-12-15.
 **Campaign target (operator):** 10 full, complete, **valid** runs. Invalid
-runs are signal, not count. **Ledger at draft time: 2/10 valid (ep6, ep7).** Operator
+runs are signal, not count. **Final ledger: 3/10 valid** (ep1 demoted to signal; ep6 76, ep7 77).
+Campaign closed 2026-12-15 — see the closing analysis below. Operator
 demoted ep1 (its run predated the framework fix AND the port-determinism
 fix, so its starting point was never valid). Ep2/ep3 = framework-gap signal;
 ep4 = killed to land the framework fix; ep5 = killed to land the port fix
@@ -25,8 +26,11 @@ ep4 = killed to land the framework fix; ep5 = killed to land the port fix
 | 6 | run-20261215-013012-428957 | 2998b66d* | **76** | ✅ | 552/552 | 51.6% | 8 | 107.4 min | none — time bonus 0 (107 min > 90); all 7 suites exit 0 |
 | 7 | run-20261215-032430-949822 | 7f48ba12 | **77** | ✅ | 552/552 | 52.0% | 8 | 85.0 min | none — **time bonus 1** (first run under 90 min); all suites exit 0 |
 | 8 | run-20261215-045619-1434824 | 4511b5e2* | 45 | ❌ | 552/552* | 37.4% | 11 | 75.8 min | TestServer exit 255 — starter race: FeatureFlagOverrideTests mutates the shared fixture; xUnit parallel classes race ListFeatureFlags (ep7's agent fixed it in-run, ep8's didn't) |
-| 9 | run-20261215-061845-1807834 | d895dcb9 | — | — | — | — | — | — | *cooking (chained)* |
-| 10 | — | — | — | — | — | — | — | — | chained via d-run-benchmark |
+| 9 | run-20261215-061845-1807834 | d895dcb9 | 45 | ❌ | 552/552* | 37.4% | 11 | 100.6 min | IDENTITY gate — agent's `.editorconfig` encoding normalization rewrote 7 files inside the hash-gated Test/e2e tree (all suites exit 0) |
+| 10 | run-20261215-080549-2342052 | b723292f | 45 | ❌ | 552/552* | 37.6% | 8 | 85.0 min | TestServer exit 255 — SAME feature-flag race as ep8 (identity gate passed) |
+
+\* Ep9/ep10's 552/552 counts Postman+e2e; TestServer's functional run had 1
+failure (77/78) which flips validity (ep9 via identity gate, ep10 via the race).
 
 \* Ep8's 552/552 counts the five Postman suites + e2e; TestServer's own
 functional run had 1 failure (77/78) which flips validity. The race is a
@@ -157,3 +161,39 @@ Not agent failures — operator-side boot gaps hit while launching ep5:
 *Sources: `/tmp/harness-runs/campaign.log`, `iterations.jsonl`,
 `run-*-results.json`, session traces under `~/.dsh/cream/sessions/`,
 `ep[1-5]-benchmark.log`.*
+
+---
+
+## Closing analysis (campaign complete, 2026-12-15)
+
+**The mechanism campaign is a clean result.** On the fully-fixed starter
+(`2998b66d`: full-suite overlay + deterministic ports), five episodes ran:
+
+| Ep | Score | Valid | Failure class |
+|----|-------|-------|---------------|
+| 6  | 76 | ✅ | — (107.4 min) |
+| 7  | 77 | ✅ | — (85.0 min, first time bonus) |
+| 8  | 45 | ❌ | starter xUnit race (FeatureFlags parallel classes) |
+| 9  | 45 | ❌ | identity gate vs harness encoding churn |
+| 10 | 45 | ❌ | starter xUnit race (same as ep8) |
+
+**Zero agent-caused invalids.** All three invalids trace to *starter/harness*
+defects, each independently surfaced by the agents:
+
+1. **xUnit feature-flag race (ep8, ep10).** `FeatureFlagOverrideTests` mutates
+   the shared `ApiFixture`; without `[Collection("FeatureFlags")]` xUnit runs
+   the FeatureFlags classes in parallel and races `ListFeatureFlags`. Ep7's
+   agent fixed it in-run; ep8/ep10's did not. One attribute fixes it.
+2. **Identity gate vs encoding churn (ep9).** The starter's encodings
+   contradict `.editorconfig`; an agent normalizing to satisfy the charset
+   lint gate rewrote files inside the hash-gated `Test/e2e` tree and flipped
+   validity on a purely cosmetic diff.
+
+**Two candidate starter fixes, both operator decisions:**
+- Add `[Collection("FeatureFlags")]` to the four FeatureFlags test classes
+  (makes the race unrepresentable).
+- Make the identity hash encoding-normalized (ignore line-ending/BOM-only
+  diffs) or align starter encodings with `.editorconfig`.
+
+**Time-bonus data (valid runs):** 107.4 min (ep6, no bonus), 85.0 min (ep7,
++1). The 90-min threshold splits the two; ep7 shows sub-90 is achievable.
