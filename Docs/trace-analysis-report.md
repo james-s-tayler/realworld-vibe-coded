@@ -184,10 +184,12 @@ defects, each independently surfaced by the agents:
    the shared `ApiFixture`; without `[Collection("FeatureFlags")]` xUnit runs
    the FeatureFlags classes in parallel and races `ListFeatureFlags`. Ep7's
    agent fixed it in-run; ep8/ep10's did not. One attribute fixes it.
-2. **Identity gate vs encoding churn (ep9).** The starter's encodings
-   contradict `.editorconfig`; an agent normalizing to satisfy the charset
-   lint gate rewrote files inside the hash-gated `Test/e2e` tree and flipped
-   validity on a purely cosmetic diff.
+2. **Identity gate vs encoding churn (ep9) — FIXED 2026-12-15** (commits
+   `f51c1f6a` + `5fa63e80`): the identity hash is now encoding-normalized
+   (BOM stripped, CRLF→LF before hashing — negative control red→green, 17/17)
+   and the starter's 12 violator files were aligned with `.editorconfig`
+   (byte-identical to ep9's post-normalization tree). Ep9 re-scores
+   **45 invalid → 76 valid**; campaign valid count on re-score: 4/10.
 
 **Two candidate starter fixes, both operator decisions:**
 - Add `[Collection("FeatureFlags")]` to the four FeatureFlags test classes
