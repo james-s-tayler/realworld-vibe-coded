@@ -1,10 +1,15 @@
 # RealWorld Benchmark Campaign — Trace Analysis Report
 
-**Status: DRAFT — ep5 cooking; ep6–10 pending.** Written 2026-12-15.
+**Status: DRAFT — campaign reset; ep6 cooking on the fully-fixed starter.**
+Written 2026-12-15.
 **Campaign target (operator):** 10 full, complete, **valid** runs. Invalid
-runs are signal, not count. Ep2/ep3 predate the framework fix and do not
-count; ep4 was killed to land the fix. **Ledger at draft time: 1/10 valid
-(ep1).**
+runs are signal, not count. **Ledger at draft time: 0/10 valid** — operator
+demoted ep1 (its run predated the framework fix AND the port-determinism
+fix, so its starting point was never valid). Ep2/ep3 = framework-gap signal;
+ep4 = killed to land the framework fix; ep5 = killed to land the port fix
+(friction baseline for the A/B). Ep6 = first run on starter `2998b66d`
+(full-suite overlay + deterministic ports); ep7+ chain via
+`scripts/d-run-benchmark`.
 
 ---
 
@@ -16,8 +21,9 @@ count; ep4 was killed to land the fix. **Ledger at draft time: 1/10 valid
 | 2 | run-20261214-182032-2299244 | de8ac2c6 | 45 | ❌ identity | 552/552 | 37.2% | 6 | 120 min | added `Test/e2e/docker-compose.Full.yml` → frozen-tree hash changed |
 | 3 | run-20261214-202719-3079660 | de8ac2c6 | 45 | ❌ count | 473/473 | 38.3% | 8 | 199 min | runner's TestE2e collapsed to 2/81 (compose last-wins) |
 | 4 | run-20261214-235326-4043088 | de8ac2c6 | — | killed | — | — | 0 (+2 in flight) | 47 min | operator kill to land framework fix |
-| 5 | run-20261215-004738-193606 | **f0c64adc** | — | — | — | — | — | — | *cooking — first run on fixed starter* |
-| 6–10 | — | f0c64adc | — | — | — | — | — | — | pending |
+| 5 | run-20261215-004738-193606 | f0c64adc | — | killed | — | — | ~2 (in flight) | ~45 min | operator kill to land port determinism; friction baseline (23 port-export + 27 newgrp tool calls) |
+| 6 | run-20261215-013012-428957 | **2998b66d** | — | — | — | — | — | — | *cooking — first run on fully-fixed starter* |
+| 7–10 | — | 2998b66d | — | — | — | — | — | — | chained via d-run-benchmark |
 
 Scoring notes: invalid runs score `floor(passed/total × 45)` (test-score
 only, no alignment/time bonuses) — hence the identical 45s. Valid ep1:
