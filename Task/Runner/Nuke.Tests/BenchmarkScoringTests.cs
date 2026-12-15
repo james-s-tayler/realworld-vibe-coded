@@ -16,10 +16,16 @@ public class BenchmarkScoringTests : IDisposable
 
   private sealed record TempRepo(AbsolutePath Root, string StarterSha, string Workspace);
 
+  private const string AlphaFixture =
+      "public class Alpha\n{\n  [Fact] public void A1() { }\n  [Fact] public void A2() { }\n}\n";
+
+  private const string BetaFixture =
+      "public class Beta\n{\n  [Theory] public void B1() { }\n}\n";
+
   private static readonly List<(string Path, string Content)> StarterFiles =
   [
-      ("Test/e2e/E2eTests/Tests/Alpha.cs", "public class Alpha\n{\n  [Fact] public void A1() { }\n  [Fact] public void A2() { }\n}\n"),
-      ("Test/e2e/E2eTests/Tests/Beta.cs", "public class Beta\n{\n  [Theory] public void B1() { }\n}\n"),
+      ("Test/e2e/E2eTests/Tests/Alpha.cs", AlphaFixture),
+      ("Test/e2e/E2eTests/Tests/Beta.cs", BetaFixture),
   ];
 
   [Fact]
@@ -74,6 +80,26 @@ public class BenchmarkScoringTests : IDisposable
     ]);
     var data = RunData(3, repo.StarterSha, repo.Workspace);
     Assert.False(Build.BenchmarkApplyFullSuiteGates(true, data, repo.Root));
+  }
+
+  [Theory]
+  [InlineData(true, true)]  // ep9's exact shape: a format run re-encoded the tree to BOM + CRLF.
+  [InlineData(false, true)] // Line endings only (CRLF).
+  [InlineData(true, false)] // BOM only.
+  public void FullSuiteGate_PassesWhenWorkspaceOnlyReencodesTheSuite(bool addBom, bool useCrlf)
+  {
+    // Negative control for the encoding-normalized identity hash: the starter
+    // fixture ships LF/no-BOM; the workspace re-encodes the same content the
+    // way a dotnet format run would. Identity is content modulo BOM/line
+    // endings, so the cosmetic repair must not flip the gate — while the
+    // content-change controls above and below still do.
+    var repo = CreateRepo(
+    [
+        ("Test/e2e/E2eTests/Tests/Alpha.cs", Reencode(AlphaFixture, addBom, useCrlf)),
+        ("Test/e2e/E2eTests/Tests/Beta.cs", Reencode(BetaFixture, addBom, useCrlf)),
+    ]);
+    var data = RunData(3, repo.StarterSha, repo.Workspace);
+    Assert.True(Build.BenchmarkApplyFullSuiteGates(true, data, repo.Root));
   }
 
   [Fact]
@@ -177,6 +203,19 @@ public class BenchmarkScoringTests : IDisposable
     return output.Trim();
   }
 
+  /// <summary>Re-encodes fixture text the way a format run would: prepend a
+  /// UTF-8 BOM and/or collapse LF line endings to CRLF. The encoding negative
+  /// control uses it — the bytes change, the content does not.</summary>
+  private static string Reencode(string text, bool addBom, bool useCrlf)
+  {
+    if (useCrlf)
+    {
+      text = text.Replace("\n", "\r\n");
+    }
+
+    return addBom ? "\uFEFF" + text : text;
+  }
+
   /// <summary>Builds a throwaway git repo with a starter commit carrying a
   /// Test/e2e tree (two test files, three facts) and a second commit whose
   /// workspace content is whatever the test supplies. Returns the repo root,
@@ -193,10 +232,8 @@ public class BenchmarkScoringTests : IDisposable
 
     // Starter state: three [Fact]/[Theory] across two files.
     (root / "Test" / "e2e" / "E2eTests" / "Tests" / "Alpha.cs").Parent.CreateDirectory();
-    (root / "Test" / "e2e" / "E2eTests" / "Tests" / "Alpha.cs").WriteAllText(
-        "public class Alpha\n{\n  [Fact] public void A1() { }\n  [Fact] public void A2() { }\n}\n");
-    (root / "Test" / "e2e" / "E2eTests" / "Tests" / "Beta.cs").WriteAllText(
-        "public class Beta\n{\n  [Theory] public void B1() { }\n}\n");
+    (root / "Test" / "e2e" / "E2eTests" / "Tests" / "Alpha.cs").WriteAllText(AlphaFixture);
+    (root / "Test" / "e2e" / "E2eTests" / "Tests" / "Beta.cs").WriteAllText(BetaFixture);
     RunGit(root, "add -A");
     RunGit(root, "commit -q -m starter");
     var starterSha = CaptureGit(root, "rev-parse HEAD");

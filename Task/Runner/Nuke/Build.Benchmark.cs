@@ -66,7 +66,10 @@ public partial class Build
         // COUNT — every [Fact]/[Theory] in the starter's Test/e2e/E2eTests must
         // have run. IDENTITY — the agent's whole Test/e2e tree must hash-match
         // the starter's, so deleting tests (or replacing them with vacuous
-        // ones) cannot shrink or fake the suite the run is scored against.
+        // ones) cannot shrink or fake the suite the run is scored against. The
+        // hash is encoding-normalized (BOM/CRLF-insensitive): a cosmetic
+        // encoding repair — the lint gate's BOM+CRLF push against files that
+        // shipped with the opposite encoding — is not an edit of the suite.
         allPassing = BenchmarkApplyFullSuiteGates(allPassing, runData, RootDirectory);
 
         // --- Test score --------------------------------------------------------
@@ -155,7 +158,9 @@ public partial class Build
   /// downgraded) all-passing flag. Both gates freeze to the run's starter
   /// commit so the agent cannot shrink or fake the suite: a TRX reporting
   /// fewer tests than the starter's [Fact]/[Theory] count ran a subset, and a
-  /// Test/e2e tree whose content hash differs from the starter's was edited.
+  /// Test/e2e tree whose content hash differs from the starter's was edited
+  /// (the hash ignores BOM/line-ending-only differences — see
+  /// TreeContentHash).
   /// <paramref name="repoRoot"/> is the repo that holds <c>starter_sha</c> (the
   /// source repo in production, a throwaway repo in the unit tests).
   /// Package-private for the unit tests.</summary>
@@ -247,36 +252,163 @@ public partial class Build
   }
 
   /// <summary>Content hash of every blob under Test/e2e at a git commit:
-  /// "<blob-sha> <path>" lines, sorted, sha256'd. Two trees hash-match when
-  /// every file's content and path are identical. Package-private for tests.</summary>
+  /// "&lt;normalized-content-sha&gt; &lt;path&gt;" lines, sorted, sha256'd. Each
+  /// blob's bytes are normalized for identity first — a leading UTF-8 BOM
+  /// stripped, CRLF collapsed to LF — so a pure encoding repair (the lint
+  /// gate's BOM+CRLF push against files that shipped with the opposite
+  /// encoding) cannot flip the gate, while any real content or path change
+  /// still does. Two trees hash-match when every file's path and content are
+  /// identical modulo BOM/line endings. Package-private for tests.</summary>
   internal static string TreeContentHash(AbsolutePath repoRoot, string commit)
   {
     var output = ExperimentRunQuiet(repoRoot, "git", "ls-tree -r " + commit + " -- Test/e2e");
-    return HashSortedLines(
-        output
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line =>
-            {
-              var parts = line.Split('\t', 2);
-              return parts.Length == 2 ? parts[0].Split(' ')[2] + " " + parts[1] : line;
-            }));
+    var entries = output
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line =>
+        {
+          var parts = line.Split('\t', 2);
+          return parts.Length == 2 ? parts[0].Split(' ')[2] + " " + parts[1] : line;
+        })
+        .ToList();
+    return HashNormalizedEntries(repoRoot, entries);
   }
 
   /// <summary>Content hash of every tracked file under Test/e2e in a git
-  /// workspace, from the index (blob sha + path, sorted, sha256'd). The same
-  /// shape as TreeContentHash so the two are comparable. Package-private for
-  /// tests.</summary>
+  /// workspace, from the index. Normalized the same way as TreeContentHash
+  /// (BOM/line-ending-insensitive) so the two are comparable. Package-private
+  /// for tests.</summary>
   internal static string TreeContentHashGitIndex(AbsolutePath workspace)
   {
     var output = ExperimentRunQuiet(workspace, "git", "ls-files -s -- Test/e2e");
-    return HashSortedLines(
-        output
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line =>
-            {
-              var parts = line.Split('\t', 2);
-              return parts.Length == 2 ? parts[0].Split(' ')[1] + " " + parts[1] : line;
-            }));
+    var entries = output
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line =>
+        {
+          var parts = line.Split('\t', 2);
+          return parts.Length == 2 ? parts[0].Split(' ')[1] + " " + parts[1] : line;
+        })
+        .ToList();
+    return HashNormalizedEntries(workspace, entries);
+  }
+
+  /// <summary>Replaces each "&lt;blob-sha&gt; &lt;path&gt;" entry's blob sha with the
+  /// sha256 of that blob's identity-normalized bytes, keeping the
+  /// sorted-digest shape. Entries that do not resolve to a blob fall through
+  /// verbatim, as the old blob-sha hash did for unparseable lines.</summary>
+  private static string HashNormalizedEntries(AbsolutePath repo, List<string> entries)
+  {
+    var contents = ReadBlobBytes(repo, entries.Select(line => line.Split(' ', 2)[0]));
+    var lines = entries.Select(line =>
+    {
+      var split = line.Split(' ', 2);
+      return contents.TryGetValue(split[0], out var bytes)
+          ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+              NormalizeForIdentity(bytes))).ToLowerInvariant() + " " + split[1]
+          : line;
+    });
+    return HashSortedLines(lines);
+  }
+
+  /// <summary>Fetches the named blobs' raw bytes with one "git cat-file
+  /// --batch" process: one sha per stdin line, and the response stream
+  /// carries "&lt;sha&gt; &lt;type&gt; &lt;size&gt;\n&lt;size bytes&gt;\n" per request.
+  /// Sizes come from the headers, so the read is binary-safe — content is
+  /// never line-split. A missing blob gets no entry, leaving the caller's
+  /// verbatim fallback intact.</summary>
+  private static Dictionary<string, byte[]> ReadBlobBytes(AbsolutePath repo, IEnumerable<string> blobShas)
+  {
+    var shas = blobShas.Distinct().ToList();
+    var result = new Dictionary<string, byte[]>();
+    if (shas.Count == 0)
+    {
+      return result;
+    }
+
+    var startInfo = new System.Diagnostics.ProcessStartInfo
+    {
+      FileName = "git",
+      Arguments = "cat-file --batch",
+      WorkingDirectory = (string)repo,
+      RedirectStandardInput = true,
+      RedirectStandardOutput = true,
+      UseShellExecute = false,
+    };
+    using var process = System.Diagnostics.Process.Start(startInfo)!;
+    foreach (var sha in shas)
+    {
+      process.StandardInput.WriteLine(sha);
+    }
+
+    process.StandardInput.Close();
+    var stdout = process.StandardOutput.BaseStream;
+    foreach (var sha in shas)
+    {
+      var header = ReadAsciiLine(stdout);
+      var fields = header.Split(' ');
+      if (fields.Length < 3 || fields[1] != "blob")
+      {
+        continue; // missing or unexpected object type — leave it to the fallback
+      }
+
+      var bytes = ReadExactly(stdout, int.Parse(fields[2]));
+      stdout.ReadByte(); // the separator newline that follows the content
+      result[sha] = bytes;
+    }
+
+    process.WaitForExit();
+    return result;
+  }
+
+  private static string ReadAsciiLine(Stream stream)
+  {
+    var line = new List<byte>();
+    int value;
+    while ((value = stream.ReadByte()) != -1 && value != '\n')
+    {
+      line.Add((byte)value);
+    }
+
+    return Encoding.ASCII.GetString(line.ToArray());
+  }
+
+  private static byte[] ReadExactly(Stream stream, int count)
+  {
+    var buffer = new byte[count];
+    var read = 0;
+    while (read < count)
+    {
+      var got = stream.Read(buffer, read, count - read);
+      if (got == 0)
+      {
+        throw new Exception("git cat-file output ended after " + read + " of " + count + " bytes.");
+      }
+
+      read += got;
+    }
+
+    return buffer;
+  }
+
+  /// <summary>Collapses the identity-irrelevant encoding differences: a
+  /// leading UTF-8 BOM (EF BB BF) and CRLF line endings (0D 0A to 0A). A lone
+  /// CR stays — it is content, not a CRLF half. Everything else (indentation,
+  /// trailing whitespace, text) remains byte-exact, so only cosmetic encoding
+  /// repairs become invisible to the identity gate.</summary>
+  private static byte[] NormalizeForIdentity(byte[] bytes)
+  {
+    var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+    var normalized = new List<byte>(bytes.Length - start);
+    for (var i = start; i < bytes.Length; i++)
+    {
+      if (bytes[i] == 0x0D && i + 1 < bytes.Length && bytes[i + 1] == 0x0A)
+      {
+        continue;
+      }
+
+      normalized.Add(bytes[i]);
+    }
+
+    return normalized.ToArray();
   }
 
   private static string HashSortedLines(IEnumerable<string> lines)
