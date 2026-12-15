@@ -21,8 +21,7 @@ Read CLAUDE.md and follow the Session Start instructions. Then implement the Rea
 ## Environment notes (this machine)
 
 - The container runtime is **Docker Engine** (installed 2026-12-13; `docker compose` v2 plugin). The repo's compose files and `docker ...` commands run as written. (Before that date the host ran podman behind a docker shim; a few targets were adapted for it — the adaptations are engine-agnostic.)
-- Host port 5000 is occupied by another service. The build targets resolve host ports from `PORT_API_HTTP`, `PORT_API_HTTPS`, `PORT_SQL` and `PORT_PROMETHEUS` environment variables. When the episode was launched via `scripts/d-run-benchmark` these are **already exported** in your environment (5100/5101/9190; `PORT_SQL` stays 1433 — the backend test connection string expects it) — just run the targets. For a manual launch, export first:
-  `export PORT_API_HTTP=5100 PORT_API_HTTPS=5101 PORT_PROMETHEUS=9190`.
+- Host ports are resolved **deterministically by the build tooling** — `GetWorktreeEnvVars` picks a bucketed base port and probes around whatever the host already holds (mlflow, engine-prometheus, leftover stacks), and `PORT_SQL` is pinned for the functional-test connection string. **Do not export `PORT_*` yourself**; just run the targets. Operator-set `PORT_*` env vars still win if present.
 - `./build.sh` is the only build entry point; the Test* targets start the dev-dependencies stack (SQL Server, Seq, Jaeger, Prometheus, Grafana) themselves.
 - Global dotnet tools (`liquid`) install into `~/.dotnet/tools`; `build.sh` puts them on PATH.
 

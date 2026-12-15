@@ -1,28 +1,58 @@
-﻿using Nuke;
+using Nuke;
 using Serilog;
 
 public partial class Build
 {
   /// <summary>
-  /// Resolves a host port for the compose stacks. The worktree port offset still
-  /// applies; an operator-set PORT_* environment variable wins over both, so a
-  /// host whose default port is occupied (e.g. mlflow on 5000) can run the suites
-  /// on shifted ports without editing any file.
+  /// Resolves a host port for the compose stacks, deterministically:
+  /// 1. an operator-set PORT_* environment variable wins (escape hatch);
+  /// 2. otherwise the bucketed base port (basePort + worktree offset, so
+  ///    sibling worktrees never collide), probed for occupancy and shifted
+  ///    upward to the next free port when taken.
+  /// The starting point is established by the tooling — no per-call exports
+  /// the agent has to re-derive, no prompt prose carrying the collision
+  /// knowledge. Bases live in the 5100 block because this machine's
+  /// always-on services hold 5000 (mlflow), 9090 (engine-prometheus) and
+  /// friends; PORT_SQL is pinned (see GetWorktreeEnvVars).
   /// </summary>
   internal string ResolvePort(string envVarName, int basePort)
   {
-    var offset = Constants.Worktree.GetPortOffset(RootDirectory);
     var fromEnv = Environment.GetEnvironmentVariable(envVarName);
-    return !string.IsNullOrWhiteSpace(fromEnv) ? fromEnv.Trim() : (basePort + offset).ToString();
+    if (!string.IsNullOrWhiteSpace(fromEnv))
+    {
+      return fromEnv.Trim();
+    }
+
+    var offset = Constants.Worktree.GetPortOffset(RootDirectory);
+    return Constants.Worktree.ResolveFreePort(basePort + offset).ToString();
+  }
+
+  /// <summary>
+  /// Like <see cref="ResolvePort"/> but WITHOUT the occupancy probe: the port
+  /// is constrained by something outside the compose env (PORT_SQL is pinned
+  /// to 1433 because the functional-test connection string hard-codes
+  /// localhost,1433 — shifting the host port would point tests at the wrong
+  /// stack). Operator override still wins; the worktree bucket offset still
+  /// applies so sibling worktrees do not collide.
+  /// </summary>
+  internal string ResolvePinnedPort(string envVarName, int pinnedPort)
+  {
+    var fromEnv = Environment.GetEnvironmentVariable(envVarName);
+    if (!string.IsNullOrWhiteSpace(fromEnv))
+    {
+      return fromEnv.Trim();
+    }
+
+    return (pinnedPort + Constants.Worktree.GetPortOffset(RootDirectory)).ToString();
   }
 
   internal Dictionary<string, string> GetWorktreeEnvVars()
   {
     var env = new Dictionary<string, string>
     {
-      ["PORT_API_HTTP"] = ResolvePort("PORT_API_HTTP", 5000),
-      ["PORT_API_HTTPS"] = ResolvePort("PORT_API_HTTPS", 5001),
-      ["PORT_SQL"] = ResolvePort("PORT_SQL", 1433),
+      ["PORT_API_HTTP"] = ResolvePort("PORT_API_HTTP", 5100),
+      ["PORT_API_HTTPS"] = ResolvePort("PORT_API_HTTPS", 5101),
+      ["PORT_SQL"] = ResolvePinnedPort("PORT_SQL", 1433),
       ["PORT_SEQ"] = ResolvePort("PORT_SEQ", 5341),
       ["PORT_GELF"] = ResolvePort("PORT_GELF", 12201),
       ["PORT_OTLP"] = ResolvePort("PORT_OTLP", 4317),
