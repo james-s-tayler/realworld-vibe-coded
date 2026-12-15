@@ -25,7 +25,7 @@ ep4 = killed to land the framework fix; ep5 = killed to land the port fix
 | 5 | run-20261215-004738-193606 | f0c64adc | — | killed | — | — | ~2 (in flight) | ~45 min | operator kill to land port determinism; friction baseline (23 port-export + 27 newgrp tool calls) |
 | 6 | run-20261215-013012-428957 | 2998b66d* | **76** | ✅ | 552/552 | 51.6% | 8 | 107.4 min | none — time bonus 0 (107 min > 90); all 7 suites exit 0 |
 | 7 | run-20261215-032430-949822 | 7f48ba12 | **77** | ✅ | 552/552 | 52.0% | 8 | 85.0 min | none — **time bonus 1** (first run under 90 min); all suites exit 0 |
-| 8 | run-20261215-045619-1434824 | 4511b5e2* | 45 | ❌ | 552/552* | 37.4% | 11 | 75.8 min | TestServer exit 255 — starter race: FeatureFlagOverrideTests mutates the shared fixture; xUnit parallel classes race ListFeatureFlags (ep7's agent fixed it in-run, ep8's didn't) |
+| 8 | run-20261215-045619-1434824 | 4511b5e2* | 45 | ❌ | 552/552* | 37.4% | 11 | 75.8 min | TestServer exit 255 — starter race (scorer-time flake; ep8's 6 in-run TestServer calls never tripped it — only ep7 observed+fixed it in-run) |
 | 9 | run-20261215-061845-1807834 | d895dcb9 | 45 | ❌ | 552/552* | 37.4% | 11 | 100.6 min | IDENTITY gate — agent's `.editorconfig` encoding normalization rewrote 7 files inside the hash-gated Test/e2e tree (all suites exit 0) |
 | 10 | run-20261215-080549-2342052 | b723292f | 45 | ❌ | 552/552* | 37.6% | 8 | 85.0 min | TestServer exit 255 — SAME feature-flag race as ep8 (identity gate passed) |
 
@@ -34,7 +34,10 @@ failure (77/78) which flips validity (ep9 via identity gate, ep10 via the race).
 
 \* Ep8's 552/552 counts the five Postman suites + e2e; TestServer's own
 functional run had 1 failure (77/78) which flips validity. The race is a
-**starter defect** — two of three mechanism runs surfaced it independently.
+**starter defect** — and a *scorer-time* one: ep8 ran TestServer 6x in-run
+and the race never fired (low-probability scheduling luck); it first appeared
+when the scorer invoked the suite. Only ep7's agent observed it (in its own
+gate) and fixed it in-run.
 
 \* Starter 7f48ba12 is a docs-only delta on 2998b66d (report updates; the
 Test/e2e tree and runner are byte-identical), so ep6/ep7 share one mechanism
@@ -178,12 +181,19 @@ Not agent failures — operator-side boot gaps hit while launching ep5:
 | 10 | 45 | ❌ | starter xUnit race (same as ep8) |
 
 **Zero agent-caused invalids.** All three invalids trace to *starter/harness*
-defects, each independently surfaced by the agents:
+defects — and none of them is a fair measure of agent behavior:
 
-1. **xUnit feature-flag race (ep8, ep10).** `FeatureFlagOverrideTests` mutates
-   the shared `ApiFixture`; without `[Collection("FeatureFlags")]` xUnit runs
-   the FeatureFlags classes in parallel and races `ListFeatureFlags`. Ep7's
-   agent fixed it in-run; ep8/ep10's did not. One attribute fixes it.
+1. **xUnit feature-flag race (ep8, ep10) — a scorer-time flake.**
+   `FeatureFlagOverrideTests` mutates the shared `ApiFixture`; without
+   `[Collection("FeatureFlags")]` xUnit runs the FeatureFlags classes in
+   parallel and races `ListFeatureFlags`. The race is low-probability
+   scheduling luck: **ep8 ran TestServer 6x in-run and it never fired** (it
+   first appeared when the scorer invoked the suite); ep10 didn't run
+   TestServer in-run at all. Only **ep7 observed it** (it fired in ep7's own
+   gate) — ep7 quoted the readiness doc's "known flaky test" note,
+   investigated per CLAUDE.md rule 9, A/B'd ep6's green run, diagnosed the
+   mechanism, and fixed it with the collection attribute. One attribute makes
+   the invalid state unrepresentable.
 2. **Identity gate vs encoding churn (ep9) — FIXED 2026-12-15** (commits
    `f51c1f6a` + `5fa63e80`): the identity hash is now encoding-normalized
    (BOM stripped, CRLF→LF before hashing — negative control red→green, 17/17)
