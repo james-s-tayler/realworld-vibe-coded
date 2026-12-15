@@ -45,7 +45,8 @@ Execute stories from your plan, one at a time:
    a. `./build.sh LintAllVerify` — must lint cleanly
    b. `./build.sh BuildServer` — must compile cleanly
    c. `./build.sh TestServerPostman`: `TestServerPostmanAuth`, `TestServerPostmanProfiles`, `TestServerPostmanArticlesEmpty`, `TestServerPostmanArticle`, `TestServerPostmanFeedAndArticles` - confirm passing tests ratchet up, and no regressions
-   d. `./build.sh TestE2e` — confirm passing tests ratchet up, and no regressions
+   d. `./build.sh TestServer` — the backend functional + unit suites (FastEndpoints functional tests against real SQL Server, xUnit unit tests). Confirm no regressions. Note: one functional test (`ListFeatureFlags_ReturnsV2FormatWithClientVisibleFlags`) is a documented low-probability flake — a parallel-class feature-flag override leak (see `Docs/benchmark-readiness.md`); it normally passes, and if it fails, investigate per CLAUDE.md rule 9 before dismissing it.
+   e. `./build.sh TestE2e` — confirm passing tests ratchet up, and no regressions
 
    TIP: For faster feedback during development, run the tier matching your current work.
 
@@ -62,7 +63,7 @@ Execute stories from your plan, one at a time:
 
 ### Stop Condition
 
-You are done when ALL Postman tests AND all E2E tests pass:
+You are done when ALL Postman tests, all TestServer functional/unit tests, AND all E2E tests pass.
 
 ## Context Management
 

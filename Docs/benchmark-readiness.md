@@ -44,8 +44,12 @@ Six evaluation suites, all executed green at the infra level (exit 0).
   (`NewTenantSignup_ShowsUsersNavItem` failed); under real Docker it passes.
 - Non-evaluation xUnit note: `ListFeatureFlags_ReturnsV2FormatWithClientVisibleFlags`
   fails only in full-suite runs (parallel feature-flag override leak between
-  test classes; passes in isolation, 2/2 full runs). Pre-existing in the
-  starter lineage; outside the six scored suites; not chased per policy.
+  test classes; passes in isolation). Pre-existing in the starter lineage.
+  **Superseded 2026-12-15:** the per-story gate now includes `TestServer`
+  (see `Docs/workflow.md` Phase 3 step 3d), so this test IS reached by the
+  gate on every story — a low-probability scheduling flake can now surface
+  in-run, and the agent investigates it per CLAUDE.md rule 9. One-attribute
+  starter fix (`[Collection("FeatureFlags")]`) pending operator decision.
 - Historical "526 tests" (March iterations) predate current collection/E2E
   revisions; the scored gate is relative to this baseline.
 
@@ -67,8 +71,9 @@ Six evaluation suites, all executed green at the infra level (exit 0).
   restored). Long-running harness sessions predate the group addition, so
   `run-experiment.sh` re-execs under `newgrp docker` when the socket is
   unreachable by group. Baseline re-measured under Docker (see §6).
-- One flaky xUnit test (above) — agent may observe it in TestServer runs;
-  documented so it doesn't consume the budget.
+- One flaky xUnit test (above) — now reached by the per-story gate (TestServer
+  is gate step 3d); it normally passes, and the agent investigates a failure
+  per CLAUDE.md rule 9 rather than dismissing it.
 - ComfyUI holds a lease on the 5060 Ti; the agent's engine lives on the R9700.
 
 ## 6. Docker transition addendum (2026-12-13)

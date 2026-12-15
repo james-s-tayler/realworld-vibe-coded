@@ -27,7 +27,7 @@ ep4 = killed to land the framework fix; ep5 = killed to land the port fix
 | 7 | run-20261215-032430-949822 | 7f48ba12 | **77** | ✅ | 552/552 | 52.0% | 8 | 85.0 min | none — **time bonus 1** (first run under 90 min); all suites exit 0 |
 | 8 | run-20261215-045619-1434824 | 4511b5e2* | 45 | ❌ | 552/552* | 37.4% | 11 | 75.8 min | TestServer exit 255 — starter race (scorer-time flake; ep8's 6 in-run TestServer calls never tripped it — only ep7 observed+fixed it in-run) |
 | 9 | run-20261215-061845-1807834 | d895dcb9 | 45 | ❌ | 552/552* | 37.4% | 11 | 100.6 min | IDENTITY gate — agent's `.editorconfig` encoding normalization rewrote 7 files inside the hash-gated Test/e2e tree (all suites exit 0) |
-| 10 | run-20261215-080549-2342052 | b723292f | 45 | ❌ | 552/552* | 37.6% | 8 | 85.0 min | TestServer exit 255 — SAME feature-flag race as ep8 (identity gate passed) |
+| 10 | run-20261215-080549-2342052 | b723292f | 45 | ❌ | 552/552* | 37.6% | 8 | 85.0 min | TestServer exit 255 — same race as ep8; operator verdict: ep10 followed the gate spec exactly and ran ZERO functional suites in-run (the spec omitted TestServer) — a gate-spec failure, fixed 2026-12-15 (TestServer added to workflow.md gate 3d + prompt) |
 
 \* Ep9/ep10's 552/552 counts Postman+e2e; TestServer's functional run had 1
 failure (77/78) which flips validity (ep9 via identity gate, ep10 via the race).
