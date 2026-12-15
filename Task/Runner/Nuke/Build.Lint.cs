@@ -54,6 +54,7 @@ public partial class Build
 
   internal Target LintNukeVerify => _ => _
       .Description("Verify Nuke build targets for documentation and naming conventions")
+      .DependsOn(InstallDotnetToolLiquidReports) // ReportFailuresTests.SlimReport renders through the liquid tool
       .Executes(() =>
       {
         var nukeSolution = TaskRunnerDirectory / "Nuke.sln";
