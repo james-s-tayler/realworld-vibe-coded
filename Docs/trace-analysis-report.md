@@ -215,3 +215,75 @@ defects — and none of them is a fair measure of agent behavior:
 
 **Time-bonus data (valid runs):** 107.4 min (ep6, no bonus), 85.0 min (ep7,
 +1). The 90-min threshold splits the two; ep7 shows sub-90 is achievable.
+
+---
+
+## Inefficiency analysis — valid traces (2026-12-16)
+
+Traces mined: ep1, ep6, ep7, ep9 (campaign valids; ep9 = valid-on-rescore)
+plus two pre-campaign valids (run-20261213-222744 = 76 @ 150 min;
+run-20261214-010440 = **81 @ 75.5 min, 10 commits — the efficiency + score
+benchmark**). Event counts: 2,789–4,586 events / 623–1,007 tool calls.
+
+**Healthy baseline first:** zero identical-cmd-same-result repeats in any
+trace (no stuck loops — every repeat reflected evolving state), no sleep
+blind-polling, no context compactions. The inefficiencies below are
+*structural*, not thrash.
+
+### 1. Ad-hoc data extraction is the top repeated pattern (mechanism gap)
+Python heredocs parsing JSON/logs: **ep1 98, ep6 65, ep7 57, ep9 74, pre81
+113** calls. Targets: Postman collection JSON (ep9: **25 re-parses of the
+same files**), TRX/Report.md results, Serilog logs, i18n en.json. The repo
+has rich artifacts (Reports/, TRX, Playwright traces) but no
+*query* interface — every run re-derives "what failed / what does this
+collection contain" with throwaway python. **Candidate:** a `TestSummary`
+nuke target (failed-tests + counts + collection request list) would retire
+most of these calls.
+
+### 2. `newgrp docker` wrapper tax — 40/53 build.sh calls in ep9 (28–41 per
+run). Confirmed necessary *today* (agent shells lack the docker gid; socket
+perms changed Dec 13) but it is pure environmental friction: every gate call
+pays a re-exec. **Candidate:** `build.sh` self-re-exec under the docker group
+when the socket is unreachable (run-experiment.sh already does exactly this
+for its own shell — the mechanism exists, it just hasn't been generalized to
+the agent's shell path).
+
+### 3. Lint-fix round-trips (ep7: LintServerFix ×7 + LintClientFix ×6).
+The agent writes code that isn't format-clean, then pays fix→verify cycles.
+**Candidate:** a pre-commit formatter hook (or documenting `LintFix` as the
+first move after a batch of edits) would collapse these.
+
+### 4. Migration-add churn (pre81 8, ep7 6, ep1 3 DbMigrationsAdd calls).
+Incremental migration adds across stories; occasionally re-added. Low
+severity — migrations legitimately grow per story — but batching guidance
+("one migration per story, name it after the story") would cut re-adds.
+
+### 5. PROGRESS.md re-reads (ep6 ×12, ep9 ×9) — near-necessary (context
+recovery between stories is the design), but ep6's 12 suggests it re-reads
+after its own writes; a "current story" pointer line at the top would let
+one read serve.
+
+### 6. Gate cost is the wall-time floor (by design, not waste).
+Scoring phase: ~6.5 min (measured ep6/ep7). In-run: 46–97 build.sh calls per
+episode, mostly the mandated per-story gate (LintAllVerify + BuildServer +
+5×Postman + TestE2e ≈ 8 targets × ~9 stories). TestE2e ~70 s, each Postman
+tier ~50–60 s. The ratchet is the point; the only lever is tier targets
+("run the tier matching your current work" is already in workflow.md —
+ep6/ep7/ep9 used them; ep1 leaned on full stacks).
+
+### Correlates worth watching
+- **pre81: 623 calls, 75.5 min, score 81** — the leanest AND the best. Its
+  profile: 8 migration adds but only 10 job_output polls, 0 lint-fix loops.
+- Campaign valids cluster at 839–958 calls / 76–77; ep9 (632 calls) is the
+  leanest campaign run. Call-count ↔ score correlation is suggestive, not
+  proven (n=6, and pre-campaign runs had different starters/gates).
+- job_output polling varies wildly (ep1 34, ep7 20, ep6 13, ep9 0) — agents
+  that background gates poll more; ep9's zero suggests it waited inline.
+  Neither pattern dominates; not actionable yet.
+
+### Proposed mechanisms (ranked by expected payoff)
+1. `TestSummary` target (retires ~60–100 heredoc calls/run).
+2. build.sh docker self-re-exec (retires 28–41 newgrp wrappers/run).
+3. Pre-commit format hook or LintFix-first guidance (retires ~13 fix loops
+   on lint-churny runs).
+4. PROGRESS.md current-story pointer (small).
