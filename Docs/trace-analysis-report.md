@@ -3,7 +3,7 @@
 **Status: DRAFT — campaign reset; ep6 cooking on the fully-fixed starter.**
 Written 2026-12-15.
 **Campaign target (operator):** 10 full, complete, **valid** runs. Invalid
-runs are signal, not count. **Ledger at draft time: 0/10 valid** — operator
+runs are signal, not count. **Ledger at draft time: 1/10 valid (ep6).** Operator
 demoted ep1 (its run predated the framework fix AND the port-determinism
 fix, so its starting point was never valid). Ep2/ep3 = framework-gap signal;
 ep4 = killed to land the framework fix; ep5 = killed to land the port fix
@@ -22,8 +22,13 @@ ep4 = killed to land the framework fix; ep5 = killed to land the port fix
 | 3 | run-20261214-202719-3079660 | de8ac2c6 | 45 | ❌ count | 473/473 | 38.3% | 8 | 199 min | runner's TestE2e collapsed to 2/81 (compose last-wins) |
 | 4 | run-20261214-235326-4043088 | de8ac2c6 | — | killed | — | — | 0 (+2 in flight) | 47 min | operator kill to land framework fix |
 | 5 | run-20261215-004738-193606 | f0c64adc | — | killed | — | — | ~2 (in flight) | ~45 min | operator kill to land port determinism; friction baseline (23 port-export + 27 newgrp tool calls) |
-| 6 | run-20261215-013012-428957 | **2998b66d** | — | — | — | — | — | — | *cooking — first run on fully-fixed starter* |
-| 7–10 | — | 2998b66d | — | — | — | — | — | — | chained via d-run-benchmark |
+| 6 | run-20261215-013012-428957 | 2998b66d* | **76** | ✅ | 552/552 | 51.6% | 8 | 107.4 min | none — time bonus 0 (107 min > 90); all 7 suites exit 0 |
+| 7 | run-20261215-032430-949822 | 7f48ba12 | — | — | — | — | — | — | *cooking (chained)* |
+| 8–10 | — | — | — | — | — | — | — | — | chained via d-run-benchmark |
+
+\* Starter 7f48ba12 is a docs-only delta on 2998b66d (report updates; the
+Test/e2e tree and runner are byte-identical), so ep6/ep7 share one mechanism
+baseline.
 
 Scoring notes: invalid runs score `floor(passed/total × 45)` (test-score
 only, no alignment/time bonuses) — hence the identical 45s. Valid ep1:
