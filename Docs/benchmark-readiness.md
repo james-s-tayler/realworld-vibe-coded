@@ -48,8 +48,7 @@ Six evaluation suites, all executed green at the infra level (exit 0).
   **Superseded 2026-12-15:** the per-story gate now includes `TestServer`
   (see `Docs/workflow.md` Phase 3 step 3d), so this test IS reached by the
   gate on every story — a low-probability scheduling flake can now surface
-  in-run, and the agent investigates it per CLAUDE.md rule 9. One-attribute
-  starter fix (`[Collection("FeatureFlags")]`) pending operator decision.
+  in-run, and the agent investigates it per CLAUDE.md rule 9. One-attribute starter fix landed 2026-12-15 (commit `1cee6ad9`): `[Collection("FeatureFlags")]` on all four classes — RED 7/10 -> GREEN 5/5.
 - Historical "526 tests" (March iterations) predate current collection/E2E
   revisions; the scored gate is relative to this baseline.
 
