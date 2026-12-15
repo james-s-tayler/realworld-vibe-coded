@@ -352,32 +352,16 @@ public partial class Build
   {
     logFile.Parent.CreateDirectory();
 
-    // Docker socket access needs the docker group. This process may predate
-    // the group's addition (stale supplementary groups), so when the docker
-    // API is unreachable by group, re-exec the suite under `newgrp docker`
-    // once — the same guard the bash runner carried. No-op when the session
-    // already has the group.
-    var probe = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-    {
-      FileName = "docker",
-      Arguments = "ps",
-      UseShellExecute = false,
-      RedirectStandardOutput = true,
-      RedirectStandardError = true,
-    })!;
-    probe.WaitForExit();
-    var needsNewgrp = probe.ExitCode != 0;
-
+    // Docker socket access: the session's supplementary groups carry the
+    // docker group (fixed at the environment level 2026-12-16 — user@1000
+    // restarted after the Dec-13 docker install; before that, stale sessions
+    // needed a `newgrp docker` re-exec guard here, now removed as dead).
     var command = suite + " --agent";
-    if (needsNewgrp)
-    {
-      command = "newgrp docker -c " + QuoteForShell("cd '" + (string)workspace + "' && ./build.sh " + command);
-    }
 
     var psi = new System.Diagnostics.ProcessStartInfo
     {
       FileName = "/bin/bash",
-      Arguments = "-c " + QuoteForShell(command),
+      Arguments = "-c " + QuoteForShell("cd '" + (string)workspace + "' && ./build.sh " + command),
       WorkingDirectory = (string)workspace,
       RedirectStandardOutput = true,
       RedirectStandardError = true,
