@@ -196,7 +196,10 @@ defects — and none of them is a fair measure of agent behavior:
     gate) — ep7 quoted the readiness doc's "known flaky test" note,
     investigated per CLAUDE.md rule 9, A/B'd ep6's green run, diagnosed the
     mechanism, and fixed it with the collection attribute. One attribute makes
-    the invalid state unrepresentable.
+    the invalid state unrepresentable — **FIXED 2026-12-15** (commit
+    `1cee6ad9`): `[Collection("FeatureFlags")]` on all four classes; negative
+    control RED 7/10 pre-fix -> GREEN 5/5 post-fix + independent 14/14
+    confirmation; full TestServer 78/78 + 155/155 green.
 2. **Identity gate vs encoding churn (ep9) — FIXED 2026-12-15** (commits
    `f51c1f6a` + `5fa63e80`): the identity hash is now encoding-normalized
    (BOM stripped, CRLF→LF before hashing — negative control red→green, 17/17)
