@@ -60,11 +60,18 @@ public partial class Build
                   .SetTargetDirectory(ReportsServerArtifactsDirectory / "Coverage")
                   .SetReportTypes(ReportTypes.Html, ReportTypes.Cobertura)));
 
-        Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestServer)} Results\"");
+        try
+        {
+          Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestServer)} Results\"");
 
-        // Extract summary from Report.md (everything before first "---")
-        var reportSummaryFile = ReportsServerArtifactsDirectory / "Tests" / "ReportSummary.md";
-        ExtractReportSummary(reportFile, reportSummaryFile);
+          // Extract summary from Report.md (everything before first "---")
+          var reportSummaryFile = ReportsServerArtifactsDirectory / "Tests" / "ReportSummary.md";
+          ExtractReportSummary(reportFile, reportSummaryFile);
+        }
+        catch (Exception ex)
+        {
+          Log.Warning("Failed to generate LiquidTestReport: {Message}", ex.Message);
+        }
 
         coverageTask.Wait();
 

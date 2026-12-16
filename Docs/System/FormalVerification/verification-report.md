@@ -484,16 +484,20 @@ registration tests — carry those properties (noted per-property in §4).
 | Scenario | Max distinct states (TLC) | TLC generated | Suite stage |
 |---|---|---|---|
 | smoke | 9 | 9 | model |
-| transaction | 439 | 2,425 | model |
-| pipeline | 112 | 134 | model |
-| audit | 83 | 510 | model |
+| transaction | 784 | 99,805 | model |
+| pipeline | 145 | 65,014 | model |
+| audit | 83 | 4,030 | model |
 
-(State counts grew with the correspondence rework: the transaction model's
-`Deciding` state and result branches became reachable — `HandlerCompleted`
-was missing from `Next` until the rework fixed it — and the audit model
-gained the exception-path retry guard's state space. The transaction
-realistic world (today's single-attempt configuration): 111 distinct / 738
-generated.)
+(State counts grew across the iteration: the correspondence rework made the
+transaction model's `Deciding` state and result branches reachable, the audit
+model gained the exception-path retry guard's state space, and the round-2
+query-path actions (`QueryTransactionEntry`, `QueryHandlerResultCaptured`,
+`QueryRequestCompleted`) plus the reqKind-aware unwind widened the pipeline
+and transaction state spaces further — transaction 439 → 784 distinct,
+pipeline 112 → 145. The transaction realistic world (today's single-attempt
+configuration): 196 distinct / 26,658 generated; the witness stages re-explore
+the same state spaces (transaction-witnesses 784/99,805, pipeline-witnesses
+145/65,014).)
 
 - **Backend:** TLC on CPU (the canonical path; every model is small enough
   for exhaustive exploration — no symmetry reduction, no bounds beyond the
@@ -505,14 +509,16 @@ generated.)
   predates the rework's state-space growth; re-running it against the
   current models is a documented follow-up. The reference project's
   GPU/Berth result-store integration is not wired into Conduit's canonical
-  path: the suite's largest model is 439 states (~1 s of model checking),
-  so acceleration has no headroom to pay off; CPU remains available and
-  authoritative (task criterion).
-- **Suite runtime:** ~25 s warm (result store caches stage outcomes by
-  model+config fingerprint), ~45 s cold; the full gate including the trace
-  stages and the server build ~110 s (warm server build; the trace stages
-  grew with the new workload modes and the audit-record verification).
-  Pre-commit runs the full suite inside the 300 s budget.
+  path: the suite's largest model is 784 distinct states (99,805 generated,
+  a couple of seconds of model checking), so acceleration has no headroom to
+  pay off; CPU remains available and authoritative (task criterion).
+- **Suite runtime:** the result store caches model-stage outcomes by
+  model+config fingerprint, but the trace stages recompile the workload against
+  the server build each run, so the full formal aggregate (all four scenarios
+  plus the trace stages and the server build) currently completes in roughly
+  three minutes. Pre-commit runs the full suite inside the 300 s budget (it
+  warns past it rather than skipping); see §16.4 for the performance
+  discussion and the single-scenario knob for faster development feedback.
 - **Conformance coverage:** all three protocol specs are bound to real
   C# — the transaction lifecycle (healthy + corrupt + result-failure +
   commit-failure traces), the pipeline composition (healthy trace) and the
@@ -654,6 +660,13 @@ state spaces; port the reference's WarpSpec qualification harness if the
 suite grows.
 
 ## 12. Test target inventory (acceptance gate)
+
+> **Round-1 record — superseded by §17.8 for the round-2 final state.** The
+> table below is the round-1 acceptance gate (agent-origin reviews, strict
+> acceptance passing). Round 2 promotes the correspondence obligations to
+> human authority, so `TestTlaPlusAcceptance` is now blocked on genuine human
+> approval and the reviews are pending; the authoritative round-2 inventory is
+> §17.8.
 
 Every Nuke `Test*` target rediscovered from the final repository state —
 15 targets, no aggregate `Test*` target exists, so the final state was
@@ -1371,3 +1384,203 @@ human correspondence reviews — is recorded in append-only JSON and checked by
 `TestTlaPlusAcceptance`, which fails closed regardless of whether the hook ran.
 The hook makes the common path correct; the acceptance target makes the claim
 trustworthy.
+
+## 17. Round-2 final report
+
+A concise synthesis organised around the eleven sections the review requires.
+Each subsection points at the detailed section that carries the evidence.
+
+### 17.1 Executive summary
+
+Round 2 hardened implementation correspondence: the formal claims are now tied
+to observations of the real C#, the registration order is derived from the
+production `MediatrConfigs`, the query path is observed bypassing the
+transaction, and defective implementations are rejected through three
+distinguishable carriers.
+
+- **Primary behavioural mutation milestone — achieved.** A plausible,
+  compiling, agent-generated commit-on-failure defect in the real C# is
+  rejected specifically because its *behaviour* violates the formally
+  specified contract (TL511, no witness for the recorded execution), not a
+  compile or lint error (§13.2, §7).
+- **Nuke `Test*` targets.** 14 of 15 pass; `TestTlaPlusAcceptance` is
+  **blocked** — the honest state while the three correspondence obligations
+  await genuine human approval (§17.8).
+- **Strict acceptance — not yet achieved.** The obligations were promoted to
+  `origin: human`; the agent recorded them `pending`, so strict acceptance
+  reports `NOT ACCEPTED (pending)` until the operator records approval (§15,
+  §17.9).
+- **Outstanding blocker.** Human approval of the three correspondence
+  obligations. Everything independent of it is complete.
+
+### 17.2 Independent handler outcome observation
+
+Handler outcomes are observed at the recorded statements, independent of the
+transaction decision: a successful handler `Result` and an unsuccessful one are
+each captured (`observedResultStatus`) before the transaction branch, so the
+outcome is established before commit/rollback is decided. Successful and
+unsuccessful execution evidence: `evidence/tlaplus-dev/transaction/` (healthy
+and result-failure traces) (§13.1).
+
+### 17.3 Implementation mutation results
+
+| Mutation | Compiles | Defect exercised | Rejection mechanism | Result | Evidence |
+|---|---|---|---|---|---|
+| Commit-on-failure (phase 3) | yes | commits despite a failed Result | **behavioural** — TL511, no witness for the recorded execution | rejected | `transaction/` controls |
+| Registration reorder (phase 6.4) | yes | Transaction registered before Logging | **behavioural** — TL511, the trace genuinely nests differently | rejected | `pipeline/` mutation |
+| Omit TransactionBehavior (phase 6.4) | yes | a required behavior is absent | **registration-test** — workload membership throw → TL520 | rejected | `pipeline/` mutation |
+| Duplicate pass-through token (phase 6) | yes | two identical `return await next()` | **structural binding** — SP001 (selector match-count) | rejected | binding resolution |
+| Corrupt trace (pinned) | yes | a recorded step off the model | **behavioural** — TL511 | rejected | `transaction-trace-corrupt` |
+| Result-discard added to failure branch (finding 1) | yes | a vacuous audit assertion | **ordinary test** — 1 of 163 unit tests rejects | rejected | unit tests |
+
+Behavioural rejection (the trace violates the model), registration-test
+rejection (the workload's membership check throws), structural binding
+rejection (SP001) and ordinary-test rejection are reported as distinct
+carriers, not collapsed into one "mutation killed" number.
+
+### 17.4 Terminal correspondence
+
+- **Transaction** — directly observed: begin, transaction creation, handler
+  completion, the result branch's commit/rollback path, settle. Independently
+  established: the database outcome (Committed / RolledBack / Ambiguous) and
+  the persisted audit record. Hidden: the result-branch decision itself,
+  discriminated by the recorded path and branch guards. Correspondence is a
+  **prefix** (TLMatch); steps after the last recorded event are not required.
+- **Pipeline** — directly observed: the position machine transitions for the
+  command path (9 events) and the query pass-through (7 events, transaction
+  bypassed). Independently established: the terminal pipeline status. Hidden:
+  the result branch. **Prefix** correspondence; the commit-branch-only exit is
+  a narrowed claim, not complete pipeline coverage.
+- **Audit** — directly observed: the `DatabaseTransactionEvent` write and the
+  persistence-failure path. Independently established: the recorded status per
+  mode (including `NoRecord` for query). Hidden: the discard-on-rollback path.
+  **Prefix** correspondence.
+
+Remaining assumptions are recorded per obligation in scope.json's
+`hidden_actions` and the review material (§17.9).
+
+### 17.5 Audit and pipeline coverage
+
+- **Audit persistence failure**: exercised — the commit-failure workload closes
+  the connection, the rollback throws before `Discard`, and the persisted
+  record carries no status; the workload asserts that actual behaviour
+  (§13.5, finding 2 / D-E).
+- **Production registration**: the order is derived at runtime from the real
+  `MediatrConfigs` and mapped onto the workload's type identities by FullName;
+  a reorder mutation is rejected behaviourally (§13.8, §17.3).
+- **Query execution**: observed — `pipeline-trace-query` records the query
+  bypassing the transaction (7 events) (§13.8).
+- **Behaviour exits**: the query unwind routes around the vacuous transaction
+  exit via the reqKind-aware `ExitExceptionHandling`; the three registration
+  rejection carriers are distinguished (§13.8).
+
+### 17.6 Invariant assurance inventory
+
+Each substantive invariant is inventoried in §4 with its assurance level —
+model checked, model-level negative control, implementation correspondence
+(established or partial), real-implementation mutation detected, ordinary-test
+or static-analysis enforcement, assumed, or not yet verified — and deliberately
+**not** aggregated into a single percentage. The load-bearing ones:
+`NoCommitOnFailure` (model checked + negative control + implementation
+correspondence), `CancellationSafety` (model checked + control-pinned; the
+workload carries no cancellation mode, so the claim is model-established, not
+implementation-traced), and the audit durability invariants (model checked +
+correspondence for the persisted record; the discard-on-rollback path is a
+decision request, D-E).
+
+### 17.7 Framework defects
+
+- **Corrected**: the vacuous audit assertion (finding 1, with mutation proof)
+  and the functional-test startup-migration conflict (finding 9, three
+  regression tests).
+- **Remaining / decision requests**: exception-path discard (D-E), retry
+  policy (D-R), ambiguous commit + retry (D-C), cancellation cleanup token
+  (D-X), handler cancellation status mapping (D-H), domain-events/outbox (D-O)
+  — surfaced, not silently resolved (§14).
+- **Test defects corrected**: the vacuous audit test and its companion
+  regression test.
+- **Earlier findings not substantiated**: none — every reported defect is
+  confirmed (§14.1).
+- **Architectural decisions requiring human approval**: the six decision
+  requests above.
+
+### 17.8 Complete Nuke test inventory
+
+Fifteen `Test*` targets rediscovered from the final repository state; no
+aggregate `Test*` target exists, so each was executed. Baseline = the
+round-1 final sweep; final = this round-2 sweep against the committed state.
+
+| Target | Baseline | Final status | Duration | Evidence / blocker |
+|---|---|---|---|---|
+| `TestServer` | PASS 329/329 | **PASS** — 329 (163 unit + 7 integration + 159 functional), 0 failed, 0 skipped | 0:21 | `Reports/Server/Results/*.trx` |
+| `TestClient` | PASS 239/239 | **PASS** — 239, 0 failed | 0:08 | `Reports/Client/...` |
+| `TestServerPostmanArticle` | PASS | **PASS** — 257/257 | 0:57 | `Reports/Test/Postman/Article/` |
+| `TestServerPostmanArticlesEmpty` | PASS | **PASS** — 13/13 | 0:49 | `Reports/Test/Postman/ArticlesEmpty/` |
+| `TestServerPostmanAuth` | PASS | **PASS** — 44/44 | 0:50 | `Reports/Test/Postman/Auth/` |
+| `TestServerPostmanFeedAndArticles` | PASS | **PASS** — 113/113 | 0:51 | `Reports/Test/Postman/FeedAndArticles/` |
+| `TestServerPostmanProfiles` | PASS | **PASS** — 44/44 | 0:49 | `Reports/Test/Postman/Profiles/` |
+| `TestE2e` | PASS 84/84 | **PASS** — 84/84 | 1:17 | `Reports/Test/e2e/Results/e2e-results.trx` |
+| `TestE2eArticles` | PASS | **PASS** — 24 | 1:02 | `Reports/Test/e2e/...` |
+| `TestE2eAuth` | PASS | **PASS** — 34 | 1:10 | `Reports/Test/e2e/...` |
+| `TestE2eFeed` | PASS | **PASS** — 11 | 1:08 | `Reports/Test/e2e/...` |
+| `TestE2eMobile` | PASS | **PASS** — 10 | 0:53 | `Reports/Test/e2e/...` |
+| `TestE2eMultitenancy` | PASS | **PASS** — 5 | 1:04 | `Reports/Test/e2e/...` |
+| `TestTlaPlus` | PASS | **PASS** — 4 scenarios (smoke, transaction, pipeline, audit), all stages + WF015 classification | ~3:00 | `evidence/tlaplus-dev/<scenario>/{run,acceptance.json}` |
+| `TestTlaPlusAcceptance` | PASS (round-1, agent-origin) | **BLOCKED** — `WF015 … missing current accepted review` (pending human approval) | ~2:00 | `evidence/tlaplus-dev/<scenario>/acceptance.json` |
+
+The five E2e sub-target counts (24 + 34 + 11 + 10 + 5) partition the 84 full
+suite tests. No target disabled, removed, skipped to pass, or waived; no exit
+code suppressed. **Repository-wide acceptance gate: satisfied for the 14
+executable targets; `TestTlaPlusAcceptance` is blocked on human approval** —
+the single outstanding item. One tooling correction landed this phase: the
+`TestServer` liquid-report step now tolerates a bracket in a trx filename
+(`…_13[1].trx`) the way `TestClient`/`TestE2e` already did, so a reporting-only
+Spectre.Console markup failure no longer fails an otherwise-green target.
+
+### 17.9 Correspondence review queue
+
+| Obligation | Required authority | Approval status | Outstanding decision |
+|---|---|---|---|
+| `transaction-correspondence` | human | **pending** (agent-recorded) | D-X, D-H |
+| `pipeline-correspondence` | human | **pending** (agent-recorded) | accept the narrowed commit-branch-only exit claim |
+| `audit-correspondence` | human | **pending** (agent-recorded) | D-E, D-R |
+
+Operator approval procedure: for each obligation, record
+`tlalink record-review --origin human --disposition accepted` with the review
+material as evidence (`correspondence-review-material.md`), then rerun
+`./build.sh TestTlaPlusAcceptance --agent`, which must reach `ACCEPTED`. Until
+then strict acceptance is reported blocked and the development path
+(`TestTlaPlus`) remains green via its WF015 pending-review allowance.
+
+### 17.10 Tooling limitations
+
+Concrete TlaLink limitations, each a reproducible engineering requirement
+rather than a feature request (§9, §13.7): outcome-dependent observations
+capture the status, not the value; lambda-carrying statements and `await using`
+declarations are not capture sites; `if` statements are not capturable;
+`return`/`throw` are invoke-only; an observed action cannot also be hidden
+(TL101); hidden endpoint names are unprefixed while required bindings are
+prefixed; SANY rejects the `PipelineOutcomeOf` forward-reference pattern (define
+before use); and a cancellation trace would need a fault-injection hook the
+current instrumentation lacks. None required modifying TlaLink itself.
+
+### 17.11 Reproduction and commits
+
+- **Reproduction**: `./build.sh TestTlaPlus --agent` (development) and
+  `./build.sh TestTlaPlusAcceptance --agent` (strict); single scenario via
+  `TLALINK_SCENARIO`. Container-pinned TlaLink via
+  `scripts/run.sh --engine podman --workspace . --evidence evidence/tlaplus-dev
+  --network none`.
+- **Runtimes**: formal aggregate ~3 min; the strict gate ~2 min; the full
+  `Test*` sweep ~12 min warm.
+- **Evidence**: `evidence/tlaplus-dev/<scenario>/{run,acceptance.json}`;
+  `Reports/` per target; `formal/verification/reviews/<obligation>/`.
+- **Milestone commits**: `0a223266`/`19e331a9`/`9f1579ba` (models),
+  `be438994` (pipeline+audit traces), `d719aa4b` (correspondence rework),
+  `6ce88ac5` (vacuous audit fix), `2630cb46` (phase 4 terminal),
+  `18aed252` (phase 5 audit persistence), `d1c36114` (phase 6 derived
+  registration + query), `780e81fd` (phase 7 findings), `219b65a2` (phase 8
+  human authority), `f8f41f47` (phase 9 enforcement), and the phase-10 commit
+  carrying this section.
+- **Final verified commit**: the phase-10 commit below; the sweep above ran
+  against the intended final state with no temporary mutations.
