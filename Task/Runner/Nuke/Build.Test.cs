@@ -34,12 +34,25 @@ public partial class Build
         {
           var sqlPort = 1433 + Constants.Worktree.GetPortOffset(RootDirectory);
           var connectionString = $"Server=localhost,{sqlPort};Database=Conduit;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true";
+
+          // Round-6 §4 — the ownership DECLARATION: the provisioning side (this
+          // target computes the worktree's SQL port and RunLocalDependencies
+          // publishes the dev-dependencies container on it) declares the exact
+          // endpoint of the functional tests' OWN SQL instance. The destructive
+          // reset (FunctionalTestDatabase.ResetAsync) fail-closes without it:
+          // an authorized database name plus loopback locality is not instance
+          // identity — an unrelated server on another loopback port holding an
+          // authorized database name must be refused (round-6 counterexample:
+          // the test server on 14330 vs an unrelated server on 1433).
+          var authorizedSqlEndpoint = $"localhost,{sqlPort}";
+
           DotNetTest(s => s
                 .SetProjectFile(ServerSolution)
                 .SetLoggers("trx")
                 .SetResultsDirectory(ReportsServerResultsDirectory)
                 .SetSettingsFile(RootDirectory / "App" / "Server" / "coverlet.runsettings")
                 .SetProcessEnvironmentVariable("ConnectionStrings__DefaultConnection", connectionString)
+                .SetProcessEnvironmentVariable(Constants.FunctionalTestsSqlEndpointVariable, authorizedSqlEndpoint)
                 .AddProcessAdditionalArguments(
                   "--collect:\"XPlat Code Coverage\"",
                   "--",

@@ -127,6 +127,126 @@ public class FunctionalTestDatabaseTests : AppTestBase
   }
 
   [Fact]
+  public async Task ResetAsync_RejectsAnAuthorizedNameOnAnUnrelatedLoopbackServer()
+  {
+    // Negative control (round-6 §4 — the prompt's counterexample): the tests'
+    // server on localhost:14330 versus an UNRELATED server on
+    // localhost:1433 holding a database named Conduit. Both are loopback, so
+    // the round-5 locality boundary accepted both; the DECLARED endpoint is
+    // the instance identity — the declaration names the tests' own instance
+    // (a port different from the candidate's), so the candidate server is not
+    // the tests' resource and the reset is refused even though name AND host
+    // are authorized. Regression: against the locality-only predicate this
+    // reset proceeded and the DROP would have reached the unrelated server's
+    // database.
+    var databaseName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var connectionString = BuildConnectionString(databaseName);
+    await CreateDatabaseAsync(databaseName);
+
+    var unrelatedLoopbackDeclaration = $"localhost,{UnrelatedLoopbackPort()}";
+
+    await Should.ThrowAsync<InvalidOperationException>(
+      () => FunctionalTestDatabase.ResetAsync(connectionString, unrelatedLoopbackDeclaration));
+
+    (await DatabaseExistsAsync(databaseName)).ShouldBeTrue();
+  }
+
+  [Fact]
+  public async Task ResetAsync_WhenOwnershipDeclarationIsMissing_IsRejected()
+  {
+    // Negative control (round-6 §4 — fail-closed): no ownership declaration
+    // means no destructive reset, even when the connection string is the
+    // fixture's own. A direct test run without the provisioning side's
+    // declaration gets this refusal instead of a silent locality-based
+    // authorization.
+    var connectionString = BuildConnectionString($"ConduitResetMissing{Guid.NewGuid():N}");
+
+    await Should.ThrowAsync<InvalidOperationException>(
+      () => FunctionalTestDatabase.ResetAsync(connectionString, authorizedEndpoint: null));
+  }
+
+  [Fact]
+  public async Task ResetAsync_WhenDeclarationIsNonLoopback_IsRejected()
+  {
+    // Negative control (round-6 §4): the declaration itself is the instance
+    // identity the provisioning side states — a non-loopback declaration is a
+    // misconfiguration and authorizes nothing, even when the candidate would
+    // match it.
+    var databaseName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var connectionString = BuildConnectionString(databaseName);
+    await CreateDatabaseAsync(databaseName);
+
+    await Should.ThrowAsync<InvalidOperationException>(
+      () => FunctionalTestDatabase.ResetAsync(connectionString, "sqlserver-prod.internal,1433"));
+
+    (await DatabaseExistsAsync(databaseName)).ShouldBeTrue();
+  }
+
+  [Fact]
+  public async Task ResetAsync_WithMatchingDeclaration_DropsTheOwnedDatabase()
+  {
+    // Positive control (round-6 §4): the intended test-owned resource IS
+    // accepted — the declaration equals the candidate's endpoint (the
+    // provisioning side's own declaration for this worktree), the authorized
+    // scratch database is dropped. Legitimate reset operations continue
+    // working through the declaration boundary.
+    var databaseName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var connectionString = BuildConnectionString(databaseName);
+    await CreateDatabaseAsync(databaseName);
+
+    var declaredEndpoint = new SqlConnectionStringBuilder(connectionString).DataSource;
+
+    await FunctionalTestDatabase.ResetAsync(connectionString, declaredEndpoint);
+
+    (await DatabaseExistsAsync(databaseName)).ShouldBeFalse();
+  }
+
+  [Fact]
+  public void IsAuthorizedDisposableEndpoint_IdentifiesTheDeclaredInstance()
+  {
+    // The endpoint identity normalizes host (trim, unbracket, case-fold) and
+    // port (explicit, else SQL Server's default 1433).
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost,1433;Database=Conduit;", "localhost,1433")
+      .ShouldBeTrue();
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=LOCALHOST,1433;Database=Conduit;", "localhost,1433")
+      .ShouldBeTrue();
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=[::1],1433;Database=Conduit;", "::1,1433")
+      .ShouldBeTrue();
+
+    // A portless data source names SQL Server's default instance (1433).
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost;Database=Conduit;", "localhost,1433")
+      .ShouldBeTrue();
+
+    // A different port is a different instance — the prompt's counterexample
+    // (the tests' server on 14330 vs an unrelated server on 1433).
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost,1433;Database=Conduit;", "localhost,14330")
+      .ShouldBeFalse();
+
+    // A named instance carries no TCP port identity; a malformed port or a
+    // missing declaration never matches.
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost\\SQLEXPRESS;Database=Conduit;", "localhost,1433")
+      .ShouldBeFalse();
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost,abc;Database=Conduit;", "localhost,1433")
+      .ShouldBeFalse();
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=localhost,1433;Database=Conduit;", authorizedEndpoint: null)
+      .ShouldBeFalse();
+
+    // The declaration must itself be loopback (a mis-declared remote endpoint
+    // cannot authorize a remote drop by matching itself).
+    FunctionalTestDatabase
+      .IsAuthorizedDisposableEndpoint("Server=sqlserver-prod.internal,1433;Database=Conduit;", "sqlserver-prod.internal,1433")
+      .ShouldBeFalse();
+  }
+
+  [Fact]
   public void FixtureInitialisation_AppliesEveryMigrationAndLeavesNoForeignHistory()
   {
     using var scope = Fixture.Services.CreateScope();
@@ -183,5 +303,17 @@ public class FunctionalTestDatabaseTests : AppTestBase
 
     var count = (int)(await command.ExecuteScalarAsync())!;
     return count > 0;
+  }
+
+  /// <summary>A loopback port DIFFERENT from the candidate connection
+  /// string's — the unrelated server of round-6 §4's counterexample, derived
+  /// from the actual candidate port so the test holds on every worktree
+  /// offset.</summary>
+  private static int UnrelatedLoopbackPort()
+  {
+    var candidatePort = new SqlConnectionStringBuilder(FunctionalTestDatabase.ResolveConnectionString()).DataSource;
+    var comma = candidatePort.IndexOf(',');
+    var port = comma >= 0 ? int.Parse(candidatePort[(comma + 1)..]) : 1433;
+    return port == 1433 ? 14330 : 1433;
   }
 }
