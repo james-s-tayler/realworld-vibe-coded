@@ -24,10 +24,11 @@
      be silently bypassed.
    * Handler exceptions are converted to Results by ExceptionHandlingBehavior
      (inside TransactionBehavior): duplicate-key/concurrency -> Conflict,
-     Timeout -> Unavailable, everything else (including
-     OperationCanceledException and transient database exceptions) ->
-     CriticalError. The execution strategy therefore observes normal
-     completion for handler exceptions.
+     Timeout -> Unavailable, OperationCanceledException -> Canceled (D-H:
+     an environmental, expected end, not an internal failure), everything
+     else (transient database exceptions included) -> CriticalError. The
+     execution strategy therefore observes normal completion for handler
+     exceptions.
    * Exceptions from transaction infrastructure (begin/commit/rollback/
      disposal) occur OUTSIDE ExceptionHandlingBehavior's reach: they escape
      the pipeline and GlobalExceptionHandler answers 500.
@@ -313,7 +314,7 @@ HandlerReturnsResult(res) ==
    keep their names; everything else is a plain unsuccessful Result. *)
 PipelineObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
                              "Invalid", "Unauthorized", "Forbidden", "Conflict",
-                             "CriticalError", "Unavailable"}
+                             "CriticalError", "Unavailable", "Canceled"}
 PipelineOutcomeOf(status) ==
     CASE status = "Ok" -> "Success"
     [] status = "Created" -> "Success"
@@ -321,6 +322,7 @@ PipelineOutcomeOf(status) ==
     [] status = "Conflict" -> "Conflict"
     [] status = "Unavailable" -> "Unavailable"
     [] status = "CriticalError" -> "Critical"
+    [] status = "Canceled" -> "Canceled"
     [] OTHER -> "Failure"
 
 (* The query handler's result capture — the handler's result status,
@@ -358,11 +360,11 @@ HandlerSucceeds == HandlerReturnsResult("Success")
 HandlerFails == HandlerReturnsResult("Failure")
 
 (* Handler exception -> ExceptionHandlingBehavior's classification. All
-   three mapped outcomes are UNSUCCESSFUL Results — with the
-   MapExceptionToSuccess mutant they are not, and ExceptionMappingCorrectness
-   must catch it. OperationCanceledException and transient database
-   exceptions land in the generic catch (Critical) — there is no special
-   cancellation mapping. *)
+   mapped outcomes are UNSUCCESSFUL Results — with the MapExceptionToSuccess
+   mutant they are not, and ExceptionMappingCorrectness must catch it.
+   Since D-H, OperationCanceledException classifies as Canceled (an
+   environmental, expected end); transient database exceptions still land
+   in the generic catch (Critical). *)
 HandlerThrows(mapped) ==
     /\ pos = "Handler"
     /\ resultRecorded = "Pending"
@@ -375,6 +377,7 @@ HandlerThrows(mapped) ==
 HandlerThrowsConflict == HandlerThrows("Conflict")
 HandlerThrowsUnavailable == HandlerThrows("Unavailable")
 HandlerThrowsCritical == HandlerThrows("Critical")
+HandlerThrowsCanceled == HandlerThrows("Canceled")
 
 (* The assumption-audit knob: query handlers writing durable effects. The
    framework does not prevent it — a query runs without a transaction, so
@@ -571,7 +574,7 @@ Next ==
     \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
     \/ HandlerCompleted
     \/ HandlerSucceeds \/ HandlerFails
-    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ QueryHandlerWrite
     \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
     \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
@@ -593,7 +596,7 @@ PipelineProgress ==
     SendCommandRequest \/ SendQueryRequest
     \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
     \/ HandlerSucceeds \/ HandlerFails
-    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ \E st \in PipelineObservedStatuses : QueryHandlerResultCaptured(st)
     \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
     \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing

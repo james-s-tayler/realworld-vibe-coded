@@ -51,22 +51,25 @@
      command.
    * AuditRecordUniqueness: one outcome record per attempt.
 
- Distinguishing guarantee from aspiration: the CURRENT implementation
- discards the outcome record on the exception path (knob
+ Distinguishing guarantee from aspiration: the PRE-round-4 implementation
+ discarded the outcome record on the exception path (knob
  ExceptionPathRecordsOutcome=FALSE) and tags entity events with no attempt
- identity (EntityEventsAttemptTagged=FALSE) — both break the contract
+ identity (EntityEventsAttemptTagged=FALSE) — both broke the contract
  above; the controls replay them. The positive scenario models the audit
  infrastructure the contract requires (outcome recorded on every path,
- attempt-tagged entity events); what the implementation would need to get
- there is a finding, not a spec weakening.
+ attempt-tagged entity events). Since round 4 (D-E) the implementation
+ records on every path — the exception path is in the TRUE world; the
+ FALSE world remains as the control's regression fixture. The attempt
+ identity gap is still open — dormant under single-attempt semantics.
 
  Mutation knobs (constants) — each defect setting is a regression fixture:
    MaxAttempts                   attempt bound (retries share the correlation id).
    RetryEnabled                  TRUE: a settled attempt may be retried.
-   ExceptionPathRecordsOutcome   FALSE = the current implementation: the
+   ExceptionPathRecordsOutcome   FALSE = the pre-round-4 implementation: the
                                  exception path discards the outcome record
-                                 (AuditSoundness must catch the unsound
-                                 trail). TRUE: every path records.
+                                 (AuditSoundness catches the unsound trail —
+                                 the control's fixture). TRUE = the current
+                                 implementation (D-E): every path records.
    EntityEventsAttemptTagged     FALSE = the current implementation: entity
                                  events carry no attempt identity
                                  (AuditAttemptIsolation must catch the
@@ -330,7 +333,7 @@ CommitAmbiguous ==
 
 (* The commit failed before the database committed: the exception path —
    the catch's rollback succeeds, the attempt is rolled back. The record:
-   ExceptionPathRecordsOutcome governs (FALSE = the current discard). *)
+   ExceptionPathRecordsOutcome governs (FALSE = the pre-round-4 discard). *)
 CommitFails ==
     /\ phase = "Committing"
     /\ dbOutcome' = "RolledBack"
@@ -394,6 +397,7 @@ WriteOutcomeRecord(status) ==
                                             \* stronger audit infrastructure is on
         )
         \/ (status \in {"Absent", "NoRecord"} /\ AuditPersistenceCanFail)
+        \/ (status = "Absent" /\ dbOutcome = "Ambiguous")
                                                \* the record was not persisted with
                                                \* a usable classification — the
                                                \* provider's write failed (or the
@@ -444,7 +448,7 @@ DiscardOutcomeRecord ==
     /\ phase = "Recording"
     /\ dbOutcome = "RolledBack"
     /\ exceptionPath
-    /\ ~ExceptionPathRecordsOutcome        \* the current implementation
+    /\ ~ExceptionPathRecordsOutcome        \* the pre-round-4 implementation
     /\ outcomeRecordMissing' = TRUE
     /\ phase' = "Settled"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,

@@ -292,6 +292,31 @@ public class Result<T>
     new(ResultStatus.Unavailable) { ErrorDetails = errorDetails };
 
   /// <summary>
+  /// Represents a request that was cancelled — a client disconnect or token
+  /// cancellation. Cancellation is an environmental, expected end, not an
+  /// internal application failure: it is classified separately from
+  /// CriticalError so the HTTP provenance and the audit classification stay
+  /// truthful (D-H).
+  /// See also HTTP 499 (the de facto client-closed-request status code).
+  /// </summary>
+  /// <param name="exception">The cancellation exception that occurred</param>
+  /// <returns>A Result with status Canceled.</returns>
+  public static Result<T> Canceled(Exception exception) =>
+    new(ResultStatus.Canceled)
+    {
+      ErrorDetails = UnwrapExceptions(exception),
+    };
+
+  /// <summary>
+  /// Represents a request that was cancelled — a client disconnect or token
+  /// cancellation. See also <see cref="Canceled(Exception)"/>.
+  /// </summary>
+  /// <param name="errorDetails">A list of cancellation details.</param>
+  /// <returns>A Result with status Canceled.</returns>
+  public static Result<T> Canceled(params ErrorDetail[] errorDetails) =>
+    new(ResultStatus.Canceled) { ErrorDetails = errorDetails };
+
+  /// <summary>
   /// Represents a situation where the server has successfully fulfilled the request, but there is no content to send back in the response body.
   /// </summary>
   /// <returns>A Result object with status NoContent.</returns>

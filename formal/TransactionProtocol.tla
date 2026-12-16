@@ -28,27 +28,31 @@
    2. UnitOfWork's strategy lambda: BeginTransactionAsync, then AuditScope
       creation, then try { operation; success -> CommitAsync + audit
       fields; failure Result -> RollbackAsync + audit fields } catch {
-      RollbackAsync + audit fields + scope.Discard + rethrow }. The
-      await-using disposals (transaction, then audit scope) run at lambda
-      end — outside the try/catch.
+      bounded-token RollbackAsync (cleanup confirmed -> audit field
+      "RolledBack"; cleanup itself failed -> no classification, the
+      outcome is honestly uncertain) + the Exception field + the record
+      PERSISTS (D-E — no discard) + rethrow of the ORIGINAL exception (a
+      failed cleanup never masks it, D-X). The await-using disposals
+      (transaction, then audit scope) run at lambda end — outside the
+      try/catch.
    3. ExceptionHandlingBehavior is registered INSIDE TransactionBehavior
       (MediatRConfigs order: Tracing, Logging, Transaction,
       ExceptionHandling, handler; MediatR reverses DI order so first-
       registered is outermost). Handler exceptions are converted to
       Results — DbUpdateConcurrency/duplicate-key -> Conflict,
-      Timeout -> Unavailable, everything else (including
-      OperationCanceledException and transient SqlExceptions) ->
+      Timeout -> Unavailable, OperationCanceledException -> Canceled
+      (D-H: an environmental, expected end, not an internal failure),
+      everything else (transient SqlExceptions included) ->
       CriticalError — BEFORE they reach the execution strategy. The
       strategy therefore observes normal completion for handler exceptions:
       it can only retry exceptions from transaction creation, commit,
       rollback or disposal.
    4. The provider is configured with plain UseSqlServer — NO
       EnableRetryOnFailure — so CreateExecutionStrategy() is single-attempt
-      today, although UnitOfWork's doc comment promises "automatic retries
-      on transient failures". The MaxAttempts/RetryOnTransientFailure knobs
-      model both worlds: 1/FALSE is the configured reality, 2/TRUE the
-      documented intent. (Finding: the promise and the configuration
-      disagree — see the final report.)
+      today. The MaxAttempts/RetryOnTransientFailure knobs model both
+      worlds: 1/FALSE is the configured reality (what UnitOfWork's doc
+      comment now states — D-R reconciled the documentation), 2/TRUE the
+      documented intent retries will be enabled under.
    5. Handlers flush through the repositories inside the open transaction
       (Ardalis RepositoryBase auto-saves per mutation), so the handler's
       effects are written before any commit decision; a rollback undoes
@@ -56,21 +60,28 @@
       offers no idempotency mechanism, the guarantee must come from the
       database (UniqueConstraintOnEffect1). Effect 2 duplicates harmlessly.
    6. The audit DatabaseTransactionEvent is written on the commit path
-      (TransactionStatus=Committed) and on the failure-Result path
-      (RolledBack); it is DISCARDED on the exception path (commit failed /
-      ambiguous / rollback failed). Audit scope lifecycle independence is
-      Milestone C's subject (TransactionAudit.tla); this module records
-      only the discard fact.
-   7. Rollback reuses the supplied cancellation token, which may already
-      be cancelled (CancelAbandonsCleanup models the abandoned-cleanup
-      hazard); the ambiguous-commit window (commit lands, acknowledgement
-      lost) is real for SQL Server (CommitAckLost).
+      (TransactionStatus=Committed), on the failure-Result path
+      (RolledBack) and — since round 4 (D-E) — on the exception path too
+      (RolledBack when the bounded-token cleanup confirms; an unclassified
+      record plus the Exception field when the cleanup itself fails). The
+      pre-round-4 implementation DISCARDED the exception-path record; the
+      auditDiscarded variable retains that historical fact (constant
+      FALSE). Audit scope lifecycle independence is Milestone C's subject
+      (TransactionAudit.tla).
+   7. Rollback (cleanup) runs on an INDEPENDENT, bounded cancellation
+      token (D-X) — a cancelled request token no longer abandons or masks
+      the cleanup; CancelAbandonsCleanup models the abandoned-cleanup
+      hazard of the pre-round-4 supplied-token behaviour. The
+      ambiguous-commit window (commit lands, acknowledgement lost) is real
+      for SQL Server (CommitAckLost).
 
  Refinement notes (deliberately left to C# refinements, documented here):
-   * After CommitAckLost the implementation's catch runs RollbackAsync on
-     an already-completed transaction, which throws and masks the original
-     exception; the model records the honest outcome (Ambiguous) and the
-     discard instead of the exception-masking dance.
+   * After CommitAckLost the pre-round-4 implementation's catch ran
+     RollbackAsync on an already-completed transaction, which threw and
+     masked the original exception; the corrected implementation records
+     the honest outcome (the cleanup failure leaves the record
+     unclassified and rethrows the original). The model records the
+     honest outcome (Ambiguous) instead of the exception-masking dance.
    * Which exception escapes (and thus which HTTP provenance the client
      sees) is Milestone B's subject (RequestPipeline.tla).
 
@@ -193,7 +204,7 @@ CONSTANTS
 VARIABLES
     attemptNo,          \* 0 = no attempt begun; 1..MaxAttempts the current attempt
     txState,            \* "Idle"|"Opening"|"Open"|"Handler"|"Deciding"|"Committing"|"RollingBack"|"Disposing"|"AttemptDone"
-    handlerResult,      \* "Pending"|"Success"|"Failure"|"Conflict"|"Unavailable"|"Critical"
+    handlerResult,      \* "Pending"|"Success"|"Failure"|"Conflict"|"Unavailable"|"Critical"|"Canceled"
     dbOutcome,          \* "None"|"Committed"|"RolledBack"|"Ambiguous" (the CURRENT attempt's known outcome)
     committedOutcome,   \* "None"|"Committed"|"RolledBack" (the command's settled outcome)
     committedAttempts,  \* attempts recorded committed (SUBSET of 1..3)
@@ -204,6 +215,7 @@ VARIABLES
     effects2Commits,    \* how many attempts durably committed effect 2 (0..MaxAttempts)
     ownedTx,            \* the current attempt still owns a transaction
     auditDiscarded,     \* the current attempt's exception path discarded the audit scope
+                         \* (pre-round-4 fact; D-E records instead — constant FALSE)
     disposed,           \* the current attempt's transaction was disposed
     observedOutcome     \* the handler result status OBSERVED at the operation
                         \* declaration's completion boundary — the actual
@@ -227,13 +239,14 @@ SettledOutcomes == {"None", "Committed", "RolledBack"}
    The mapping is implementation-faithful: Result.IsSuccess holds for Ok,
    Created and NoContent (Server.SharedKernel/Result/Result.cs), so those
    map to "Success"; ExceptionHandlingBehavior's conversion targets map to
-   their outcome names; every other status is a plain unsuccessful Result
-   ("Failure"). "Unobserved" means the observation has not happened yet. *)
+   their outcome names (Canceled included — D-H); every other status is a
+   plain unsuccessful Result ("Failure"). "Unobserved" means the observation
+   has not happened yet. *)
 ObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
                      "Invalid", "Unauthorized", "Forbidden", "Conflict",
-                     "CriticalError", "Unavailable"}
+                     "CriticalError", "Unavailable", "Canceled"}
 ObservedOutcomes == {"Unobserved", "Success", "Failure", "Conflict",
-                     "Unavailable", "Critical"}
+                     "Unavailable", "Critical", "Canceled"}
 SettledStatuses == {"Committed", "RolledBack", "Absent", "NoRecord"}
 OutcomeOf(status) ==
     CASE status = "Ok" -> "Success"
@@ -242,6 +255,7 @@ OutcomeOf(status) ==
     [] status = "Conflict" -> "Conflict"
     [] status = "Unavailable" -> "Unavailable"
     [] status = "CriticalError" -> "Critical"
+    [] status = "Canceled" -> "Canceled"
     [] OTHER -> "Failure"
 AttemptNums == 1..3
 
@@ -475,13 +489,26 @@ HandlerThrowsUnavailable ==
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
-(* Everything else — including OperationCanceledException and transient
-   database exceptions — becomes CriticalError. *)
+(* Everything else — transient database exceptions included — becomes
+   CriticalError. OperationCanceledException is NO LONGER among them:
+   D-H classifies it as Canceled (an environmental, expected end), so the
+   HTTP provenance and the audit classification stay truthful. *)
 HandlerThrowsCritical ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
     /\ observedOutcome = "Critical"
     /\ handlerResult' = "Critical"
+    /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
+                   committedAttempts, rolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
+
+HandlerThrowsCanceled ==
+    /\ txState = "Deciding"
+    /\ handlerResult = "Pending"
+    /\ observedOutcome = "Canceled"
+    /\ handlerResult' = "Canceled"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
@@ -751,7 +778,7 @@ Next ==
     \/ HandlerCompleted
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
-    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
     \/ PrematureSuccessSettle
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
@@ -771,7 +798,7 @@ StrategyProgress ==
     \/ HandlerCompleted
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
-    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelRequest \/ CancelDuringCleanupAction

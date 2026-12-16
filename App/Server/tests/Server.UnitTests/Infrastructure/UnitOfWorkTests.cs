@@ -232,7 +232,7 @@ public class UnitOfWorkTests
   }
 
   [Fact]
-  public async Task ExecuteInTransactionAsync_WithException_ShouldDiscardAuditEvent()
+  public async Task ExecuteInTransactionAsync_WithException_ShouldRecordHonestAuditEvent()
   {
     // Arrange
     using var unitOfWork = await CreateTestUnitOfWorkAsync();
@@ -243,8 +243,12 @@ public class UnitOfWorkTests
       .Use(config => config
         .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
 
-    // Act — the operation throws; the catch branch rolls back and DISCARDS
-    // the scope (the outcome is unknown, not rolled-back), then rethrows.
+    // Act — the operation throws; the catch branch rolls back with the
+    // bounded cleanup token. The rollback confirms, so the record persists
+    // with the honest classification (RolledBack) and the exception —
+    // D-E: the exception path records a truthful row instead of discarding
+    // (the previous behaviour: the record was discarded, leaving the
+    // entity-level events without outcome context).
     await Should.ThrowAsync<InvalidOperationException>(async () =>
     {
       await unitOfWork.ExecuteInTransactionAsync<string>(
@@ -252,18 +256,170 @@ public class UnitOfWorkTests
         CancellationToken.None);
     });
 
-    // Assert — the discarded record is never inserted: the exception path
-    // leaves entity-level events (when any) without outcome context. That
-    // gap is the modelled audit defect (TransactionAudit's
-    // ExceptionPathRecordsOutcome knob + the audit controls); this test
-    // pins the CURRENT behaviour so the fix stays visible when it lands.
-    auditEvents.Any(e => e.EventType == "DatabaseTransactionEvent").ShouldBeFalse();
+    // Assert — exactly one DatabaseTransactionEvent, classified RolledBack,
+    // carrying the exception. The model guards the inverse via
+    // NoFalseRollback / AuditSoundness (the discard world is pinned by
+    // audit-control-soundness).
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("RolledBack");
+    transactionEvents[0].CustomFields.ShouldContainKey("Exception");
+    transactionEvents[0].CustomFields["Exception"].ToString().ShouldBe("boom");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithPreCancelledTokenAndException_ShouldPreserveOriginalException()
+  {
+    // Arrange — the request token is ALREADY cancelled when the handler
+    // fails (D-X: cleanup must not be cancelled by the operation it cleans
+    // up after; the model carries this as CancelDuringCleanupAction with
+    // CancelAbandonsCleanup).
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+    var original = new InvalidOperationException("original handler failure");
+
+    // Act — the pre-fix behaviour: the catch branch rolls back with the
+    // SUPPLIED (cancelled) token, the rollback throws OperationCanceled-
+    // Exception, and the original failure is masked. The corrected
+    // behaviour: cleanup uses an independent bounded token; the ORIGINAL
+    // exception is rethrown.
+    var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+    {
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        ct => throw original,
+        cts.Token);
+    });
+
+    // Assert — the original failure survives the cancelled-token cleanup.
+    thrown.ShouldBe(original);
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithPreCancelledTokenAndException_ShouldRecordOutcome()
+  {
+    // Arrange
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+
+    // Act — cancelled request token; the handler fails; cleanup runs with
+    // the bounded token and confirms.
+    await Should.ThrowAsync<InvalidOperationException>(async () =>
+    {
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        ct => throw new InvalidOperationException("cancelled-handler-failure"),
+        cts.Token);
+    });
+
+    // Assert — the outcome is recorded (D-E): the record persists with the
+    // honest classification and the exception, even though the request
+    // token was cancelled.
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("RolledBack");
+    transactionEvents[0].CustomFields["Exception"].ToString().ShouldBe("cancelled-handler-failure");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WhenCleanupRollbackFails_ShouldPreserveOriginalAndRecordUncertainOutcome()
+  {
+    // Arrange — the handler closes the physical connection the transaction
+    // holds, then fails: the catch branch's rollback THROWS on the closed
+    // connection (the commit-failure trace workload's adjacent fact). The
+    // cleanup failure must not mask the original failure, and the outcome
+    // must be recorded as uncertain (record present, no classification —
+    // explicitly distinguishable from Committed and RolledBack).
+    var created = await CreateTestUnitOfWorkWithContextAsync();
+    using var unitOfWork = created.UnitOfWork;
+    var context = created.Context;
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var original = new InvalidOperationException("original before failed cleanup");
+
+    // Act
+    var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+    {
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        async ct =>
+        {
+          await context.Database.GetDbConnection().CloseAsync();
+          throw original;
+        },
+        CancellationToken.None);
+    });
+
+    // Assert — the original exception is preserved despite the failed
+    // cleanup (finding 5: cleanup exceptions must not mask the original).
+    thrown.ShouldBe(original);
+
+    // The record persisted WITHOUT a TransactionStatus (cleanup unconfirmed
+    // — the classification is honestly absent) and WITH the exception.
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldNotContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["Exception"].ToString().ShouldBe("original before failed cleanup");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithPreCancelledTokenAndFailureResult_ShouldPropagateResultAndRecordRollback()
+  {
+    // Arrange — the failure-Result branch's rollback is cleanup too: a
+    // cancelled request token must not prevent it (D-X: resource ownership
+    // and cleanup obligations remain sound across success, failure,
+    // cancellation and exception paths).
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+    var errorResult = Result<string>.Error(new ErrorDetail("Error", "Operation failed"));
+
+    // Act
+    var result = await unitOfWork.ExecuteInTransactionAsync(
+      ct => Task.FromResult(errorResult),
+      cts.Token);
+
+    // Assert — the unsuccessful Result propagates unchanged; the rollback
+    // ran (bounded cleanup) and the outcome is recorded.
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Error);
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("RolledBack");
+    transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
   }
 
   /// <summary>
   /// Creates a test UnitOfWork with an in-memory SQLite database.
   /// </summary>
   private static async Task<TestUnitOfWork> CreateTestUnitOfWorkAsync()
+  {
+    var (unitOfWork, _) = await CreateTestUnitOfWorkWithContextAsync();
+    return unitOfWork;
+  }
+
+  /// <summary>
+  /// Creates a test UnitOfWork AND exposes its database context, for tests
+  /// that inject faults through the context itself (e.g. closing the
+  /// connection the transaction holds).
+  /// </summary>
+  private static async Task<(TestUnitOfWork UnitOfWork, AppDbContext Context)> CreateTestUnitOfWorkWithContextAsync()
   {
     var options = new DbContextOptionsBuilder<AppDbContext>()
       .UseSqlite("DataSource=:memory:")
@@ -275,7 +431,7 @@ public class UnitOfWorkTests
     await context.Database.EnsureCreatedAsync();
 
     var logger = NullLogger<UnitOfWork>.Instance;
-    return new TestUnitOfWork(context, logger);
+    return (new TestUnitOfWork(context, logger), context);
   }
 
   /// <summary> -

@@ -68,6 +68,43 @@ public class ExceptionHandlingBehaviorTests
     result.ErrorDetails.ShouldContain(e => e.ErrorMessage.Contains("Something went wrong"));
   }
 
+  [Fact]
+  public async Task Handle_WithOperationCanceledException_ShouldReturnCanceledResult()
+  {
+    // Arrange — D-H: cancellation is an environmental, expected end, not an
+    // internal application failure. The pre-fix behaviour classified
+    // OperationCanceledException identically to CriticalError (500),
+    // mislabelling the provenance in the Result, the HTTP response and the
+    // audit classification.
+    var command = new TestCommand();
+    var cancellation = new OperationCanceledException("The request was cancelled");
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => throw cancellation, CancellationToken.None);
+
+    // Assert
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Canceled);
+    result.ErrorDetails.ShouldContain(e => e.ErrorMessage.Contains("The request was cancelled"));
+  }
+
+  [Fact]
+  public async Task Handle_WithTaskCanceledException_ShouldReturnCanceledResult()
+  {
+    // Arrange — TaskCanceledException derives from OperationCanceledException
+    // (the token-cancellation carrier from awaited tasks); it classifies as
+    // cancellation too.
+    var command = new TestCommand();
+    var cancellation = new TaskCanceledException("The task was cancelled");
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => throw cancellation, CancellationToken.None);
+
+    // Assert
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Canceled);
+  }
+
   // Test command class
   private record TestCommand : ICommand<string>;
 }

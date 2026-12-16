@@ -7,6 +7,14 @@ namespace Server.Infrastructure;
 public static class ResultExtensions
 {
   /// <summary>
+  /// HTTP 499 — the de facto client-closed-request status code (nginx,
+  /// Azure API Management, Spring). ASP.NET Core's StatusCodes has no
+  /// 499 constant. Chosen for ResultStatus.Canceled: the request ended by
+  /// cancellation, not by an internal failure (D-H) — reporting it as 500
+  /// would mislabel the provenance.
+  /// </summary>
+  private const int StatusClientClosedRequest = 499;
+  /// <summary>
   /// Sends a standardized response based on Result pattern with a value.
   /// Handles success, error, and validation scenarios consistently.
   /// Handles Result&lt;Unit&gt; (empty results) by not sending a value.
@@ -115,6 +123,9 @@ public static class ResultExtensions
       case ResultStatus.Unavailable:
         await SendErrorResponseAsync(ep, result, StatusCodes.Status503ServiceUnavailable, cancellationToken);
         break;
+      case ResultStatus.Canceled:
+        await SendErrorResponseAsync(ep, result, StatusClientClosedRequest, cancellationToken);
+        break;
     }
   }
 
@@ -184,6 +195,9 @@ public static class ResultExtensions
         break;
       case ResultStatus.Unavailable:
         await SendErrorResponseAsync(ep, result, StatusCodes.Status503ServiceUnavailable, cancellationToken);
+        break;
+      case ResultStatus.Canceled:
+        await SendErrorResponseAsync(ep, result, StatusClientClosedRequest, cancellationToken);
         break;
     }
   }

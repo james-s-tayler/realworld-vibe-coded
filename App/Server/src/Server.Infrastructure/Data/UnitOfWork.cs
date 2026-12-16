@@ -11,9 +11,29 @@ namespace Server.Infrastructure.Data;
 /// so the strategy is single-attempt today; automatic retries on transient
 /// failures are the documented intent, not the current configuration.
 /// Integrates AuditScope for transaction auditing.
+///
+/// Transaction cleanup (rollback) runs on an independent, bounded
+/// cancellation token — the request's token may already be cancelled, and
+/// cleanup that must settle the attempt is not cancelled by the operation
+/// it follows (D-X). The exception path records a truthful outcome —
+/// RolledBack when the cleanup confirms, an unclassified record plus the
+/// exception when the cleanup itself fails — instead of discarding the
+/// audit record (D-E).
 /// </summary>
 public class UnitOfWork : IUnitOfWork
 {
+  /// <summary>
+  /// The bounded cancellation policy for transaction CLEANUP (D-X):
+  /// rollback — which must run to settle the attempt — uses an independent
+  /// token with this bound, not the request's token. The request token may
+  /// already be cancelled (a cancelled request must still have its owned
+  /// state settled, and a cleanup failure must not mask the original
+  /// failure); the bound ensures a stuck cleanup cannot hang the request
+  /// indefinitely. The model carries the hazard as
+  /// CancelDuringCleanupAction + CancelAbandonsCleanup.
+  /// </summary>
+  private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
+
   private readonly AppDbContext _dbContext;
   private readonly ILogger<UnitOfWork> _logger;
 
@@ -32,8 +52,20 @@ public class UnitOfWork : IUnitOfWork
 
     return await strategy.ExecuteAsync(async () =>
     {
-      // Begin transaction
-      await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+      // D-X: the independent, bounded cleanup token. Rollback (both the
+      // failure-Result branch and the exception branch) is cleanup: it must
+      // run even when the request token is already cancelled, and a
+      // cancelled cleanup must not mask the failure it follows.
+      using var cleanupCts = new CancellationTokenSource(CleanupTimeout);
+
+      // Begin transaction — resource allocation is NOT governed by the
+      // request's cancellation (D-X): an already-cancelled request still
+      // opens the transaction so the attempt enters the protocol, the
+      // handler observes the request token, and cleanup settles the owned
+      // state (the model's attempt lifecycle has no "cancelled before
+      // begin" state — TransactionCreated is the entry). The commit — the
+      // operation's outcome — keeps the request token below.
+      await using var transaction = await _dbContext.Database.BeginTransactionAsync(CancellationToken.None);
 
       /*
        * NOTE: The following AuditScope logic is designed to mitigate the following problem.
@@ -61,7 +93,13 @@ public class UnitOfWork : IUnitOfWork
        *       Assuming no logs got dropped of course... muahahaha!
        *       Ahhhh distributed systems!
        */
-      await using var scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, cancellationToken);
+
+      // The audit scope's creation token governs its persistence at disposal
+      // (InsertOnEnd writes the record then) — outcome RECORDING is cleanup
+      // territory (D-E: a cancelled request must still settle its record),
+      // so the scope observes the independent bounded token, not the
+      // request's.
+      await using var scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, cleanupCts.Token);
 
       try
       {
@@ -87,8 +125,10 @@ public class UnitOfWork : IUnitOfWork
         }
         else
         {
-          // Rollback transaction on failure
-          await transaction.RollbackAsync(cancellationToken);
+          // Rollback transaction on failure — cleanup on the bounded token
+          // (D-X): the failure decision was made, so the rollback must run
+          // even if the request token is cancelled.
+          await transaction.RollbackAsync(cleanupCts.Token);
           scope.SetCustomField("TransactionStatus", "RolledBack");
           scope.SetCustomField("ResultStatus", result.Status.ToString());
           _logger.LogWarning("Transaction rolled back due to operation failure. Result: {@Result}", result);
@@ -98,11 +138,27 @@ public class UnitOfWork : IUnitOfWork
       }
       catch (Exception ex)
       {
-        // Rollback transaction on exception
-        await transaction.RollbackAsync(cancellationToken);
-        scope.SetCustomField("TransactionStatus", "RolledBack");
+        // Rollback transaction on exception — cleanup on the INDEPENDENT,
+        // BOUNDED token (D-X): a cancelled request token must not abandon
+        // the cleanup, and a cleanup failure must not mask the original
+        // failure (finding 5). When the rollback itself throws, the outcome
+        // is uncertain: the record persists WITHOUT a classification
+        // (explicitly distinguishable from Committed and RolledBack) and
+        // with the exception (D-E — the honest record instead of the
+        // previous Discard).
+        try
+        {
+          await transaction.RollbackAsync(cleanupCts.Token);
+          scope.SetCustomField("TransactionStatus", "RolledBack");
+        }
+        catch (Exception cleanupEx)
+        {
+          _logger.LogWarning(
+              cleanupEx,
+              "Transaction cleanup rollback failed — the outcome is uncertain and is recorded without a classification");
+        }
+
         scope.SetCustomField("Exception", ex.Message);
-        scope.Discard();
         _logger.LogError(ex, "Transaction failed with exception, rolling back");
         throw;
       }

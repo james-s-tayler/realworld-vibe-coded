@@ -56,6 +56,15 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
 
       return Result<T>.Unavailable(new ErrorDetail(ex.GetType().Name, ex.Message));
     }
+    catch (OperationCanceledException ex)
+    {
+      // D-H: cancellation is an environmental, expected end — not an
+      // internal application failure. Classifying it as CriticalError (500)
+      // mislabels the HTTP provenance and the audit classification.
+      _logger.LogInformation(ex, "Request cancelled while processing {RequestName}", typeof(TRequest).Name);
+
+      return Result<T>.Canceled(ex);
+    }
     catch (Exception ex)
     {
       _logger.LogError(ex, "An unhandled exception occurred while processing {RequestName}", typeof(TRequest).Name);

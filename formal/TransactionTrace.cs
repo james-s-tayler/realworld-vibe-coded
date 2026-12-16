@@ -506,17 +506,73 @@ internal static class Program
     string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);
 
     TraceRuntime.Complete(args[0]);
+
+    // Terminal presence — the correspondence claim's terminal obligation is
+    // MECHANICALLY required, not merely matched (§7 gap 1, round 4). TLMatch
+    // validates recorded prefixes: a workload that simply omitted its
+    // terminal event would still conform. This read-back makes the declared
+    // terminal observation part of every conformance stage: the trace must
+    // contain the target's terminal event (CommandSettled /
+    // RequestCompleted / QueryRequestCompleted / WriteOutcomeRecord), or the
+    // workload fails. Negative control: omitting the terminal emission
+    // rejects with the named diagnostic (round-4 evidence).
+    RequireTerminalObservation(args[0], mode);
+  }
+
+  /// <summary>
+  /// The required terminal observation per correspondence target — the
+  /// terminal member of each target's declared required bindings
+  /// (scope.json). The emitted steps are the fully-qualified binding steps
+  /// ("Target::Step"), so the target is derived from the trace's own events,
+  /// never assumed; the requirement is the target's declared terminal.
+  /// </summary>
+  private static void RequireTerminalObservation(string tracePath, string mode)
+  {
+    using var document = JsonDocument.Parse(File.ReadAllText(tracePath));
+    var root = document.RootElement;
+
+    var emittedSteps = (root.GetProperty("events").EnumerateArray()
+        .Select(e => e.GetProperty("step").GetString() ?? string.Empty)
+        .ToList());
+
+    if (emittedSteps.Count == 0)
+    {
+      throw new InvalidOperationException("Trace carries no events — no terminal to require.");
+    }
+
+    var target = emittedSteps[0].Split("::")[0];
+    string[] requiredTerminals = target switch
+    {
+      "ConduitTransaction" => ["ConduitTransaction::CommandSettled"],
+      "ConduitPipeline" => mode == "query"
+          ? ["ConduitPipeline::QueryRequestCompleted"]
+          : ["ConduitPipeline::RequestCompleted"],
+      "ConduitAudit" => ["ConduitAudit::WriteOutcomeRecord"],
+      _ => throw new InvalidOperationException($"Unknown correspondence target '{target}'."),
+    };
+
+    var emitted = new HashSet<string>(emittedSteps);
+    var missing = requiredTerminals.Where(t => !emitted.Contains(t)).ToList();
+    if (missing.Count > 0)
+    {
+      throw new InvalidOperationException(
+          $"Terminal observation(s) {string.Join(", ", missing)} absent from the trace — " +
+          $"the correspondence claim requires the terminal ({target}); TLMatch validates " +
+          "prefixes, so terminality is enforced here, not by the trace matcher.");
+    }
   }
 
   /// <summary>
   /// The TransactionStatus the mode's DatabaseTransactionEvent must carry:
   /// the success paths record Committed; the failure-Result path records
-  /// RolledBack; the commit-failure path's catch branch intends to discard
-  /// the record — but its rollback throws first on the closed connection
+  /// RolledBack; the commit-failure path's catch branch rolls back with the
+  /// bounded cleanup token (D-X), which throws on the closed connection
   /// (verified: Microsoft.Data.Sqlite rollback on a closed connection raises
-  /// InvalidOperationException), so Discard is never reached and the record
-  /// is persisted WITHOUT a TransactionStatus — expected status null means
-  /// "present, status absent".
+  /// InvalidOperationException) — the cleanup fails, so the record persists
+  /// WITHOUT a TransactionStatus and with the Exception field (D-E's honest
+  /// uncertain outcome; the pre-round-4 implementation reached the same
+  /// observable state by never reaching Discard) — expected status null
+  /// means "present, status absent".
   /// </summary>
   internal static string? ExpectedAuditStatus(string mode) => mode switch
   {
