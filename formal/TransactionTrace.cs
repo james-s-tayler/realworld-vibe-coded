@@ -35,6 +35,14 @@
 //              every outcome) followed by the rollback path, never
 //              CommitIssued — a failing handler cannot produce a successful-
 //              path observation. Expected: trace conforms.
+//   audit-failure — audit-persistence-failure conformance (round-2 phase
+//              5.1): the command mutates, the commit succeeds, and the
+//              audit provider's persistence insert fails (a throwing
+//              OnInsert hook — the container runs as root, so a read-only
+//              directory would not fail the file provider's write). The
+//              failure escapes at scope disposal; the workload independently
+//              inspects the database (the committed effect persists) and
+//              records both facts. Expected: trace conforms.
 //
 // Single-threaded, sequential, deterministic. args[0] is the trace file
 // (TraceRuntime.Complete); args[1] (optional) is the mode.
@@ -154,9 +162,10 @@ internal static class Program
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure"))
     {
-      throw new ArgumentException("Expected healthy, corrupt, commit-failure or result-failure workload mode.");
+      throw new ArgumentException(
+          "Expected healthy, corrupt, commit-failure, result-failure or audit-failure workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
@@ -195,12 +204,30 @@ internal static class Program
     {
       File.Delete(stale);
     }
-    Configuration.Setup()
-        .UseFileLogProvider(config => config
-            .Directory(auditDirectory)
-            .FilenameBuilder(auditEvent =>
-                $"audit_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.json"))
-        .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+    if (mode == "audit-failure")
+    {
+      // Fault injection (round-2 phase 5.1): the provider's persistence
+      // insert fails — the ACTUAL persistence operation throws, not an
+      // omitted trace event. The container runs as root, so a read-only
+      // directory would not block the file provider's write; the throwing
+      // insert hook is the root-proof seam (the same Audit.NET mechanism
+      // the unit tests use to observe inserts). Audit.NET does not catch
+      // provider failures (SaveEventAsync propagates), so the failure
+      // escapes the unit of work at scope disposal.
+      Configuration.Setup()
+          .Use(config => config.OnInsert(_ =>
+              throw new IOException("audit persistence failed (injected)")))
+          .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+    }
+    else
+    {
+      Configuration.Setup()
+          .UseFileLogProvider(config => config
+              .Directory(auditDirectory)
+              .FilenameBuilder(auditEvent =>
+                  $"audit_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.json"))
+          .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+    }
 
     // AppDbContext — the proven recipe from
     // App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs
@@ -308,6 +335,46 @@ internal static class Program
             "handler's unsuccessful Result to propagate unchanged.");
       }
     }
+    else if (mode == "audit-failure")
+    {
+      // Audit-persistence-failure mode (round-2 phase 5.1): the command
+      // mutates and the commit succeeds, but the audit provider's
+      // persistence insert fails (the mode-conditional throwing provider
+      // above — the actual operation fails, not an omitted trace event).
+      // Audit.NET does not catch provider failures (SaveEventAsync
+      // propagates), and the scope disposal sits after the try/catch, at
+      // the await-using boundary — so the failure escapes the unit of work
+      // and the request.
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      bool escaped = false;
+      try
+      {
+        await mediator.Send(new TestCommand());
+      }
+      catch (Exception)
+      {
+        escaped = true;
+      }
+
+      // Independent database inspection AFTER the operation: the committed
+      // effect persists even though audit persistence failed — a committed
+      // transaction is not represented as rolled back merely because
+      // auditing failed.
+      var authorCount = await dbContext.Authors.CountAsync();
+      string dbObservedOutcome = authorCount > 0 ? "Committed" : "Missing";
+
+      // ConduitAudit::AuditPersistenceObserved binds the inspection facts
+      // (the independent database outcome + the observed framework
+      // behaviour — whether the provider failure escaped).
+      if (dbObservedOutcome != "Committed")
+      {
+        throw new InvalidOperationException(
+            "Audit-failure mode: the committed effect did not survive the " +
+            "operation — the database outcome must be independently " +
+            "observed as committed (the audit failure must not roll it " +
+            "back). Author count: " + authorCount + ".");
+      }
+    }
     else
     {
       // Commit-failure mode: the handler closed the connection, so the
@@ -345,11 +412,13 @@ internal static class Program
     // binding) was metadata preparation, not persistence.
     var auditRecordVerified = VerifyAuditOutcomeRecord(auditDirectory, ExpectedAuditStatus(mode));
 
-    // The command's terminal observation: the persisted outcome record's
-    // TransactionStatus — the honest classification of the attempt, read
-    // back after disposal. ConduitTransaction::CommandSettled binds this
-    // statement; the recorded terminal value must agree with the model's
-    // settled outcome.
+    // The persisted outcome record's ACTUAL TransactionStatus — read back
+    // after disposal, the honest terminal classification. Two bindings
+    // capture this fact (per target): ConduitTransaction::CommandSettled
+    // (the transaction's terminal cross-check against the settled outcome)
+    // and ConduitAudit::WriteOutcomeRecord (the audit persistence outcome —
+    // the observed evidence, not a mode-supplied expectation; the expected
+    // status above belongs to the verification assertion).
     string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);
 
     TraceRuntime.Complete(args[0]);
@@ -369,6 +438,7 @@ internal static class Program
   {
     "healthy" or "corrupt" => "Committed",
     "result-failure" => "RolledBack",
+    "audit-failure" => "Missing",
     "commit-failure" => null,
     _ => throw new ArgumentException($"Unknown workload mode '{mode}'.", nameof(mode)),
   };
@@ -405,6 +475,22 @@ internal static class Program
       {
         transactionRecords.Add(auditEvent.Clone());
       }
+    }
+
+    if (expectedStatus == "Missing")
+    {
+      // The audit-persistence-failure mode: the provider's write failed at
+      // scope disposal — no outcome record was persisted at all. Assert
+      // exactly that: zero DatabaseTransactionEvent records.
+      if (transactionRecords.Count != 0)
+      {
+        throw new InvalidOperationException(
+            $"Expected NO DatabaseTransactionEvent record (the audit provider's " +
+            $"persistence write failed), found {transactionRecords.Count} " +
+            $"among {eventFileCount} audit events.");
+      }
+
+      return "audit persistence verified: no outcome record persisted (the provider's write failed)";
     }
 
     if (expectedStatus is null)

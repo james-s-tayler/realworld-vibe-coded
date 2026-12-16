@@ -138,7 +138,8 @@
         "ConduitAudit::HandlerCompleted",
         "ConduitAudit::StartCommit",
         "ConduitAudit::CommitConfirmed",
-        "ConduitAudit::WriteOutcomeRecord"
+        "ConduitAudit::WriteOutcomeRecord",
+        "ConduitAudit::AuditPersistenceObserved"
       ]
     }
   ],

@@ -885,3 +885,136 @@ the observed terminal observation, not at a decision or a behaviour exit.
 Where the tooling cannot enforce terminality (a trace whose workload omits
 the terminal event would still conform), the report says so rather than
 presenting partial evidence as complete.
+
+### 13.4 Audit persistence failure — the actual operation fails (phase 5.1)
+
+**The fault.** A new workload mode (`audit-failure`) drives the real
+pipeline: the command mutates, the commit succeeds, and the audit provider's
+persistence insert fails. The fault is the provider's actual operation —
+not an omitted trace event. The first seam (a read-only audit directory
+against the production file provider) taught the honest lesson: the
+container runs as root, so the permission bits do not block the write —
+the record persisted anyway. The working seam is the existing Audit.NET
+extension mechanism: a throwing insert hook (`OnInsert` throws — the same
+mechanism the unit tests use to observe inserts), root-proof by
+construction. Audit.NET does not catch provider failures — `SaveEventAsync`
+propagates (source-verified against 31.3.1) — and the scope disposal sits
+after the try/catch, at the `await using` boundary, so the failure escapes
+the unit of work and the request.
+
+**The recorded execution** (`evidence/tlaplus-dev/audit/run/audit-trace-persistence-failure/trace.json`):
+
+```
+BeginAttempt1 → FlushEntityEvents(1) → HandlerCompleted → StartCommit
+→ CommitConfirmed → AuditPersistenceObserved("Committed", true)
+→ WriteOutcomeRecord("NoRecord")
+```
+
+**What it establishes:**
+
+- *A committed database transaction is not represented as rolled back
+  merely because auditing failed.* The workload inspects the database
+  after the operation (independent inspection — the committed effect's row
+  is present); `ConduitAudit::AuditPersistenceObserved` captures that
+  observation and the model cross-checks it against `dbOutcome` (the
+  committed outcome stands — untouched by the failed persistence).
+- *A failed audit persistence cannot produce a successful-persistence
+  observation.* `WriteOutcomeRecord("NoRecord")` carries the missing record
+  (`outcomeRecordMissing`); the persisted-classification branch requires a
+  record that agrees with the honest classification.
+- *The model and correspondence distinguish database outcome from audit
+  outcome.* `dbOutcome` (the attempt's known database outcome) and
+  `outcomeRecordMissing`/`outcomeStatus` (the audit evidence) are separate
+  variables; the trace records both facts independently.
+- *The actual framework result or exception is observed.* The escape flag
+  (`true`) is captured: the provider's failure escaped the request — the
+  escaped exception replaced the successful result.
+- *The discrepancy is reported.* Intended: auditing is observability — its
+  failure should not change the request's outcome. Actual (observed):
+  Audit.NET propagates the provider failure, so the audit failure turns a
+  successful, committed request into an escaped exception. The committed
+  effect survives; the request does not complete successfully.
+
+**Model changes.** `WriteOutcomeRecord` is parameterised by the captured
+fact (13.5); `AuditPersistenceObserved` is the new independent database
+observation. The record-missing branch is gated by the
+`AuditPersistenceCanFail` knob — soundness demands a record for a
+rolled-back attempt with entity events, so record loss is an acknowledged
+assumption, not a free choice. The new trace stage checks with the knob on
+(`TransactionAuditPersistenceFailure.cfg`; the requirement pins its bytes).
+
+### 13.5 Outcome evidence versus expected mode (phase 5.3)
+
+`ConduitAudit::WriteOutcomeRecord` now captures the **actual persisted
+status** — `ReadPersistedTransactionStatus` reads the file provider's
+output back after disposal (disposal precedes the unit of work's return,
+so the read-back observes a completed lifecycle). The observation is the
+fact: `["Committed"]` on the healthy trace, `["NoRecord"]` on the
+persistence-failure trace. The expected mode status (`ExpectedAuditStatus`)
+belongs to the workload's verification assertion
+(`VerifyAuditOutcomeRecord`), not to the observed fact. The model requires
+a persisted classification to agree with the honest one (`RecordedStatus`);
+a mismatched observation has no witness. The same statement feeds
+`ConduitTransaction::CommandSettled` (13.3) — one evidence-derived fact,
+two targets' cross-checks.
+
+### 13.6 Audit outcome semantics — Unknown versus Discard (phase 5.2, decision material)
+
+**Current behaviour (observed).** The exception path intends to discard the
+outcome record (`scope.Discard()`), while entity-level
+`EntityFrameworkEvent`s persist (AuditScopes do not nest —
+Audit.EntityFramework owns those scopes). A rolled-back or ambiguous
+mutation can leave entity events with no outcome context. The rework
+surfaced the twist: the discard is only as good as the cleanup rollback
+that precedes it — when the rollback itself throws (the commit-failure
+mode's closed connection), `Discard` is never reached and the record is
+persisted *without* a TransactionStatus (the workload asserts exactly
+that actual shape).
+
+**The proposed distinction** (prompt phase 5.2): commit confirmed →
+`Committed`; rollback confirmed → `RolledBack`; actual outcome cannot be
+established → `Unknown`; audit persistence failed → separate
+observability failure.
+
+**Compatibility with the existing architecture — established.** The model
+already separates the record's existence (`outcomeRecordMissing`) from its
+classification (`outcomeStatus`), and the reader already concludes
+`Unknown` from a missing record (`MissingOutcomeIsUnknown`: a
+`Success` verdict requires a record; `ReadAudit`'s missing-record branch
+yields `Unknown` unless the misread knob lies). `AuditSoundness` demands a
+record for a rolled-back attempt with entity events — an `Unknown` record
+satisfies it (the record exists; the classification is honest). The
+implementation change is local: the catch path persists an honest
+classification instead of discarding, and the classification reflects what
+is actually established — `RolledBack` when the cleanup rollback
+completed, `Unknown` when the outcome cannot be established (the cleanup
+failed, or the attempt is ambiguous).
+
+**Why it is a decision, not a fix.** It changes the audit semantics
+contract: a new status value (`Unknown`), the catch path's behaviour, and
+the test that pins the current discard
+(`..._WithException_ShouldDiscardAuditEvent`). The record's purpose —
+reconstruction of what actually happened — favours the honest
+representation (prefer uncertainty over absence of outcome context or an
+unjustified rollback claim), and the model supports it without redesign.
+But the semantics are material: **recommendation — adopt `Unknown`**
+(persist the honest record; keep the discard only where the record is
+genuinely absent), pending operator approval. Do not claim the unknown
+outcome resolved without evidence.
+
+### 13.7 Audit failure coverage (phase 5.4)
+
+| Coverage class | Carrier | Evidence |
+|---|---|---|
+| Successful commit + successful audit persistence | `audit-trace` (healthy); transaction healthy trace | `WriteOutcomeRecord("Committed")`; unit tests pin the `Committed` record |
+| Failed handler result + confirmed rollback | `transaction-trace-result-failure`; audit model rollback path + `NoFalseRollback` control | `RollbackConfirmed`; `RolledBack` record asserted |
+| Commit failure with unknown database outcome | `transaction-trace-commit-failure` (pre-commit failure — the model classifies it rolled back); the ambiguous attempt (`CommitAckLost`) is model-level (`AuditFalseCommit`/`MisreportAmbiguousAsRolledBack` controls) | `CommandSettled("Absent")`; controls reject the lie knobs |
+| Failed cleanup rollback | `transaction-trace-commit-failure` (the catch branch's rollback throws on the closed connection) | the record persists without a stamp — asserted exactly |
+| Audit persistence failure after successful commit | `audit-trace-persistence-failure` (new, 13.4) | `AuditPersistenceObserved("Committed", true)` + `WriteOutcomeRecord("NoRecord")` |
+| Missing or incomplete outcome records | `audit-failure` (missing — no record); `commit-failure` (incomplete — present, unfielded); model `RecordMissingAmbiguous`/`LoseOutcomeRecord` + `AuditControlPersistence`/`AuditControlMissingRead` controls | the trace stages and controls above |
+
+No audit subsystem redesign: the persistence-failure coverage reuses the
+existing provider mechanism, the existing knob vocabulary, and the
+existing record verification. The outstanding architectural decisions stay
+visible: the Unknown-vs-Discard semantics (13.6) and the exception-path
+discard's dependency on the cleanup rollback (finding 2).

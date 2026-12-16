@@ -369,32 +369,74 @@ RecordedStatus ==
     ELSE IF AuditFalseRollback /\ dbOutcome = "Committed" THEN "RolledBack"
     ELSE dbOutcome
 
-(* The outcome record's persistence — observed, not approximated. The old
-   binding stamped the record at the SetCustomField moment (metadata
-   preparation inside the transaction); persistence happens at scope
-   disposal (InsertOnEnd). The binding now anchors at the workload's
-   post-execution verification of the ACTUAL persisted record (the file
-   provider's output, read back after the pipeline returns): the event
-   fires only when the record — with the mode's expected TransactionStatus
-   — is verifiably on disk. A stamp without persistence no longer passes
-   as a written record. *)
-(* @link {"bind":[{"id":"ConduitAudit::WriteOutcomeRecord","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"var auditRecordVerified = VerifyAuditOutcomeRecord(auditDirectory, ExpectedAuditStatus(mode));"}}],"capture":[{"binding":"ConduitAudit::WriteOutcomeRecord","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"Post-execution verification of the persisted outcome record (the file provider's JSON, read back after scope disposal); the statement completes only when the persisted record matches the mode's expected status (or is verifiably absent on the discard path)."}]} *)
-WriteOutcomeRecord ==
+(* The outcome record's persistence outcome — the ACTUAL fact read back
+   from the file provider's output after scope disposal (disposal precedes
+   the unit of work's return, so the read-back observes a completed
+   lifecycle). The captured value is the persisted record's TransactionStatus
+   ("Committed"/"RolledBack") or the absence of a record ("NoRecord" — the
+   provider's write failed; "Absent" — the record exists without a stamp):
+   the observation represents evidence, not a mode-supplied expectation —
+   the expected status belongs to the workload's verification assertion.
+   A persisted classification must agree with the model's honest one
+   (RecordedStatus); a missing record represents the persistence failure
+   (the committed outcome stands — dbOutcome is untouched). *)
+(* @link {"bind":[{"id":"ConduitAudit::WriteOutcomeRecord","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);"}}],"capture":[{"binding":"ConduitAudit::WriteOutcomeRecord","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","arguments":["persistedStatus"],"reason":"The persisted outcome record's actual TransactionStatus — read back from the file provider's output after disposal. The expected mode status belongs to the verification assertion, not to this observed fact."}]} *)
+WriteOutcomeRecord(status) ==
     /\ phase = "Recording"
-    /\ (~(dbOutcome = "Ambiguous") \/ AuditFalseCommit)
-                                           \* ambiguous: nothing to claim —
-                                           \* unless the lie knob fabricates one
-    /\ (dbOutcome # "RolledBack"           \* the failure-Result path records
-        \/ ~exceptionPath                  \* (TransactionStatus=RolledBack)
-        \/ ExceptionPathRecordsOutcome)    \* the exception path records when the
-                                           \* stronger audit infrastructure is on
-    /\ outcomeRecordCount' = outcomeRecordCount + IF DuplicateOutcomeRecord THEN 2 ELSE 1
-    /\ outcomeStatus' = RecordedStatus
-    /\ outcomeRecordMissing' = FALSE
+    /\ ( (status \in {"Committed", "RolledBack"}
+         /\ status = RecordedStatus        \* the observed classification
+         /\ (~(dbOutcome = "Ambiguous") \/ AuditFalseCommit)
+                                            \* ambiguous: nothing to claim —
+                                            \* unless the lie knob fabricates one
+         /\ (dbOutcome # "RolledBack"       \* the failure-Result path records
+             \/ ~exceptionPath              \* (TransactionStatus=RolledBack)
+             \/ ExceptionPathRecordsOutcome))\* the exception path records when the
+                                            \* stronger audit infrastructure is on
+        )
+        \/ (status \in {"Absent", "NoRecord"} /\ AuditPersistenceCanFail)
+                                               \* the record was not persisted with
+                                               \* a usable classification — the
+                                               \* provider's write failed (or the
+                                               \* record carries no stamp). The
+                                               \* persistence-failure knob gates
+                                               \* the branch: soundness demands a
+                                               \* record for a rolled-back attempt
+                                               \* with entity events, so record
+                                               \* loss is an acknowledged
+                                               \* assumption, not a free choice.
+                                               \* The audit-failure trace stage
+                                               \* checks with the knob on.
+    /\ outcomeRecordCount' =
+        IF status \in {"Committed", "RolledBack"}
+        THEN outcomeRecordCount + IF DuplicateOutcomeRecord THEN 2 ELSE 1
+        ELSE outcomeRecordCount
+    /\ outcomeStatus' =
+        IF status \in {"Committed", "RolledBack"} THEN status ELSE outcomeStatus
+    /\ outcomeRecordMissing' = (status \in {"Absent", "NoRecord"})
     /\ phase' = "Settled"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
                    entityEventsUntagged, correlationOk, exceptionPath, verdict,
                    processDied>>
+
+(* The audit-persistence-failure execution's independent database
+   observation (phase 5.1): the workload inspects the database AFTER the
+   operation — the committed effect persists even though the audit provider's
+   write failed — and records the observed framework behaviour (whether the
+   provider failure escaped the request). The database outcome is thereby
+   distinguished from the audit outcome: dbOutcome is untouched by the
+   failed persistence (a committed transaction is not represented as rolled
+   back merely because auditing failed), and the failed audit persistence
+   produces no successful-persistence observation (WriteOutcomeRecord's
+   missing-record branch carries the fact). The escape flag is an observed
+   fact, not an assumption. *)
+(* @link {"bind":[{"id":"ConduitAudit::AuditPersistenceObserved","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string dbObservedOutcome = authorCount > 0 ? \"Committed\" : \"Missing\";"}}],"capture":[{"binding":"ConduitAudit::AuditPersistenceObserved","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","arguments":["dbObservedOutcome","escaped"],"reason":"The independent post-operation database inspection (the committed effect's presence) and the observed framework behaviour (whether the audit provider's failure escaped the request)."}]} *)
+AuditPersistenceObserved(dbStatus, escapedAuditFailure) ==
+    /\ phase = "Recording"
+    /\ (dbStatus = "Committed" <=> dbOutcome = "Committed")
+    /\ UNCHANGED <<attemptNo, phase, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
 
 (* The exception path's discard (the current implementation): the
    DatabaseTransactionEvent is not written; the entity events remain. *)
@@ -456,7 +498,9 @@ Next ==
     \/ StartCommit \/ StartRollback
     \/ CommitConfirmed \/ CommitAmbiguous \/ CommitFails
     \/ RollbackDone \/ RollbackFails
-    \/ WriteOutcomeRecord \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
+    \/ \E st \in {"Committed", "RolledBack", "Absent", "NoRecord"} : WriteOutcomeRecord(st)
+    \/ \E ds \in {"Committed", "Missing"} : \E b \in {TRUE, FALSE} : AuditPersistenceObserved(ds, b)
+    \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
     \/ LoseOutcomeRecord
     \/ ReadAudit
 
@@ -472,7 +516,9 @@ AuditProgress ==
     \/ StartCommit \/ StartRollback
     \/ CommitConfirmed \/ CommitAmbiguous \/ CommitFails
     \/ RollbackDone \/ RollbackFails
-    \/ WriteOutcomeRecord \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
+    \/ \E st \in {"Committed", "RolledBack", "Absent", "NoRecord"} : WriteOutcomeRecord(st)
+    \/ \E ds \in {"Committed", "Missing"} : \E b \in {TRUE, FALSE} : AuditPersistenceObserved(ds, b)
+    \/ DiscardOutcomeRecord \/ RecordMissingAmbiguous
     \/ LoseOutcomeRecord
 
 FlushAction == \E c \in 1..2 : FlushEntityEvents(c)

@@ -1,0 +1,28 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "92DAF5A3B75E58B1052CDEEFED59C903DA436A307CD0D0E404794F35F511A534",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-5 re-record: the pipeline correspondence is unchanged in claim (RequestCompleted terminal cross-check intact; the shared workload\u0027s audit-failure mode does not run in the pipeline trace). Re-fingerprinted against the changed workload and report (\u00A713.4-13.7); the pipeline result-branch exposure remains phase 6\u0027s subject.",
+  "recorded_at": "2026-12-16T05:25:38.5875454+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "ddabd3829b7aa7fe330982554cbf083ac058538ab9f7a67d04332a5532e83ea2",
+    "RequestPipeline.tla": "756489f215b7e22d9154c39c10db96394e4ce73a336c2c695671d27aaf8bdff7",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "b3afdf60c117483588c9854de709ade42b3fa1b545a80b3ee6ff24111e16f268",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "ee92bc804e02c416350d4f82e5be68a3bd77ffd29e38e512cdfc1e2fd086f0bc"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

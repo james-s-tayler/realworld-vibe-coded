@@ -112,6 +112,29 @@
         "TransactionAudit.tla"
       ],
       "config": "TransactionAudit.cfg"
+    },
+    {
+      "id": "audit-trace-persistence-failure",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitAudit",
+      "depends_on": [
+        "audit-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "TransactionAuditPersistenceFailure.cfg",
+      "arguments": [
+        "audit-failure"
+      ]
     }
   ],
   "check_obligations": [

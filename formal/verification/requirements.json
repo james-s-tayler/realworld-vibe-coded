@@ -343,6 +343,16 @@
       "reviews": [
         "audit-correspondence"
       ]
+    },
+    {
+      "id": "audit-trace-persistence-failure",
+      "scenario": "audit",
+      "stage": "audit-trace-persistence-failure",
+      "expected": "passed",
+      "config_sha256": "baec78c95ed429ecdd0c2dee7dea507020828952d646914e1815ea8ccd70b66c",
+      "reviews": [
+        "audit-correspondence"
+      ]
     }
   ]
 }
