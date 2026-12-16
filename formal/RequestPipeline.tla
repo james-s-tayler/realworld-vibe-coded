@@ -402,6 +402,39 @@ ExitTracing ==
                    infraFailed, handlerException, txOpened, txOutcome,
                    responseSent, queryWrites>>
 
+(* The pipeline's outcome vocabulary maps a captured Result status to the
+   model's recorded-outcome names — implementation-faithful: Result.IsSuccess
+   holds for Ok, Created and NoContent; ExceptionHandlingBehavior's targets
+   keep their names; everything else is a plain unsuccessful Result. *)
+PipelineObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
+                             "Invalid", "Unauthorized", "Forbidden", "Conflict",
+                             "CriticalError", "Unavailable"}
+PipelineOutcomeOf(status) ==
+    CASE status = "Ok" -> "Success"
+    [] status = "Created" -> "Success"
+    [] status = "NoContent" -> "Success"
+    [] status = "Conflict" -> "Conflict"
+    [] status = "Unavailable" -> "Unavailable"
+    [] status = "CriticalError" -> "Critical"
+    [] OTHER -> "Failure"
+
+(* The request's TERMINAL observation: the returned Result's status,
+   captured by the workload after Send completed — the actual request
+   completion, observed independently of the model's hidden unwind. The
+   returned outcome must equal the pipeline's propagated result: whatever
+   the hidden result branches and the unwind recorded, the request completes
+   with the result the handler actually produced. This closes the prefix
+   gap — the trace ends at the completed request, not at a behavior exit —
+   and the cross-check constrains the recorded outcome for the traced
+   execution. *)
+(* @link {"bind":[{"id":"ConduitPipeline::RequestCompleted","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string observedResultStatus = result.Status.ToString();"}}],"capture":[{"binding":"ConduitPipeline::RequestCompleted","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","arguments":["observedResultStatus"],"reason":"The returned Result's status captured after Send completed — the actual request completion; must equal the pipeline's propagated result."}]} *)
+RequestCompleted(status) ==
+    /\ pos = "PipelineDone"
+    /\ PipelineOutcomeOf(status) = resultPropagated
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
 (* -----------------------------------------------------------------------
    Transaction-infrastructure exceptions (begin/commit/rollback/disposal):
    OUTSIDE ExceptionHandlingBehavior's reach in the current registration —
@@ -486,6 +519,7 @@ Next ==
     \/ QueryHandlerWrite
     \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
     \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
+    \/ \E s \in PipelineObservedStatuses : RequestCompleted(s)
     \/ BeginInfraFails \/ CommitInfraFails \/ RollbackInfraFails
     \/ SendResponse \/ ResponseTransmissionFails \/ PrematureSuccessResponse
     \/ SendEscapeResponse

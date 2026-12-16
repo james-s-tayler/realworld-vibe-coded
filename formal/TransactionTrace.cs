@@ -265,6 +265,12 @@ internal static class Program
             $"Healthy trace run failed: IsSuccess={result.IsSuccess}, Status={result.Status}, " +
             $"Value={result.Value}, Errors={string.Join("; ", result.ErrorDetails.Select(e => e.ErrorMessage))}.");
       }
+
+      // The request's terminal observation: the returned Result's status,
+      // captured after Send completed — the actual request completion.
+      // ConduitPipeline::RequestCompleted binds this statement; the recorded
+      // terminal value must equal the pipeline's propagated result.
+      string observedResultStatus = result.Status.ToString();
     }
     else if (mode == "corrupt")
     {
@@ -338,6 +344,13 @@ internal static class Program
     // (or verifiably absent on the discard path). The stamp alone (the old
     // binding) was metadata preparation, not persistence.
     var auditRecordVerified = VerifyAuditOutcomeRecord(auditDirectory, ExpectedAuditStatus(mode));
+
+    // The command's terminal observation: the persisted outcome record's
+    // TransactionStatus — the honest classification of the attempt, read
+    // back after disposal. ConduitTransaction::CommandSettled binds this
+    // statement; the recorded terminal value must agree with the model's
+    // settled outcome.
+    string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);
 
     TraceRuntime.Complete(args[0]);
   }
@@ -440,6 +453,34 @@ internal static class Program
     }
 
     return $"audit record verified: TransactionStatus={expectedStatus} ({eventFileCount} event(s) total)";
+  }
+
+  /// <summary>Reads the persisted DatabaseTransactionEvent's
+  /// TransactionStatus stamp — the honest terminal classification of the
+  /// attempt: "Committed" or "RolledBack"; "Absent" when the record exists
+  /// without a stamp (the commit-failure path — the catch branch's rollback
+  /// threw before stamping); "NoRecord" when no event file carries a
+  /// transaction record. Bound as ConduitTransaction::CommandSettled's
+  /// captured value.</summary>
+  internal static string ReadPersistedTransactionStatus(string auditDirectory)
+  {
+    var files = Directory.GetFiles(auditDirectory, "audit_*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
+    foreach (var file in files)
+    {
+      using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file));
+      if (!TryFindAuditEvent(doc.RootElement, out JsonElement auditEvent))
+      {
+        continue;
+      }
+
+      string? eventType = FindStringProperty(auditEvent, "EventType");
+      if (string.Equals(eventType, "DatabaseTransactionEvent", StringComparison.Ordinal))
+      {
+        return FindCustomField(auditEvent, "TransactionStatus") ?? "Absent";
+      }
+    }
+
+    return "NoRecord";
   }
 
   /// <summary>Finds the audit event object inside a file's JSON root (the

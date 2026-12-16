@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "D92E0835FF36EEFF9DCBED7E81D413449A2F5A388CDD2474DA03861569A2EFF7",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-4 re-record: audit correspondence already terminal (WriteOutcomeRecord verifies the persisted record). Re-fingerprinted against changed bound sources (shared workload terminal statements, scope.json, report \u00A713); claim unchanged.",
+  "recorded_at": "2026-12-16T05:13:05.7419561+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "TransactionTrace.cs": "5d00d80d6ff454b213b884216b85f3fff505f1525b131a3419ac08fc938a2491",
+    "TransactionAudit.tla": "520528489a26b02bed2930879f4f08f5917e1aa19ba2e32e60a2cdf7ab056da2",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "5f812b9dbaf6b43f983d7dfda3e4d2ff6dfcda493e9b981a80a0a25d272cb4bc",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "42d665ef2a3294b619bd816bc203763a1b6d03331f9105169dc716360ad2785d"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

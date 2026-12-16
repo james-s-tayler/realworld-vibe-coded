@@ -234,6 +234,7 @@ ObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
                      "CriticalError", "Unavailable"}
 ObservedOutcomes == {"Unobserved", "Success", "Failure", "Conflict",
                      "Unavailable", "Critical"}
+SettledStatuses == {"Committed", "RolledBack", "Absent", "NoRecord"}
 OutcomeOf(status) ==
     CASE status = "Ok" -> "Success"
     [] status = "Created" -> "Success"
@@ -696,6 +697,36 @@ SettleCommand ==
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
+(* The command's TERMINAL observation: the persisted outcome record's
+   TransactionStatus — the honest classification of the attempt — captured
+   by the workload after the audit scope disposed and the record was read
+   back from disk (disposal precedes the unit of work's return, so the
+   read-back observes a completed lifecycle). The classification must agree
+   with the model's settled outcome: a confirmed commit settles as
+   "Committed", a confirmed rollback as "RolledBack", and the commit-failure
+   path's record — persisted WITHOUT a stamp because the catch branch's
+   rollback threw before stamping — settles as "Absent". This closes the
+   prefix gap: the trace now ends at the terminal classification instead
+   of the decision. The cross-check: a stamped classification agrees with
+   the settled outcome (a stamped commit settles committed; a stamped
+   rollback settles rolled back), while "Absent" is compatible with the
+   unsettled (ambiguous) case AND with the pre-commit-failure case — the
+   model classifies that attempt as rolled back, but the implementation's
+   catch-branch rollback threw before the stamp, so the persisted record
+   honestly carries no classification. Cleanup ordering (disposal precedes
+   the unit of work's return, so the read-back observes a completed
+   lifecycle) is a workload fact of the bound C#, not a model step here. *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommandSettled","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);"}}],"capture":[{"binding":"ConduitTransaction::CommandSettled","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["persistedStatus"],"reason":"The persisted outcome record's TransactionStatus — the honest terminal classification, read back after disposal; must agree with the model's settled outcome."}]} *)
+CommandSettled(status) ==
+    /\ (status = "Committed" <=> committedOutcome = "Committed")
+    /\ (status = "RolledBack" => committedOutcome = "RolledBack")
+    /\ (status = "Absent" => committedOutcome \in {"None", "RolledBack"})
+    /\ (status = "NoRecord" => committedOutcome = "None")
+    /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
+                   committedAttempts, rolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   ownedTx, auditDiscarded, disposed, observedOutcome>>
+
 (* The retry DECISION moment — a labelled stutter duplicating
    RetryAttempt's guard (no state change). It exists so the fairness set
    and the witnesses can reason about "the strategy chose to retry" as a
@@ -726,7 +757,7 @@ Next ==
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelDuringCleanupAction \/ CancelRequest
     \/ DisposeTransaction \/ DisposeFails
-    \/ SettleCommand \/ StrategyRetries
+    \/ SettleCommand \/ \E st \in SettledStatuses : CommandSettled(st) \/ StrategyRetries
 
 Spec == Init /\ [][Next]_vars
 

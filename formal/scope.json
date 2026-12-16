@@ -48,7 +48,8 @@
         "ConduitTransaction::CommitIssued",
         "ConduitTransaction::CommitConfirmed",
         "ConduitTransaction::CommitFailsBeforeCommit",
-        "ConduitTransaction::RollbackConfirmed"
+        "ConduitTransaction::RollbackConfirmed",
+        "ConduitTransaction::CommandSettled"
       ]
     },
     {
@@ -103,7 +104,8 @@
         "ConduitPipeline::HandlerCompleted",
         "ConduitPipeline::DecideTransaction",
         "ConduitPipeline::ExitFromTransaction",
-        "ConduitPipeline::ExitLogging"
+        "ConduitPipeline::ExitLogging",
+        "ConduitPipeline::RequestCompleted"
       ]
     },
     {

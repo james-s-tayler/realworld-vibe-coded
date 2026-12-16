@@ -1,0 +1,28 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "92DAF5A3B75E58B1052CDEEFED59C903DA436A307CD0D0E404794F35F511A534",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-4 terminal correspondence: the pipeline trace now ends at the actual request completion \u2014 ConduitPipeline::RequestCompleted captures the returned Result status after Send completed and requires it to equal the pipeline\u0027s propagated outcome, constraining the recorded outcome for the traced execution. Hidden-step review documented in verification-report.md \u00A713.3 (pipeline result-branch exposure: the result-failure trace mode is phase 6\u0027s subject).",
+  "recorded_at": "2026-12-16T05:11:02.0637036+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "4388180e27321c14c4487c753e762fed0b23d4759a367a5894801997e89ff385",
+    "TransactionTrace.cs": "5d00d80d6ff454b213b884216b85f3fff505f1525b131a3419ac08fc938a2491",
+    "RequestPipeline.tla": "756489f215b7e22d9154c39c10db96394e4ce73a336c2c695671d27aaf8bdff7",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "5f812b9dbaf6b43f983d7dfda3e4d2ff6dfcda493e9b981a80a0a25d272cb4bc",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "42d665ef2a3294b619bd816bc203763a1b6d03331f9105169dc716360ad2785d"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

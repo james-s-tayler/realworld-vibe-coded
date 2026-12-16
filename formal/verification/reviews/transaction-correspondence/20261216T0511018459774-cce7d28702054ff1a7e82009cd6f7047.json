@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2425AC9016207952FC6BA3CA08936417D0007A990EB56E6D9EE791C3B8CAF05E",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-4 terminal correspondence: the transaction trace now ends at the observed terminal classification \u2014 ConduitTransaction::CommandSettled captures the persisted outcome record\u0027s TransactionStatus (read back after disposal; disposal precedes the unit-of-work return) and cross-checks it against the model\u0027s settled outcome, with the honest Absent case for the unstamped pre-commit-failure path. Hidden-step review \u002B terminal negative control (stamp mutant: valid witnessed prefix, failed terminal obligation) documented in verification-report.md \u00A713.3. Phase-2 outcome observation and phase-3 semantic rejection unchanged (report \u00A713.1-13.2).",
+  "recorded_at": "2026-12-16T05:11:01.8459126+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "4388180e27321c14c4487c753e762fed0b23d4759a367a5894801997e89ff385",
+    "TransactionTrace.cs": "5d00d80d6ff454b213b884216b85f3fff505f1525b131a3419ac08fc938a2491",
+    "TransactionProtocol.tla": "0b1b0405922318d04628dd1bb68531fb56f26e1cecae92d08f5bd77f49bb006f",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "5f812b9dbaf6b43f983d7dfda3e4d2ff6dfcda493e9b981a80a0a25d272cb4bc",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "42d665ef2a3294b619bd816bc203763a1b6d03331f9105169dc716360ad2785d"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

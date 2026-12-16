@@ -711,3 +711,177 @@ recorded `accepted` decisions at their declared (agent) authority —
 promotion to human authority is the operator's one-line decision
 (`correspondence-reviews.md`, §"Recorded authority"). No review is pending
 or stale at the final state; WF015 does not fire.
+## 13. Round-2 adversarial review — implementation-correspondence hardening
+
+The round-2 prompt (`tla-plus-adversarial-review-2.md`, untracked) asks to
+close the remaining gaps in implementation correspondence and to demonstrate
+that the verification infrastructure rejects plausible, compiling,
+agent-generated defects — prioritising the trustworthiness of existing
+verification over new specifications. A capability investigation of the
+pinned TlaLink image (source-level: `AnnotationContracts.cs`,
+`Instrumentation.cs`, `TraceValidation.cs`, `Review.cs`, upstream
+`REFERENCE.md`, both consumer workloads) established the mechanisms used
+below: captured values are scalar **locals/parameters/literals** only
+(`arguments`, 1–8, int/bool/string, transition classification); `observe`
+requires a locked state binding; trace validation is **prefix-only** (the
+model's own specification/invariants are stripped; a terminal observation
+must be recorded last by the workload); reviews coexist append-only with
+`LatestReview` = newest `recorded_at`, gated by obligation origin.
+
+### 13.1 Independent handler-outcome observation
+
+**The circularity (round-1 state).** `HandlerCompleted` is outcome-agnostic
+(the operation declaration's completion fires identically for every outcome)
+and the result branches are hidden, so the commit/rollback path alone
+discriminated the result. A commit-on-failure mutant could be accepted
+through an outcome nothing observed: the model was free to pick the hidden
+success branch to match a recorded commit.
+
+**The mechanism.** `UnitOfWork.ExecuteInTransactionAsync` now records the
+actual returned Result's status in a local (`observedStatus`) at the
+completion boundary, *before* the commit/rollback decision. The new binding
+`ConduitTransaction::HandlerOutcomeObserved` captures that local (the
+`arguments` mechanism — a scalar string local; a `Result<T>` reference is
+not capturable, so the projection into a local is the sound boundary). The
+model maps the captured status through `OutcomeOf` — implementation-faithful
+(`Result.IsSuccess` holds for Ok/Created/NoContent → "Success";
+ExceptionHandlingBehavior's conversion targets keep their names; everything
+else → "Failure") — and **every hidden result branch now requires the
+observed outcome to equal its own**. Neither the transaction decision nor a
+hidden branch can substitute an outcome the observation contradicts.
+
+**Once-per-attempt guard.** The observation could re-fire and overwrite the
+outcome, stalling the `Deciding` state — the witnesses stage caught it (the
+counter-example: a second `HandlerOutcomeObserved("Error")` after
+`HandlerSucceeds`). The bound C# statement executes exactly once per
+attempt, so the model action requires `observedOutcome = "Unobserved"` —
+the guard mirrors the statement's single execution.
+
+**Recorded evidence.** The trace events carry the captured values:
+healthy → `"Ok"`, result-failure → `"Invalid"`, commit-failure → `"Ok"`
+(`evidence/tlaplus-dev/transaction/run/transaction-trace*/trace.json`).
+State counts after the change: transaction-model 784 distinct (99 805
+generated), transaction-realistic 196, pipeline-model 112 — the requirement
+pins (cfg bytes + expected outcomes + diagnostic texts) are unaffected.
+
+### 13.2 Semantic rejection of the commit-on-failure mutation
+
+**The primary result.** A plausible, compiling, agent-generated
+**early-commit mutant** — the commit issued *before* the decision, the
+branches reduced to audit stamping ("commit once up front so the effect is
+never lost, and let the branches record what happened") — is rejected
+**specifically because its behaviour violates the formally specified
+contract**: TL511, "the complete recorded execution has no witness". The
+recorded result-failure execution shows the observed unsuccessful result
+(`HandlerOutcomeObserved("Invalid")`) followed by `CommitIssued` +
+`CommitConfirmed`; after the observed `"Invalid"` only `HandlerFails` can
+fire, and `CommitIssued`'s guard requires `IsSuccess(handlerResult)` — no
+witness exists. Crucially, the mutant's audit stamp is correct
+(`"RolledBack"`), so the workload's own assertions pass: **the violation is
+invisible to ordinary tests and caught only by the formal contract**
+(`evidence/phase3-semantic/`).
+
+**Mechanism distinction (control).** A condition mutant (`if (result is not
+null)` — the decision ignores the result) is rejected by the *ordinary
+workload assertion* instead: TL520, "Persisted DatabaseTransactionEvent
+carries TransactionStatus='Committed', expected 'RolledBack'" — the audit
+stamp exposes that violation before any trace check runs
+(`evidence/phase3-ordinary/`). Same defect family, different mechanism —
+the table below keeps them distinct.
+
+**Rejection-mechanism table (round 1 + round 2).**
+
+| Mechanism | Instance | What it rejects |
+|---|---|---|
+| Compile failure | — (none this round; the grammar limits shape the candidates instead) | a mutant that does not build |
+| SP001 structural | round-1 mutation A: `RollbackAsync`→`CommitAsync` in the failure branch (the `CommitAsync` token duplicates across branches) | a mutant whose binding token is ambiguous — structural, *not* misrepresented as behavioural |
+| Fingerprint invalidation | any bound-source/model/cfg edit re-opens the recorded reviews (WF015 stale) | a review that predates the evidence it claims |
+| Ordinary test | condition mutant (TL520 workload audit assertion); stamp mutant (TL520 terminal verification) | violations the workload's own assertions see |
+| TlaLink semantic (TLMatch/TL511) | early-commit mutant; corrupt trace control | violations only the formal contract sees — the primary objective |
+| TLC invariant | the 26 model-level controls (NoCommitOnFailure, ExceptionMappingCorrectness, …) | knob-level protocol defects |
+
+**Skip-rollback escape — resolved.** The round-1 skip-explicit-rollback
+mutant (the `RollbackAsync` call removed; EF's disposal rolls back
+implicitly) still escapes — and *legitimately*: the contract is the durable
+outcome (the effect not persisted; the attempt recorded rolled back), not
+the explicit call. The model encodes the outcome — the hidden
+`RollbackIssued` is soundly inferred from the observed rollback path
+(`RollbackConfirmed` + its guard) — so the implicit rollback satisfies the
+contract the same way the explicit one does. The escape is no longer a gap:
+it is the contract's intended behaviour, and the phase-3 mutation that
+genuinely violates the semantics (committing an observed unsuccessful
+result) is the one rejected.
+
+### 13.3 Complete execution correspondence — terminal observations
+
+**The gap.** TLMatch validates execution *prefixes*: after the last recorded
+event nothing is required, and the model's own specification/invariants are
+stripped from the trace check. A conforming prefix could hide a violating
+subsequent execution; critical correctness events (cleanup, settling) were
+supplied by the model unobserved.
+
+**The supported mechanism.** Terminal obligations are recorded **last** by
+the workload (the capability investigation's verdict: the tooling enforces
+event *matching*, not terminality; the consumer's `ExitLogging` and the
+audit target's `WriteOutcomeRecord` are the precedents). Two terminal
+observations were added:
+
+- **Transaction — `CommandSettled`**: the persisted outcome record's
+  `TransactionStatus`, read back after disposal (disposal precedes the unit
+  of work's return, so the read-back observes a completed lifecycle). The
+  cross-check: a stamped classification agrees with the settled outcome
+  (stamped commit ⇔ committed; stamped rollback ⇒ rolled back), while
+  `"Absent"` is honestly compatible with the unsettled (ambiguous) case
+  *and* the pre-commit-failure case — the model classifies that attempt as
+  rolled back, but the implementation's catch-branch rollback threw before
+  the stamp, so the record carries no classification. The trace now ends at
+  the terminal classification instead of the decision
+  (`CommandSettled("Committed")` / `("RolledBack")` / `("Absent")` in the
+  three transaction traces).
+- **Request pipeline — `RequestCompleted`**: the returned Result's status,
+  captured after `Send` completed — the actual request completion, observed
+  independently of the model's hidden unwind. The cross-check requires the
+  mapped outcome to equal the pipeline's propagated result, which also
+  constrains the recorded outcome for the traced execution.
+- **Audit** was already terminal: `WriteOutcomeRecord` binds the workload's
+  post-disposal verification of the actual persisted record (round 1).
+
+**Terminal ordering.** The terminal observations are not emitted before the
+lifecycle completes: the audit record persists at scope disposal, the
+disposal precedes the unit of work's return, and the workload reads back
+after the return; `RequestCompleted` follows `Send`'s completion, not a
+method-body end.
+
+**Hidden-step review.** Every hidden/unbound transition in the
+correspondence configuration, classified:
+
+| Target | Endpoint | Classification |
+|---|---|---|
+| Transaction | HandlerSucceeds / HandlerFails / HandlerDuplicateEffect1 / HandlerThrows* | **Soundly inferable** — constrained by the observed outcome (13.1); the branch cannot substitute a contradicted outcome |
+| Transaction | RollbackIssued | **Soundly inferable / environmental** — the token is shared with the catch-branch rollback; inferred from the observed rollback path (`RollbackConfirmed` + guard) and the honest pre-commit-failure classification |
+| Transaction | TransactionCreationFails, RetryAttempt, CommitAckLost, PrematureSuccessSettle, RollbackFails, Cancel*, Dispose*, SettleCommand, StrategyRetries | **Model-internal / control / environmental** — not trace endpoints; the trace interleaves them freely. Their critical members are now independently observed at the terminal: cleanup + settling via the persisted record (`CommandSettled`); the ambiguous classification via `"Absent"` |
+| Pipeline | Enter/ExitExceptionHandling | **Soundly inferable** — return statements are invoke-only; the entry/exit coincide with the try's reach and the recorded `HandlerCompleted`/`DecideTransaction` |
+| Pipeline | HandlerDone | **Irrelevant** — coincides with `HandlerCompleted` (the same completion moment) |
+| Pipeline | HandlerSucceeds / HandlerFails / HandlerThrows* | **Constrained for the traced execution** — the pipeline model keeps the round-1 split (no per-branch observation guard), but the new `RequestCompleted` cross-check pins the recorded outcome against the actual returned status; the pipeline's result-failure escape (a trace mode phase 6 adds) is the remaining exposure |
+| Pipeline | ExitTracing | **Soundly inferable** — the null-activity unwind exit; `RequestCompleted` pins `resultPropagated` (the drift mutant remains a TLC-control defect) |
+| Audit | HandlerSucceeds / HandlerFails | **Constrained for the traced execution** — the audit trace's terminal (`WriteOutcomeRecord`, the persisted record) pins the outcome independently; the pipeline-style per-branch guard is the same remaining exposure |
+| Audit | StartRollback / RollbackDone | **Soundly inferable** — shared token with the catch branch; inferred between the recorded decision and the record verification on failure executions |
+
+**Negative control — valid prefix, failed terminal obligation.** The stamp
+mutant (the failure branch stamps `"Committed"` instead of `"RolledBack"`):
+the emitted prefix is exactly the prefix the passing result-failure trace
+witnesses (`BeginAttempt1 → … → HandlerOutcomeObserved("Invalid") →
+RollbackConfirmed`), but the required terminal obligation fails — the
+workload's terminal verification rejects (TL520), and had trace validation
+run, the recorded `CommandSettled("Committed")` would have had no witness
+(`committedOutcome = "RolledBack"`; the biconditional fails)
+(`evidence/phase4-terminal/`). The corrupt trace (TL511 — prefix rejection)
+and the early-commit mutant (TL511 — semantic rejection) remain pinned.
+
+**Claim discipline.** Prefix-conformance claims (TLMatch: every recorded
+event has a witness) are now backed by complete-lifecycle claims where the
+workload can record the terminal: the transaction and pipeline traces end at
+the observed terminal observation, not at a decision or a behaviour exit.
+Where the tooling cannot enforce terminality (a trace whose workload omits
+the terminal event would still conform), the report says so rather than
+presenting partial evidence as complete.
