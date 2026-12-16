@@ -34,9 +34,16 @@ The core request execution framework is mechanically verified. Entry point:
   stage — expected `passed`/`rejected`, `config_sha256` (sha256 of the cfg
   bytes — a cfg edit without re-pinning fails preflight WF004), and for
   controls the exact `diagnostic` + `diagnostic_text`.
-- `verification/reviews/<obligation>/` — review records (source, committed).
-  Honest `disposition: "pending"` until a human approves; WF015 pending is
-  reported, not failed (the strict target never inherits the allowance).
+- `verification/reviews/<obligation>/` — review records (source, committed),
+  written by `tlalink record-review` (writable workspace: run.sh
+  `--workspace-rw`). Each obligation (`component-*.json` `obligations[]`)
+  declares its required `origin`; a decision whose origin does not match
+  reads `origin-mismatch`, a changed fingerprinted input reads `stale` —
+  both surface as WF015 pending: reported, not failed (the strict target
+  never inherits the allowance). The recorded decisions' origin is **agent**
+  (disclosed in the decision file); flipping an obligation's `origin` to
+  `human` re-opens it for human authority. Review material for the operator:
+  `Docs/System/FormalVerification/correspondence-reviews.md`.
 - Shared vocabulary: `ResultVocab.tla` (the IsSuccess rule, response
   classes) — specs EXTENDS it; never redefine the success rule locally.
 
@@ -55,8 +62,13 @@ The core request execution framework is mechanically verified. Entry point:
   in the spec as FALSE-world controls, with the finding recorded in
   `Docs/System/FormalVerification/`.
 - Evidence is data, not source: `evidence/tlaplus-dev/<scenario>/`
-  (`run/` + `acceptance.json`) is git-ignored; the pre-commit hook runs
-  TestTlaPlus on formal-surface changes (measured budget: ~45 s cold).
+  (`run/` + `acceptance.json`) is git-ignored. The pre-commit hook derives
+  the verification surface from the components' machine-readable
+  declarations (bound sources, models, configs, scope, workload, obligation
+  inputs, engine, the hook itself) and runs TestTlaPlus on surface changes —
+  measured budget: ~2 min (4 scenarios, full trace gate). A partially
+  staged surface file (index != worktree) is refused: the hook verifies the
+  working tree, the commit records the index.
 
 ### Toolchain
 

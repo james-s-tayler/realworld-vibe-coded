@@ -124,7 +124,10 @@
       "scenario": "transaction",
       "stage": "transaction-trace",
       "expected": "passed",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+      "reviews": [
+        "transaction-correspondence"
+      ]
     },
     {
       "id": "transaction-trace-corrupt-control",
@@ -326,14 +329,20 @@
       "scenario": "pipeline",
       "stage": "pipeline-trace",
       "expected": "passed",
-      "config_sha256": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16"
+      "config_sha256": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+      "reviews": [
+        "pipeline-correspondence"
+      ]
     },
     {
       "id": "audit-trace",
       "scenario": "audit",
       "stage": "audit-trace",
       "expected": "passed",
-      "config_sha256": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f"
+      "config_sha256": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+      "reviews": [
+        "audit-correspondence"
+      ]
     }
   ]
 }

@@ -90,13 +90,18 @@ target's exit binding is commit-branch-only (see §2).
 success, cleanup, cancel, retry-state, no-unique and ambiguous controls all
 reject with their pinned diagnostics. Implementation level: the corrupt
 trace is the removed-observation mutation; the mode switch carries the
-failure paths; and the 6.1 mutation demo — adding `scope.Discard()` to the
+failure paths; the 6.1 mutation demo — adding `scope.Discard()` to the
 failure-Result branch of `UnitOfWork` — is rejected by the corrected unit
 test (`ExecuteInTransactionAsync_WithErrorResult_ShouldRecordRolledBackAuditEvent`,
-1 of 163 unit tests fail under the mutant) while the baseline passes again.
-Further phase-5 implementation mutations (a commit-on-failure mutant
-rejected by the trace itself) are the documented next step — the mode
-switch demonstrates the same discrimination today.
+1 of 163 unit tests fail under the mutant) while the baseline passes again;
+and the phase-5 production mutations are recorded in report §7 — commit-
+despite-failure is rejected structurally (SP001 binding ambiguity), and
+skip-explicit-rollback escapes for a recorded cause (the rollback call is
+not a binding site; EF disposal's implicit rollback preserves the durable
+effect; the model-level cleanup control covers the property).
+Further phase-5 mutations (e.g. a commit-on-failure mutant rejected by the
+trace's own semantics rather than the binding layer) remain a documented
+next step.
 
 **Decisions requiring approval.** (a) Promote the obligation to
 `origin: "human"` (re-opens the review for a human decision)? (b) Accept

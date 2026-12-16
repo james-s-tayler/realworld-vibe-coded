@@ -448,10 +448,32 @@ invalid execution (pipeline entry bypassed — the bound begin-attempt event
 never fires) and the suite must reject it with `TL511` (no witness in the
 model). Valid executions are accepted by the healthy, result-failure and
 commit-failure trace stages (§5). No mutated production code remains in the
-working tree: every defect lives in a `.cfg` knob or the trace workload's
-mode switch. (Phase 5 of the task plan — mutating the implementation itself,
-e.g. a commit-on-failure mutant rejected by the trace — is the documented
-next step; the mode switch carries the same discrimination today.)
+working tree: every defect lives in a `.cfg` knob, the trace workload's mode
+switch, or a temporary production-source mutation (both restored; the tree
+is byte-identical to the committed state).
+
+Phase-5 production mutations of `UnitOfWork`'s failure-Result branch, each
+run through the full transaction scenario (`tlalink run --scenario
+transaction`; evidence `evidence/mut-run{,-b}/`):
+
+| Mutation | Expected detection | Actual outcome | Mechanism |
+|---|---|---|---|
+| A — commit despite an unsuccessful handler result (`RollbackAsync` → `CommitAsync`) | Transaction lifecycle violation | **Rejected** (structural/correspondence) — the healthy trace stage fails with `SP001` before any semantic check: the failure branch's commit duplicates the success branch's `transaction.CommitAsync` statement token, so the `CommitIssued` binding's expected single match is ambiguous | Binding uniqueness (SP001) |
+| B — skip the explicit rollback call | Transaction lifecycle or durable-effect violation | **Escaped** — the run exits 0; healthy and result-failure stages conform | See below |
+
+Mutation B's escape is a recorded finding, not a concealment: the rollback
+*call* is not a binding site — the `RollbackConfirmed` observation is
+anchored at the failure branch's post-rollback **log**, which fires
+unconditionally — and EF Core's transaction disposal performs an implicit
+rollback of the uncommitted transaction, so the durable effect survives the
+mutant (the explicit call is redundant under the disposal semantics). The
+cause class is insufficient implementation observation combined with the
+documented tooling limit (`await using` declarations are not completion
+points); the property itself is covered at the model level by the
+`TransactionControlCleanup` control (abandoned cleanup → `dbOutcome="None"`
+at `AttemptDone` → pinned rejection). A future binding on the rollback call
+itself (when TlaLink's capture grammar supports call-level anchoring) would
+close the implementation-level gap.
 
 **Where TlaLink alone cannot test** (Result→HTTP mapping, endpoint
 composition): existing mechanisms — `ErrorHandlingTests`, functional tests,
@@ -613,12 +635,69 @@ WarpSpec parity (per spec, from `formal/`):
 | *(this commit)* | Report: finding-1 resolution detail, full-sweep reproduction procedure; correspondence review material |
 
 **Follow-ups:** query-path conformance drive (query bypass of the owned
-transaction — workload mode + bindings); implementation-level mutations
-(phase 5 — e.g. a commit-on-failure mutant the trace must reject);
-human-authority promotion of the correspondence reviews (flip the
-obligations' `origin` to `human` — the recorded agent decisions then read
-as origin-mismatch and WF015 re-opens them); the §6 implementation fixes
-still open (each has a model knob that turns the gap into a rejected
-world); re-run the WarpSpec parity qualification against the post-rework
-state spaces; port the reference's WarpSpec qualification harness if the
-suite grows.
+transaction — workload mode + bindings); human-authority promotion of the
+correspondence reviews (flip the obligations' `origin` to `human` — the
+recorded agent decisions then read as origin-mismatch and WF015 re-opens
+them; verified negative control); the §6 implementation fixes still open
+(each has a model knob that turns the gap into a rejected world); re-run
+the WarpSpec parity qualification against the post-rework state spaces;
+port the reference's WarpSpec qualification harness if the suite grows.
+
+## 12. Test target inventory (acceptance gate)
+
+Every Nuke `Test*` target rediscovered from the final repository state —
+15 targets, no aggregate `Test*` target exists, so the final state was
+verified by executing each target (the sequential loop in §10). Baseline =
+the first reproduction pass of this iteration; final = the last pass against
+the intended final state.
+
+| Target | Baseline | Final result | Duration | Evidence / blocker |
+|---|---|---|---|---|
+| `TestServer` | FAILED — 156/156 functional tests failed (finding 9: startup migration conflict on the dirty shared dev DB); liquid off PATH | **PASS** — 329/329 (163 unit incl. the corrected audit tests, 7 integration, 159 functional) | 0:18 | `Reports/Server/Results/*.trx`; finding 9 + finding 1 resolved |
+| `TestClient` | PASS — 239/239 | **PASS** — 239/239 | 0:05 (warm) | `Reports/Client/...` |
+| `TestTlaPlus` | PASS (pre-rework suite) | **PASS** — 4 scenarios (smoke, transaction, pipeline, audit), all stages + WF015 review classification | 2:06 | `evidence/tlaplus-dev/<scenario>/{run,acceptance.json}` |
+| `TestTlaPlusAcceptance` | n/a — no review obligations existed | **PASS** (strict; agent-origin reviews recorded; origin-flip negative control documented) | 2:09 | `evidence/tlaplus-dev/<scenario>/acceptance.json` |
+| `TestE2e` | FAILED (255 — host port 5000/5001 collision with MLflow) | **PASS** — 84/84 Playwright tests | 1:00 | `Reports/Test/e2e/Artifacts/ReportSummary.md` |
+| `TestE2eAuth` | FAILED (255 — same collision) | **PASS** | 1:24 | `Reports/Test/e2e/...` |
+| `TestE2eArticles` | FAILED (255) | **PASS** | 0:56 | `Reports/Test/e2e/...` |
+| `TestE2eFeed` | FAILED (255) | **PASS** | 0:54 | `Reports/Test/e2e/...` |
+| `TestE2eMultitenancy` | FAILED (255) | **PASS** | 0:45 | `Reports/Test/e2e/...` |
+| `TestE2eMobile` | FAILED (255) | **PASS** | 0:36 | `Reports/Test/e2e/...` |
+| `TestServerPostmanArticlesEmpty` | FAILED (255 — port 5000 + 1433 collisions) | **PASS** | 0:35 | `Reports/Test/server-postman/...` |
+| `TestServerPostmanAuth` | FAILED (255) | **PASS** | 0:31 | `Reports/Test/server-postman/...` |
+| `TestServerPostmanProfiles` | FAILED (255) | **PASS** | 0:32 | `Reports/Test/server-postman/...` |
+| `TestServerPostmanFeedAndArticles` | FAILED (255) | **PASS** | 0:34 | `Reports/Test/server-postman/...` |
+| `TestServerPostmanArticle` | FAILED (255) | **PASS** | 0:38 | `Reports/Test/server-postman/...` |
+
+**Inventory summary:** 15 discovered, 15 executed, 15 passing; 0 failing;
+0 blocked. The discovered inventory is identical to the baseline inventory
+(no target added or removed during the iteration). Baseline: 9 failing
+(TestServer functional migration conflict; 11 compose port collisions —
+the E2E and Postman stacks mapped host ports that MLflow and dev-deps
+already own, fixed by dropping the host mappings: `114bf435`). No target
+disabled, no test skipped to achieve the result, no pre-existing failure
+waived. Durations are the final sweep's wall-clock (warm).
+
+**Acceptance controls (WF015 wiring).** The correspondence obligations are
+attached to the healthy trace requirements (`requirements.json`
+`reviews`), so acceptance evaluates them:
+
+- *Positive*: obligation `origin: agent` + recorded agent decision →
+  strict acceptance ACCEPTED (the final state).
+- *Negative (origin promotion)*: flipping `transaction-correspondence` to
+  `origin: human` makes the recorded agent decision **stale** (the origin
+  is inside the obligation hash) — strict acceptance refuses with
+  `WF015: transaction-trace: missing current accepted review
+  transaction-correspondence`, and dev mode surfaces the stale review as
+  an unexpected (non-pending) unsatisfied state rather than passing it off
+  as satisfied. Promotion to human authority is therefore a flip **plus**
+  a re-recorded human decision — the mechanism never lets an agent decision
+  satisfy a human obligation silently.
+- *Negative (removed observation)*: the corrupt trace control (TL511) and
+  the 26 model-level controls remain pinned (WF004 preflight on cfg drift).
+
+**Human review queue status:** the three correspondence obligations carry
+recorded `accepted` decisions at their declared (agent) authority —
+promotion to human authority is the operator's one-line decision
+(`correspondence-reviews.md`, §"Recorded authority"). No review is pending
+or stale at the final state; WF015 does not fire.

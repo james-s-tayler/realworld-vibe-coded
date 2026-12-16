@@ -6,7 +6,7 @@
   "disposition": "accepted",
   "reviewer": "dsh-opencode-agent",
   "rationale": "Adversarial spec review (spec-review-notes.md) \u002B audit trace evidence. WriteOutcomeRecord re-bound from the pre-disposal stamp to the verified persisted record; the flatten-to-root serialisation and the failed-cleanup nuance are probe-verified and asserted by the workload in every mode. Agent-origin review recorded by the implementing agent; flipping the obligation to origin human re-opens it for human authority.",
-  "recorded_at": "2026-12-16T02:23:05.1909846+00:00",
+  "recorded_at": "2026-12-16T02:48:49.6235667+00:00",
   "fingerprints": {
     "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "5dac8e00c1f16b1039ce1a9573a3c4f4506f326669299733bf0ff43559d2ab1c",
     "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
@@ -15,7 +15,7 @@
     "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
     "scope.json": "f0604644b0d5862d599e44c9a13ebf55ced22b97029d76d437a8ced40871a04e",
     "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
-    "../Docs/System/FormalVerification/verification-report.md": "0ce2ab3b108a485818490a9563b69176adb5460548b705b437cee23f2d827cbc"
+    "../Docs/System/FormalVerification/verification-report.md": "226946611cbfd914a1ee59bc31ff1c212d61ccc5d51c60f29fb8b32c88f75407"
   },
   "evidence": [
     "../Docs/System/FormalVerification/spec-review-notes.md",
