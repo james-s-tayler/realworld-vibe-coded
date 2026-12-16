@@ -4,6 +4,8 @@
 // @ts-ignore
 import { CancellationRequestBuilderRequestsMetadata, type CancellationRequestBuilder } from './cancellation/index.js';
 // @ts-ignore
+import { ClientCancellationRequestBuilderRequestsMetadata, type ClientCancellationRequestBuilder } from './clientCancellation/index.js';
+// @ts-ignore
 import { CommitFailureRequestBuilderRequestsMetadata, type CommitFailureRequestBuilder } from './commitFailure/index.js';
 // @ts-ignore
 import { PersistRequestBuilderRequestsMetadata, type PersistRequestBuilder } from './persist/index.js';
@@ -11,6 +13,8 @@ import { PersistRequestBuilderRequestsMetadata, type PersistRequestBuilder } fro
 import { PersistThenFailRequestBuilderRequestsMetadata, type PersistThenFailRequestBuilder } from './persistThenFail/index.js';
 // @ts-ignore
 import { PreCancelledRequestBuilderRequestsMetadata, type PreCancelledRequestBuilder } from './preCancelled/index.js';
+// @ts-ignore
+import { SqlCommandTimeoutRequestBuilderRequestsMetadata, type SqlCommandTimeoutRequestBuilder } from './sqlCommandTimeout/index.js';
 // @ts-ignore
 import { ThrowAfterFlushRequestBuilderRequestsMetadata, type ThrowAfterFlushRequestBuilder } from './throwAfterFlush/index.js';
 // @ts-ignore
@@ -24,6 +28,10 @@ export interface TestFrameworkRequestBuilder extends BaseRequestBuilder<TestFram
      * The cancellation property
      */
     get cancellation(): CancellationRequestBuilder;
+    /**
+     * The clientCancellation property
+     */
+    get clientCancellation(): ClientCancellationRequestBuilder;
     /**
      * The commitFailure property
      */
@@ -41,6 +49,10 @@ export interface TestFrameworkRequestBuilder extends BaseRequestBuilder<TestFram
      */
     get preCancelled(): PreCancelledRequestBuilder;
     /**
+     * The sqlCommandTimeout property
+     */
+    get sqlCommandTimeout(): SqlCommandTimeoutRequestBuilder;
+    /**
      * The throwAfterFlush property
      */
     get throwAfterFlush(): ThrowAfterFlushRequestBuilder;
@@ -56,6 +68,9 @@ export const TestFrameworkRequestBuilderNavigationMetadata: Record<Exclude<keyof
     cancellation: {
         requestsMetadata: CancellationRequestBuilderRequestsMetadata,
     },
+    clientCancellation: {
+        requestsMetadata: ClientCancellationRequestBuilderRequestsMetadata,
+    },
     commitFailure: {
         requestsMetadata: CommitFailureRequestBuilderRequestsMetadata,
     },
@@ -67,6 +82,9 @@ export const TestFrameworkRequestBuilderNavigationMetadata: Record<Exclude<keyof
     },
     preCancelled: {
         requestsMetadata: PreCancelledRequestBuilderRequestsMetadata,
+    },
+    sqlCommandTimeout: {
+        requestsMetadata: SqlCommandTimeoutRequestBuilderRequestsMetadata,
     },
     throwAfterFlush: {
         requestsMetadata: ThrowAfterFlushRequestBuilderRequestsMetadata,
