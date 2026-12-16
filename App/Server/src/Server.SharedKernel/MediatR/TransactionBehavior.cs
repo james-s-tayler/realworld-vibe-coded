@@ -31,7 +31,7 @@ public class TransactionBehavior<TRequest, T> : IPipelineBehavior<TRequest, Resu
     // Only wrap commands in transactions, not queries
     if (request is not ICommand<T>)
     {
-      return await next();
+      return await next(cancellationToken);
     }
 
     _logger.LogInformation("Starting transaction for {RequestName}", typeof(TRequest).Name);

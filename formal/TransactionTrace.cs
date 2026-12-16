@@ -63,6 +63,7 @@ using Server.Infrastructure.Data;
 using Server.SharedKernel.MediatR;
 using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
+using Server.Web.Configurations;
 using TlaLink.Runtime;
 
 /// <summary>The traced command: a minimal ICommand&lt;string&gt; request.</summary>
@@ -117,6 +118,27 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
   }
 }
 
+/// <summary>The traced query: a minimal IQuery&lt;string&gt; request.</summary>
+public record TestQuery : IQuery<string>;
+
+/// <summary>
+/// The traced query's handler: produces the result WITHOUT a durable
+/// mutation (the query transaction bypass — TransactionBehavior does not
+/// wrap IQuery requests in a command transaction) and without an owned
+/// transaction. The result status local feeds the model's query-result
+/// capture (ConduitPipeline::QueryHandlerResultCaptured) — the query's
+/// result moment, since the query path has no unit of work.
+/// </summary>
+public sealed class TestQueryHandler : IQueryHandler<TestQuery, string>
+{
+  public Task<Result<string>> Handle(TestQuery request, CancellationToken cancellationToken)
+  {
+    var result = Result<string>.Success("query-result");
+    string observedQueryResultStatus = result.Status.ToString();
+    return Task.FromResult(result);
+  }
+}
+
 /// <summary>
 /// Trace scaffolding: the workload's SQLite database has no store-side
 /// rowversion generation, so the rowversion concurrency token the real app
@@ -162,10 +184,10 @@ internal static class Program
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure" or "query"))
     {
       throw new ArgumentException(
-          "Expected healthy, corrupt, commit-failure, result-failure or audit-failure workload mode.");
+          "Expected healthy, corrupt, commit-failure, result-failure, audit-failure or query workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
@@ -253,23 +275,59 @@ internal static class Program
     // does for the server assemblies.
     services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblies(typeof(TestCommand).Assembly));
 
-    // The four pipeline behaviors for TestCommand, closed generics, in
-    // MediatrConfigs registration order (Tracing, Logging, Transaction,
-    // ExceptionHandling — MediatR reverses DI order, first-registered is
-    // outermost).
-    var requestType = typeof(TestCommand);
-    var innerType = typeof(string);
-    var resultType = typeof(Result<string>);
-    var behaviorInterface = typeof(IPipelineBehavior<,>).MakeGenericType(requestType, resultType);
-    foreach (var behaviorGenericType in new[]
+    // Phase 6.1 — the behavior order is DERIVED AT RUNTIME from the actual
+    // production registration, not from an independently maintained copy:
+    // the real MediatrConfigs.AddMediatrConfigs runs against a scratch
+    // ServiceCollection, and the registered IPipelineBehavior descriptors
+    // carry the production order (DI preserves registration order; MediatR
+    // invokes first-registered outermost). A production registration
+    // regression flows into this workload's registration instead of
+    // drifting past it: reordering production reorders the trace's recorded
+    // pipeline (behavioural rejection), and omitting a behavior fails the
+    // membership check below (registration-level rejection).
+    var productionServices = new ServiceCollection();
+    productionServices.AddMediatrConfigs();
+    var derivedBehaviorOrder = DeriveProductionBehaviorOrder(productionServices);
+
+    // The required-behaviors contract — the workload's own behavior type
+    // identities. This array is the MEMBERSHIP contract, not an order copy:
+    // the order comes from the derived production order. (The derived open
+    // generics can carry type identities from a different load context than
+    // the workload's references, so the derived order is mapped onto the
+    // workload's identities by assembly-qualified name.)
+    var requiredBehaviors = new[]
+    {
+      typeof(TracingBehavior<,>),
+      typeof(LoggingBehavior<,>),
+      typeof(TransactionBehavior<,>),
+      typeof(ExceptionHandlingBehavior<,>),
+    };
+    var orderedWorkloadBehaviors = new List<Type>();
+    foreach (var derivedBehavior in derivedBehaviorOrder)
+    {
+      var workloadBehavior = Array.Find(
+          requiredBehaviors, w => w.FullName == derivedBehavior.FullName);
+      if (workloadBehavior is not null && !orderedWorkloadBehaviors.Contains(workloadBehavior))
+      {
+        orderedWorkloadBehaviors.Add(workloadBehavior);
+      }
+    }
+
+    // The workload's requests (command + query) get the derived production
+    // behavior order — closed generics, the same registration mechanism
+    // production uses.
+    foreach (var (requestType, innerType) in new[]
              {
-               typeof(TracingBehavior<,>),
-               typeof(LoggingBehavior<,>),
-               typeof(TransactionBehavior<,>),
-               typeof(ExceptionHandlingBehavior<,>),
+               (typeof(TestCommand), typeof(string)),
+               (typeof(TestQuery), typeof(string)),
              })
     {
-      services.AddScoped(behaviorInterface, behaviorGenericType.MakeGenericType(requestType, innerType));
+      var derivedResultType = typeof(Result<>).MakeGenericType(innerType);
+      var derivedBehaviorInterface = typeof(IPipelineBehavior<,>).MakeGenericType(requestType, derivedResultType);
+      foreach (var behaviorGenericType in orderedWorkloadBehaviors)
+      {
+        services.AddScoped(derivedBehaviorInterface, behaviorGenericType.MakeGenericType(requestType, innerType));
+      }
     }
 
     services.AddLogging(builder => builder.AddProvider(NullLoggerProvider.Instance));
@@ -334,6 +392,32 @@ internal static class Program
             "Result-failure mode: the pipeline reported success — expected the " +
             "handler's unsuccessful Result to propagate unchanged.");
       }
+    }
+    else if (mode == "query")
+    {
+      // Query-path conformance (round-2 phase 6.2): a real query through
+      // the production MediatR pipeline. The required behaviors execute
+      // (the entry observations record the order); the transaction behavior
+      // does NOT open an owned command transaction (the observed
+      // pass-through); the handler executes; the result propagates; the
+      // request reaches its terminal observation. QueryDoesNotWrite remains
+      // an explicit model assumption (no enforcement mechanism — the
+      // workload's handler writes nothing, but nothing proves a query
+      // handler cannot).
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      var queryResult = await mediator.Send(new TestQuery());
+      if (!queryResult.IsSuccess || queryResult.Value != "query-result")
+      {
+        throw new InvalidOperationException(
+            $"Query trace run failed: IsSuccess={queryResult.IsSuccess}, Status={queryResult.Status}, " +
+            $"Value={queryResult.Value}, Errors={string.Join("; ", queryResult.ErrorDetails.Select(e => e.ErrorMessage))}.");
+      }
+
+      // The query request's terminal observation: the returned Result's
+      // status, captured after Send completed. ConduitPipeline::QueryRequestCompleted
+      // binds this statement; the recorded terminal value must equal the
+      // pipeline's propagated result.
+      string observedQueryStatus = queryResult.Status.ToString();
     }
     else if (mode == "audit-failure")
     {
@@ -440,6 +524,10 @@ internal static class Program
     "result-failure" => "RolledBack",
     "audit-failure" => "Missing",
     "commit-failure" => null,
+    // The query path: the transaction behavior passes through (no unit of
+    // work), so no DatabaseTransactionEvent is written — the query opens no
+    // transaction and records no outcome.
+    "query" => "NoRecord",
     _ => throw new ArgumentException($"Unknown workload mode '{mode}'.", nameof(mode)),
   };
 
@@ -493,6 +581,22 @@ internal static class Program
       return "audit persistence verified: no outcome record persisted (the provider's write failed)";
     }
 
+    if (expectedStatus == "NoRecord")
+    {
+      // The query path: the transaction behavior passes through (no unit of
+      // work), so no DatabaseTransactionEvent is written. Assert exactly
+      // that: zero DatabaseTransactionEvent records.
+      if (transactionRecords.Count != 0)
+      {
+        throw new InvalidOperationException(
+            $"Expected NO DatabaseTransactionEvent record (the query opens no " +
+            $"transaction), found {transactionRecords.Count} " +
+            $"among {eventFileCount} audit events.");
+      }
+
+      return "audit verified: no outcome record (the query opens no transaction)";
+    }
+
     if (expectedStatus is null)
     {
       // The commit-failure mode: the catch branch's rollback threw on the
@@ -539,6 +643,64 @@ internal static class Program
     }
 
     return $"audit record verified: TransactionStatus={expectedStatus} ({eventFileCount} event(s) total)";
+  }
+
+  /// <summary>Derives the pipeline-behavior order from the ACTUAL
+  /// production registration: runs MediatrConfigs.AddMediatrConfigs against
+  /// the given scratch ServiceCollection and reads the registered
+  /// IPipelineBehavior&lt;,&gt; descriptors in registration order (DI
+  /// preserves order; MediatR invokes first-registered outermost). The
+  /// order is derived, not copied — a production registration change flows
+  /// into the workload's own registration. The membership check carries
+  /// the required-behaviors contract (the four behaviors); the ORDER comes
+  /// from production, so reordering production is detected behaviourally
+  /// (the trace records the altered order) while an omitted behavior fails
+  /// here (registration-level rejection).</summary>
+  private static Type[] DeriveProductionBehaviorOrder(IServiceCollection services)
+  {
+    var behaviorDescriptors = services
+        .Where(d => d.ServiceType.IsGenericType &&
+                    d.ServiceType.GetGenericTypeDefinition() == typeof(IPipelineBehavior<,>))
+        .ToList();
+    if (behaviorDescriptors.Count == 0)
+    {
+      throw new InvalidOperationException(
+          "The production registration produced no pipeline behaviors — " +
+          "MediatrConfigs.AddMediatrConfigs registered none.");
+    }
+
+    // One request type's descriptors, in registration order: take the
+    // first request type's group (all request types share the order).
+    var firstRequestType = behaviorDescriptors[0].ServiceType.GetGenericArguments()[0];
+    var ordered = behaviorDescriptors
+        .Where(d => d.ServiceType.GetGenericArguments()[0] == firstRequestType)
+        .Select(d => d.ImplementationType!.GetGenericTypeDefinition())
+        .ToArray();
+
+    var requiredBehaviors = new[]
+    {
+      typeof(TracingBehavior<,>),
+      typeof(LoggingBehavior<,>),
+      typeof(TransactionBehavior<,>),
+      typeof(ExceptionHandlingBehavior<,>),
+    };
+    // Membership by assembly-qualified name: the derived open generics and
+    // the workload's typeof() must denote the same behaviors. (Reference
+    // equality alone is insufficient here — the scratch registration's
+    // closed generics can resolve to type identities that differ by load
+    // context while denoting the same behaviors; FullName is the stable
+    // identity for this check.)
+    var orderedIdentities = ordered.Select(o => o.FullName).ToHashSet(StringComparer.Ordinal);
+    var missing = requiredBehaviors.Where(r => !orderedIdentities.Contains(r.FullName)).ToArray();
+    if (missing.Length > 0)
+    {
+      throw new InvalidOperationException(
+          "The production registration is missing required behaviors: " +
+          string.Join(", ", missing.Select(m => m.Name)) +
+          ". Registered: " + string.Join(", ", ordered.Select(o => o.Name)) + ".");
+    }
+
+    return ordered;
   }
 
   /// <summary>Reads the persisted DatabaseTransactionEvent's

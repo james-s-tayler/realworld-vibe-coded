@@ -228,6 +228,7 @@ SendRequest(kind) ==
 
 (* @link {"bind":[{"id":"ConduitPipeline::SendCommandRequest","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"var result = await mediator.Send(new TestCommand());"}}],"capture":[{"binding":"ConduitPipeline::SendCommandRequest","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition"}]} *)
 SendCommandRequest == SendRequest("Command")
+(* @link {"bind":[{"id":"ConduitPipeline::SendQueryRequest","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"var queryResult = await mediator.Send(new TestQuery());"}}],"capture":[{"binding":"ConduitPipeline::SendQueryRequest","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The query request's entry into the pipeline — the real query Send, the query path's request-completion counterpart of SendCommandRequest."}]} *)
 SendQueryRequest == SendRequest("Query")
 
 (* Behavior entry. The entry order is fixed by the guards; SkipLogging is
@@ -257,6 +258,27 @@ EnterTransaction ==
                    escaped, infraFailed, handlerException, responseSent,
                    queryWrites>>
 
+(* The query's transaction-behavior entry — the pass-through. The
+   TransactionBehavior IS registered for queries (the behavior executes),
+   but its body passes through: `request is not ICommand<T>` returns the
+   delegate without opening a transaction. The pass-through return
+   statement is invoke-only, so this is the observed bypass moment: the
+   chain advances through the Transaction position while txOpened stays
+   unset — the query opens no owned command transaction. (The QueryOpens
+   Transaction mutant makes the query branch open one; QueryDoesNotWrite
+   catches a query's durable writes.) *)
+(* @link {"bind":[{"id":"ConduitPipeline::QueryTransactionEntry","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ReturnStatement","tokens":"return await next(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::QueryTransactionEntry","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The query pass-through: the transaction behavior's delegate return without a transaction — the observed bypass moment (invoke-only)."}]} *)
+QueryTransactionEntry ==
+    /\ reqKind = "Query"
+    /\ pos = "Logging"
+    /\ pos' = "Transaction"
+    /\ entered' = Append(entered, "Transaction")
+    /\ txOpened' = QueryOpensTransaction
+    /\ txOutcome' = "None"
+    /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, responseSent,
+                   queryWrites>>
+
 EnterExceptionHandling ==
     /\ (ReorderEntryOrder /\ pos = "Logging") \/ (~ReorderEntryOrder /\ pos = "Transaction")
     /\ pos' = "ExceptionHandling"
@@ -281,6 +303,37 @@ HandlerReturnsResult(res) ==
     /\ pos = "Handler"
     /\ resultRecorded = "Pending"
     /\ resultRecorded' = res
+    /\ UNCHANGED <<reqKind, pos, entered, resultPropagated, converted,
+                   escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
+
+(* The pipeline's outcome vocabulary maps a captured Result status to the
+   model's recorded-outcome names — implementation-faithful: Result.IsSuccess
+   holds for Ok, Created and NoContent; ExceptionHandlingBehavior's targets
+   keep their names; everything else is a plain unsuccessful Result. *)
+PipelineObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
+                             "Invalid", "Unauthorized", "Forbidden", "Conflict",
+                             "CriticalError", "Unavailable"}
+PipelineOutcomeOf(status) ==
+    CASE status = "Ok" -> "Success"
+    [] status = "Created" -> "Success"
+    [] status = "NoContent" -> "Success"
+    [] status = "Conflict" -> "Conflict"
+    [] status = "Unavailable" -> "Unavailable"
+    [] status = "CriticalError" -> "Critical"
+    [] OTHER -> "Failure"
+
+(* The query handler's result capture — the handler's result status,
+   recorded at the handler's result local (the query has no unit of work,
+   so the handler's own result moment is the capture point; the command's
+   analog is the operation declaration's completion). The captured status
+   maps through the pipeline's outcome vocabulary into resultRecorded,
+   which the unwind then propagates. *)
+(* @link {"bind":[{"id":"ConduitPipeline::QueryHandlerResultCaptured","source":{"symbol":"M:TestQueryHandler.Handle(TestQuery,System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"string observedQueryResultStatus = result.Status.ToString();"}}],"capture":[{"binding":"ConduitPipeline::QueryHandlerResultCaptured","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","arguments":["observedQueryResultStatus"],"reason":"The query handler's result status, recorded at the handler's result local — the query's result-capture moment (no unit of work in the query path)."}]} *)
+QueryHandlerResultCaptured(status) ==
+    /\ pos = "Handler"
+    /\ resultRecorded = "Pending"
+    /\ resultRecorded' = PipelineOutcomeOf(status)
     /\ UNCHANGED <<reqKind, pos, entered, resultPropagated, converted,
                    escaped, infraFailed, handlerException, txOpened,
                    txOutcome, responseSent, queryWrites>>
@@ -349,7 +402,14 @@ HandlerDone ==
 
 ExitExceptionHandling ==
     /\ pos = "RetExceptionHandling"
-    /\ pos' = IF ReorderEntryOrder THEN "RetLogging" ELSE "RetTransaction"
+    /\ pos' = IF ReorderEntryOrder THEN "RetLogging"
+              ELSE IF reqKind = "Query" THEN "RetLogging"
+              ELSE "RetTransaction"
+       \* The query's unwind goes AROUND the transaction exit: the query
+       \* opened no transaction (the pass-through), so there is no
+       \* transaction to exit — the transaction behavior's unwind is
+       \* vacuous for queries. Commands take the transaction exit
+       \* (ExitFromTransaction, bound to the commit-branch log). *)
     /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
                    converted, escaped, infraFailed, handlerException,
                    txOpened, txOutcome, responseSent, queryWrites>>
@@ -402,22 +462,6 @@ ExitTracing ==
                    infraFailed, handlerException, txOpened, txOutcome,
                    responseSent, queryWrites>>
 
-(* The pipeline's outcome vocabulary maps a captured Result status to the
-   model's recorded-outcome names — implementation-faithful: Result.IsSuccess
-   holds for Ok, Created and NoContent; ExceptionHandlingBehavior's targets
-   keep their names; everything else is a plain unsuccessful Result. *)
-PipelineObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
-                             "Invalid", "Unauthorized", "Forbidden", "Conflict",
-                             "CriticalError", "Unavailable"}
-PipelineOutcomeOf(status) ==
-    CASE status = "Ok" -> "Success"
-    [] status = "Created" -> "Success"
-    [] status = "NoContent" -> "Success"
-    [] status = "Conflict" -> "Conflict"
-    [] status = "Unavailable" -> "Unavailable"
-    [] status = "CriticalError" -> "Critical"
-    [] OTHER -> "Failure"
-
 (* The request's TERMINAL observation: the returned Result's status,
    captured by the workload after Send completed — the actual request
    completion, observed independently of the model's hidden unwind. The
@@ -429,6 +473,18 @@ PipelineOutcomeOf(status) ==
    execution. *)
 (* @link {"bind":[{"id":"ConduitPipeline::RequestCompleted","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string observedResultStatus = result.Status.ToString();"}}],"capture":[{"binding":"ConduitPipeline::RequestCompleted","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","arguments":["observedResultStatus"],"reason":"The returned Result's status captured after Send completed — the actual request completion; must equal the pipeline's propagated result."}]} *)
 RequestCompleted(status) ==
+    /\ pos = "PipelineDone"
+    /\ PipelineOutcomeOf(status) = resultPropagated
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+(* The query request's terminal observation: the returned Result's status,
+   captured after the query's Send completed — the actual request
+   completion for the query path. Same cross-check as RequestCompleted:
+   the returned outcome must equal the pipeline's propagated result. *)
+(* @link {"bind":[{"id":"ConduitPipeline::QueryRequestCompleted","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string observedQueryStatus = queryResult.Status.ToString();"}}],"capture":[{"binding":"ConduitPipeline::QueryRequestCompleted","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","arguments":["observedQueryStatus"],"reason":"The query request's returned Result status captured after Send completed — the query path's actual request completion."}]} *)
+QueryRequestCompleted(status) ==
     /\ pos = "PipelineDone"
     /\ PipelineOutcomeOf(status) = resultPropagated
     /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
@@ -520,6 +576,9 @@ Next ==
     \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
     \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
     \/ \E s \in PipelineObservedStatuses : RequestCompleted(s)
+    \/ QueryTransactionEntry
+    \/ \E st \in PipelineObservedStatuses : QueryHandlerResultCaptured(st)
+    \/ \E sq \in PipelineObservedStatuses : QueryRequestCompleted(sq)
     \/ BeginInfraFails \/ CommitInfraFails \/ RollbackInfraFails
     \/ SendResponse \/ ResponseTransmissionFails \/ PrematureSuccessResponse
     \/ SendEscapeResponse
@@ -535,8 +594,10 @@ PipelineProgress ==
     \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
     \/ HandlerSucceeds \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
+    \/ \E st \in PipelineObservedStatuses : QueryHandlerResultCaptured(st)
     \/ HandlerDone \/ ExitExceptionHandling \/ DecideTransaction
     \/ ExitFromTransaction \/ ExitLogging \/ ExitTracing
+    \/ QueryTransactionEntry
     \/ SendResponse \/ SendEscapeResponse
 
 Liveness ==

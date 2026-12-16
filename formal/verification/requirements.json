@@ -335,6 +335,16 @@
       ]
     },
     {
+      "id": "pipeline-trace-query",
+      "scenario": "pipeline",
+      "stage": "pipeline-trace-query",
+      "expected": "passed",
+      "config_sha256": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+      "reviews": [
+        "pipeline-correspondence"
+      ]
+    },
+    {
       "id": "audit-trace",
       "scenario": "audit",
       "stage": "audit-trace",

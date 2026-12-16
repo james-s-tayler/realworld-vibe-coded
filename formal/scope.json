@@ -105,7 +105,11 @@
         "ConduitPipeline::DecideTransaction",
         "ConduitPipeline::ExitFromTransaction",
         "ConduitPipeline::ExitLogging",
-        "ConduitPipeline::RequestCompleted"
+        "ConduitPipeline::RequestCompleted",
+        "ConduitPipeline::SendQueryRequest",
+        "ConduitPipeline::QueryTransactionEntry",
+        "ConduitPipeline::QueryHandlerResultCaptured",
+        "ConduitPipeline::QueryRequestCompleted"
       ]
     },
     {

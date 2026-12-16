@@ -1018,3 +1018,100 @@ existing provider mechanism, the existing knob vocabulary, and the
 existing record verification. The outstanding architectural decisions stay
 visible: the Unknown-vs-Discard semantics (13.6) and the exception-path
 discard's dependency on the cleanup rollback (finding 2).
+
+### 13.8 Runtime-derived pipeline registration and the query path (phase 6)
+
+Phase 6 closes the round-2 gap between the trace workload's pipeline
+registration and the production registration, and extends the pipeline
+correspondence from the command path to the query path.
+
+**6.1 — the behavior order is derived, not copied.** The workload previously
+hand-built the four `IPipelineBehavior` registrations (Tracing, Logging,
+Transaction, ExceptionHandling) — an independent copy of the expected
+pipeline that could drift past a production change. It now derives the order
+at runtime: `MediatrConfigs.AddMediatrConfigs` runs against a scratch
+`ServiceCollection`, and the registered `IPipelineBehavior` descriptors carry
+the production order (DI preserves registration order; MediatR invokes
+first-registered outermost). `DeriveProductionBehaviorOrder` reads those
+descriptors; a membership check carries the required-behaviors contract, and
+the derived order drives the workload's own registration for `TestCommand`
+and `TestQuery`. A production registration regression therefore flows into
+the trace instead of drifting past it.
+
+Two mechanisms made the derivation actually work, and both are load-bearing:
+
+- *Identity mapping.* The scratch registration's closed generics can resolve
+  to type identities from a different load context than the workload's
+  references — `ordered.Contains(typeof(LoggingBehavior<,>))` is `false`
+  while the assembly-qualified name matches. Registering the derived types
+  directly produced a pipeline whose behavior statements never fired (a
+  4-event trace instead of 9). The derived order is therefore mapped onto the
+  workload's own behavior identities by `FullName` before registration; the
+  order still comes from production, the identities come from the workload.
+- *Reference rebuild.* The generated capture project references the server
+  DLLs (`Server.Web/bin/Debug/net10.0`), not project references, so a
+  `MediatrConfigs` change only reaches the derivation after
+  `./build.sh BuildServer`. The mutation runs below rebuild first.
+
+**6.2 — query-path correspondence.** A real query (`TestQuery :
+IQuery<string>`) now travels the production MediatR pipeline, traced by
+`pipeline-trace-query`. The recorded query execution (7 events) is:
+`SendQueryRequest` → `EnterLogging` → `QueryTransactionEntry` →
+`InvokeHandler` → `QueryHandlerResultCaptured("Ok")` → `ExitLogging` →
+`QueryRequestCompleted("Ok")`. The transaction behavior's bypass is
+*observed*, not inferred: `QueryTransactionEntry` binds the pass-through
+return statement (`request is not ICommand<T>`), so the chain advances
+through the Transaction position while `txOpened` stays unset — the query
+opens no owned command transaction. The handler's result is captured at the
+handler's own result local (the query path has no unit of work), and
+`QueryRequestCompleted` cross-checks the returned status against the
+pipeline's propagated result, exactly as the command's `RequestCompleted`
+does.
+
+What the query trace does *not* claim: `QueryDoesNotWrite` remains an
+explicit model assumption, not a proved property. The workload's query
+handler writes nothing, but nothing in the mechanism proves a query handler
+cannot — the invariant catches a query's durable writes only because the
+model reserves the position for them. The bypass is likewise not a read-only
+guarantee: the transaction behavior passes through, but a query could still
+write through another path.
+
+**6.3 — behaviour exits and the narrowed claim.** The command's transaction
+exit (`ExitFromTransaction`) is bound to the commit-branch log
+("Transaction committed for {RequestName}") — a commit-branch-only binding.
+It is *not* complete pipeline coverage of the transaction behavior's exit:
+the rollback branch's exit is not separately bound, and the query's exit is
+vacuous (the query opens no transaction, so there is nothing to exit). The
+query unwind is modelled by routing `ExitExceptionHandling` around the
+transaction exit for queries (`reqKind = "Query"` → the logging exit
+directly); the command unwind keeps the transaction exit. Where
+instrumentation limits prevent full coverage — invoke-only pass-through
+statements have no completion point, and the rollback-branch exit has no
+dedicated binding — the claim is narrowed rather than the binding stretched.
+
+**6.4 — registration mutation: three distinguishable rejections.** The
+derived registration gives the membership/order contract three distinct
+failure carriers, demonstrated by mutating `MediatrConfigs` (each followed
+by a `BuildServer` rebuild and a pipeline run):
+
+| Mutation | Mechanism | Carrier | Outcome |
+|---|---|---|---|
+| Reorder (Transaction before Logging) | derived order changes → trace records the altered nesting → the model's position machine no longer matches | `pipeline-trace` **TL511** (behavioural rejection) | rejected |
+| Omit (drop TransactionBehavior) | membership check fails before any trace is validated | workload `InvalidOperationException` → `pipeline-trace` **TL520** (registration-test rejection) | incomplete |
+| Token ambiguity (pass-through token matched two `ReturnStatement`s) | selector match-count mismatch | **SP001** (structural binding rejection) | rejected at binding resolution |
+
+The reorder run is the decisive one: with Transaction registered before
+Logging, the recorded command trace genuinely nests differently
+(`EnterTransaction` before `EnterLogging`, and the logging exit moves inside
+the unit of work's operation completion) — proof the derived order is
+load-bearing — and the model rejects it because the position machine pins the
+production order. Restoring the production order returns the scenario to
+green (`pipeline-trace` and `pipeline-trace-query` both pass), as do the
+transaction and audit scenarios, which share the workload.
+
+The three carriers are deliberately distinct: behavioural rejection (the
+model catches a registration the model did not expect), registration-test
+rejection (the workload's own contract catches an incomplete production
+registration), and structural binding rejection (the instrumentation catches
+an ambiguous source match). None of the three is a model bug; each is the
+derived-registration mechanism doing its job at a different layer.

@@ -114,6 +114,31 @@
         "RequestPipeline.tla"
       ],
       "config": "RequestPipeline.cfg"
+    },
+    {
+      "id": "pipeline-trace-query",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitPipeline",
+      "depends_on": [
+        "pipeline-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "RequestPipeline.cfg",
+      "arguments": [
+        "query"
+      ]
     }
   ],
   "check_obligations": [
