@@ -1,4 +1,4 @@
-# Spec review notes — adversarial pass over the four TLA+ modules
+﻿# Spec review notes — adversarial pass over the four TLA+ modules
 
 **Working note** (not committed; orchestrator integrates). Review of
 `formal/TransactionProtocol.tla` (702 l, 9 inv), `formal/RequestPipeline.tla`
@@ -494,3 +494,45 @@ that might preempt the pinned one, and all hold.
   mechanical; the edit discipline ("every cfg edit invalidates its pin") is
   the instruction — the doctor is the mechanism that makes the omission
   visible rather than silent.
+
+## Round-6 addendum (2026-12-17) — targeted semantic correctness closure
+
+- **Uncertain commit (§5) supersedes the cleanup-stamped classification.**
+  The pre-round-6 implementation stamped TransactionStatus=RolledBack from
+  the CLEANUP's outcome — but a confirmed cleanup cannot establish the
+  commit's outcome (rollback-after-commit's three provider outcomes are
+  indistinguishable from the caller's side — SA1 Q1). The model's reading
+  landed in the implementation: an issued-but-unconfirmed commit records NO
+  definitive classification (the CommitIssued fact + the Exception field);
+  the commit seam `CommitOwnedTransactionAsync` is the correspondence's
+  commit statement. The model was already honest here (CommitAckLost —
+  Ambiguous; OutcomeSoundness); the implementation was not. The
+  anti-fabrication pin regresses the old behaviour.
+- **Cancellation provenance (§6) replaced the ordered rules with causal
+  rules.** The round-5 addendum's "request-token dominance" is REMOVED:
+  disconnection after an internal failure no longer reattributes causality
+  to the client. Unattributed (tokenless OCE with a live request) joins the
+  503 family — HTTP 499 no longer asserts client disconnection without
+  evidence. SqlException(-2) timeout symmetry landed at both classification
+  points (the round-5 recorded observation resolved; negative control: the
+  unrelated SqlException stays 500).
+- **The cleanup bound's guarantee narrowed (§7).** The 30-second token is
+  cooperative: provider observation points decide termination; Audit.NET's
+  disposal-time persistence is token-unbounded (verified against 31.3.1) and
+  FileLog has no save-path timeout knob. The residual availability risk is
+  recorded in the source, not manufactured away.
+- **ResultVocab (§8) extended to the subclass surface.** The round-5
+  sealing claim was justified partly by the absence of subclasses — the
+  construction probe now establishes it: every protected construction shape
+  is exercised; failure-with-meaningful-value stays unrepresentable. The
+  failure-to-default conversion is documented as a hazardous convention
+  (call-site audit: no production consumer depends on it).
+- **Test isolation (§9).** The Audit.NET global-configuration mutation got a
+  mechanism (the AuditConfigurationScope fixture — Configuration.Reset, the
+  total restore) + the non-persistence regression check. Mutation
+  attribution: UnitOfWorkTests is the assembly's only mutator; class
+  collections + separate processes make the restore exact.
+- **SQLite latent defect (found on the way).** The [Timestamp] convention
+  made ChangeCheck store-generated on every provider — on SQLite the
+  store-generated exclusion collided with the NOT NULL column (every insert
+  failed). AppDbContext now configures ChangeCheck per provider.

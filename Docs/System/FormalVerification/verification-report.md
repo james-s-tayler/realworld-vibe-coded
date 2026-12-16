@@ -1,4 +1,4 @@
-# Formal verification report
+﻿# Formal verification report
 
 **Scope:** the core request execution framework — MediatR pipeline
 composition, `TransactionBehavior` / `IUnitOfWork` / `UnitOfWork`, the
@@ -2820,3 +2820,242 @@ byte-exact).
   `Logs/Test/Server/Server.Web/Audit.NET/` (correlation-matched).
 - Review snapshots: `/tmp/round5-review-snapshot.diff` (the review agent's
   working copy).
+
+## 21. Round 6 — targeted semantic correctness closure (2026-12-17)
+
+Round 6 completed the remaining substantive correctness work from the
+adversarial prompt (`tla-plus-adversarial-review-6.md`): destructive-reset
+ownership, the ambiguous commit, cancellation classification, the cleanup
+lifecycle, Result construction and Audit.NET test isolation. Production
+changes; no new verification architecture. Branch
+`tla-plus-integration`; baseline was the round-5 tree (409 tests).
+
+### 21.1 Priority 1 — destructive database reset ownership (§4)
+
+The round-5 boundary (authorized name + loopback host) still authorized the
+prompt's counterexample: the tests' server on localhost:14330 versus an
+unrelated SQL Server on localhost:1433 holding a database named `Conduit` —
+both loopback, only one the tests'. Locality is not identity.
+
+Correction (commit `0b4ca89d`): the provisioning side DECLARES its endpoint
+(`FUNCTIONAL_TESTS_SQL_ENDPOINT`, set by the Nuke TestServer target from the
+same worktree port offset that builds the connection string — declaration
+and candidate derive from one source), and `ResetAsync` VERIFIES the
+candidate endpoint (host+port identity normalization) against the declaration
+rather than authorizing the candidate alone; missing, stale or mismatched
+declarations fail closed. The name and loopback layers remain. Five new
+regression controls: unauthorized remote server rejected; unrelated loopback
+server rejected; missing/stale/mismatched declaration rejected; legitimate
+reset works. The ledger entry was reopened and re-resolved
+(`destructive-reset-ownership`).
+
+Scope/assumptions: the declaration is the strongest TEST-SIDE signal of
+instance identity (the provisioning side knows what it provisioned); a
+hypothetical actor that moved the container's published port without
+re-declaring would fail the verification (fail-closed, by design).
+
+### 21.2 Priority 2 — the ambiguous commit (§5)
+
+The pre-round-6 implementation stamped `TransactionStatus=RolledBack` from
+the CLEANUP's outcome — but a confirmed cleanup cannot establish the commit's
+outcome: rollback-after-commit has three provider outcomes (real wire
+rollback / silent no-op on the completed transaction / throw — SA1 Q1),
+indistinguishable from the caller's side.
+
+Correction: the commit seam `UnitOfWork.CommitOwnedTransactionAsync`
+(protected virtual — the statement the correspondence captures bind to) +
+the `commitIssued` fact. An issued-but-unconfirmed commit records NO
+definitive classification: the `CommitIssued` custom field + the `Exception`
+field; the original failure escapes. A confirmed cleanup with no issued
+commit still stamps `RolledBack` (established, not inferred).
+
+Executable protection (commit `4469adc3`): the ack-lost injection (the seam
+applies then faults — `IOException` escapes, the committed effect SURVIVES
+the independent database observation, the record carries CommitIssued +
+Exception, no TransactionStatus) and the anti-fabrication pin (the commit
+faults BEFORE applying, the cleanup rollback CONFIRMS, the record must NOT
+say RolledBack — the old code stamped it).
+
+Correspondence: the new `transaction-trace-commit-ack-lost` stage conforms
+(`BeginAttempt1 -> TransactionCreated -> HandlerRunning -> HandlerCompleted
+-> HandlerOutcomeObserved -> CommitIssued -> CommitFailsBeforeCommit ->
+CommandSettled`); the workload independently observes the surviving effect
+and the record's CommitIssued fact. The EF Core 10 `IDbContextTransaction`
+surface (no `Transaction` property; Task-returning Commit/Rollback;
+savepoints; `TransactionId`; IDisposable) was reflection-verified, not
+assumed.
+
+Scope/assumptions: the fault-injection abstraction (the proxy applying the
+real commit inside the bound statement) makes the lost-acknowledgement world
+deterministic and independently observable — it establishes the FRAMEWORK's
+reaction, NOT SQL Server's timing-dependent real ack-loss (the prompt's
+required distinction). The bound fault capture observes the statement's
+fault, not whether the effects landed; the model's `CommitAckLost` world
+(Ambiguous) + `OutcomeSoundness` forbid reporting it as a known outcome.
+Retries stay disabled; no outbox/idempotency (scope limits).
+
+Latent defect exposed on the way: the `[Timestamp]` convention made
+`ChangeCheck` store-generated on EVERY provider — on SQLite (no rowversion)
+the store-generated exclusion collided with the NOT NULL column (every insert
+failed). `AppDbContext` now configures it per provider: SQLite
+`ValueGeneratedNever` (client-provided), SQL Server `IsRowVersion`
+(unchanged).
+
+### 21.3 Priority 3 — cancellation classification (§6)
+
+The classifier's ordered rules were replaced with causal rules: (1) the
+OCE's attributed token IS the request token and has fired -> ClientRequest
+-> 499; (2) any OTHER token fired -> InternalCancellation -> 503; (3)
+otherwise -> Unattributed -> 503 + the `cancellationProvenance` detail. The
+temporal dominance rule is REMOVED — client disconnection after an internal
+failure no longer reattributes causality to the client (disconnection,
+original causality and delivery feasibility are different properties). HTTP
+499 no longer asserts client disconnection without evidence of request
+cancellation: the tokenless OCE with a live request is Unattributed (503).
+
+SqlException command-timeout symmetry (the recorded observation resolved):
+SqlException(-2) is NOT TimeoutException (the EF timeout detector excludes
+it) — the pre-round-6 classification was CriticalError/500 on BOTH points.
+Now SqlException(-2) joins the 503 timeout family at BOTH classification
+points (phase symmetry): ExceptionHandlingBehavior's SqlException(-2) catch
+-> Unavailable; GlobalExceptionHandler's ternary branch -> 503. Negative
+control: the unrelated SqlException (1205, deadlock) stays CriticalError/500.
+
+DevOnly end-to-end evidence: the `client-cancellation` scenario (abort via
+CTS -> 503 + unattributed provenance detail + RolledBack/Unavailable audit
+record) and the `sql-command-timeout` scenario (SetCommandTimeout(1) +
+WAITFOR DELAY 3s -> 503, Unavailable, RolledBack). The prior
+tokenless->499 characterization was corrected, not retained.
+
+### 21.4 Priority 4 — cleanup lifecycle and secondary failures (§7)
+
+The 30-second cleanup bound's guarantee was NARROWED in the source
+(`NewCleanupCts`): the token is cooperative — the bound requests
+cancellation; whether the provider operation terminates depends on its
+cancellation-observation points. Audit.NET's disposal-time persistence is
+token-unbounded (DisposeAsync -> EndAsync -> SaveEventAsync(CancellationToken.None),
+verified against 31.3.1) and FileLog has no save-path timeout knob; the SQL
+command path observes cancellation at command granularity (the provider's
+command timeout is the provider-level policy). The residual availability
+risk is recorded, not manufactured away with abandoned tasks or
+fire-and-forget waits.
+
+Secondary containment (previously untested paths, now tested): the
+`AuditScope.CreateAsync` failure path (the OnScopeCreated injection — the
+creation failure escapes, the operation never runs, the begun transaction
+settles: a second attempt proves no leaked transaction; the fault phase
+leaves no record); and the failure-while-recording-a-failure containment
+(handler failure + cleanup rollback failure + audit-save failure -> the
+ORIGINAL exception propagates, the record is verifiably missing).
+`DisposeSecondaryAsync`'s doc now states it explicitly: containment of a
+persistence failure is NOT proof of audit completeness — the missing record
+is the architecture's legitimate outcome under storage failure.
+
+### 21.5 Priority 5 — Result construction (§8)
+
+The subclass construction probe (`ResultContractTests`): a `ProbeResult`
+subclass exercising every protected/protected-internal construction shape —
+the value constructor, the value+message constructor, the status constructor
+(status paired with the DEFAULT value), the parameterless constructor. No
+path produces failure-with-meaningful-value: the contradiction stays
+unrepresentable through ordinary C# usage, subclasses included (absence of
+problematic subclasses was not the justification — the probe establishes
+it). The implicit conversion works through a subclass.
+
+The failure-to-default conversion: the call-site audit found NO production
+consumer depending on the erased-failure default (ResultExtensions branches
+on Status and reads Value explicitly; handlers return the Result typed).
+The conversion is a documented hazardous convention, not a correctness
+guarantee — the operator doc says exactly that; removal would break the
+pinned contract without a safety gain.
+
+### 21.6 Priority 6 — Audit.NET test isolation (§9)
+
+The `AuditConfigurationScope` fixture: Dispose calls `Configuration.Reset()`
+(the total restore — providers, policies AND every custom-action queue,
+verified against Audit.NET 31.3.1's Reset contract). Mutation attribution:
+UnitOfWorkTests is the assembly's ONLY Configuration mutator (sweep-verified);
+xUnit runs one class's tests sequentially (a class is its own collection)
+and sibling assemblies run in separate processes — the restore is exact for
+the assembly's execution model; parallelism was NOT disabled.
+
+The focused regression check: phase 1 injects a throwing OnScopeCreated
+action (every scope creation faults); the fixture's disposal restores the
+configuration between phases; phase 2 runs a plain success scenario that
+must succeed AND record — had the injected failure persisted, phase 2 would
+fault too (deterministic: the restore is the mechanism under test).
+
+### 21.7 Ledger and correspondence state
+
+- Obligations ledger: 21 entries. `destructive-reset-ownership` reopened and
+  re-resolved (declared endpoint); `uncertain-commit-classification` and
+  `audit-configuration-isolation` added; `cancellation-provenance`,
+  `two-sources-of-500`, `audit-disposal-containment` and
+  `result-contract-invalid-states` updated with the round-6 evidence.
+  Validator: `ObligationsLedgerTests`.
+- Correspondence claim: the ack-lost execution joined the claim + the
+  assumption (the injection's scope). The review marker was re-recorded
+  (pending, human origin) against the final bytes; the strict acceptance
+  gate remains blocked on the operator's human acceptance (WF015).
+
+### 21.8 Final report
+
+Commits (branch `tla-plus-integration`):
+
+| Commit | Scope |
+|---|---|
+| `0b4ca89d` | round-6 §4: destructive reset ownership — declared-instance identity, fail-closed |
+| `4469adc3` | round-6 §2/§5/§6: uncertain commit, subclass probe, audit isolation |
+| `d55f0014` | round-6 §2: the ack-lost correspondence stage |
+
+Per-assembly test counts (trx receipts `Reports/Server/Results/`):
+
+| Assembly | Count | Result |
+|---|---|---|
+| Server.UnitTests | 249 | 0 failed |
+| Server.IntegrationTests | 7 | 0 failed |
+| Server.FunctionalTests | 176 | 0 failed |
+| **Total** | **432** | green |
+
+(+6 unit tests vs the round-5 baseline's 243: the ack-lost injection, the
+anti-fabrication pin, the creation-failure path, the save-failure
+containment, the isolation regression check, the subclass probe.)
+
+Nuke Test* target results (final acceptance sweep, 2026-12-17):
+
+| Target | Status | Evidence |
+|---|---|---|
+| TestServer | PASS | 432 = 249 unit + 7 integration + 176 functional; `Reports/Server/Results/*.trx` |
+| TestClient | PASS | Kiota-generated client build + tests |
+| TestServerPostmanArticle | PASS | `Reports/Test/postman/` |
+| TestServerPostmanArticlesEmpty | PASS | `Reports/Test/postman/` |
+| TestServerPostmanAuth | PASS | `Reports/Test/postman/` |
+| TestServerPostmanFeedAndArticles | PASS | `Reports/Test/postman/` |
+| TestServerPostmanProfiles | PASS | `Reports/Test/postman/` |
+| TestE2e | PASS | `Reports/Test/e2e/` (+ Playwright traces) |
+| TestE2eAuth | PASS | `Reports/Test/e2e/` |
+| TestE2eArticles | PASS | `Reports/Test/e2e/` |
+| TestE2eFeed | PASS | `Reports/Test/e2e/` |
+| TestE2eMultitenancy | PASS | `Reports/Test/e2e/` |
+| TestE2eMobile | PASS | `Reports/Test/e2e/` |
+| TestTlaPlus | PASS (dev gate) | all stages green incl. the new commit-ack-lost; WF015 pending-review allowance |
+| TestTlaPlusAcceptance | blocked (honest) | pending human correspondence acceptance — the strict gate's blocked state, not a failure |
+
+Correspondence-review status: transaction-correspondence pending (human
+origin, agent-recorded marker); the strict TestTlaPlusAcceptance gate stays
+blocked on the operator's acceptance — the honest blocked state, not a
+failure.
+
+Limitations (unchanged, accurately represented): query read-only
+enforcement; domain-event dispatch before commit; retry safety and
+per-attempt audit identity (retries dormant); cross-request concurrency
+verification; distributed exactly-once; guaranteed audit delivery under
+arbitrary storage failure. Round-6 additions: the cleanup bound is
+cooperative (provider observation points decide termination); the
+ack-lost evidence establishes the framework's reaction, not the provider's
+behaviour.
+
+**The suite passing is not the framework being completely correct** — the
+claims above carry their scope and assumptions per finding, and the
+outstanding operator decisions (correspondence acceptance; the
+two-sources-of-500 provenance unification facet) remain open.

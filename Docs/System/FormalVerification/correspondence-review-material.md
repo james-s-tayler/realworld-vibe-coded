@@ -1,4 +1,4 @@
-# Correspondence review material — operator approval
+﻿# Correspondence review material — operator approval
 
 This document is the review material the operator reads to decide the three
 substantive correspondence obligations, which were promoted to
@@ -271,3 +271,29 @@ on the current bytes:
 The operator decision (approve/reject, origin human) remains outstanding —
 the strict gate stays blocked (honest rc=255, not failed) until it lands;
 the dev gate reports the pending state.
+
+## Round-6 addendum (2026-12-17) — re-recorded material (second pass)
+
+The transaction-correspondence review was re-recorded again against the
+round-6 final bytes (the first round-6 pass predated the ack-lost stage and
+the docs; the prompt requires the fingerprinted material finalized BEFORE
+the marker refresh). What the review attests to on the current bytes:
+
+- **transaction-correspondence**: the commit statement is now the seam
+  `CommitOwnedTransactionAsync` — the three commit captures (CommitIssued /
+  CommitConfirmed / CommitFailsBeforeCommit) bind to it. An issued-but-
+  unconfirmed commit claims NO classification (the CommitIssued fact + the
+  Exception field); the new commit-ack-lost trace stage conforms
+  (BeginAttempt1 -> ... -> CommitIssued -> CommitFailsBeforeCommit ->
+  CommandSettled) with the workload independently observing the surviving
+  committed effect. The fault-injection abstraction establishes the
+  framework's reaction, not the provider's behaviour (the claim's new
+  assumption). The admission boundary, the lifecycle containment and the
+  result-branch discrimination are unchanged from the round-5 addendum.
+- **pipeline-correspondence / audit-correspondence**: unchanged inputs —
+  the round-5 addendum's readings still hold on the current bytes (no
+  fingerprinted-surface change for those obligations beyond the shared
+  sources; their markers were re-recorded only if their fingerprints moved).
+
+The operator decision (approve/reject, origin human) remains outstanding —
+the strict gate stays blocked (honest rc=255, not failed) until it lands.

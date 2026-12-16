@@ -1,4 +1,4 @@
------------------------------ MODULE TransactionAudit -----------------------------
+﻿----------------------------- MODULE TransactionAudit -----------------------------
 (***
  Conduit transaction auditing — formal model of the relationship between
  durable database effects and audit records, over the audit infrastructure
@@ -288,7 +288,7 @@ HandlerFails == HandlerReturns("Failure")
 (* -----------------------------------------------------------------------
    The decision and the actual database outcome.
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitAudit::StartCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::StartCommit","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The success branch's commit statement \u2014 the decision to commit, issued."}]} *)
+(* @link {"bind":[{"id":"ConduitAudit::StartCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::StartCommit","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The success branch's commit statement \u2014 the decision to commit, issued."}]} *)
 StartCommit ==
     /\ phase = "Handler"
     /\ handlerResult = "Success"
@@ -307,7 +307,7 @@ StartRollback ==
                    outcomeRecordCount, outcomeRecordMissing, exceptionPath,
                    verdict, processDied>>
 
-(* @link {"bind":[{"id":"ConduitAudit::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::CommitConfirmed","actor":"\"audit\"","operation":"\"audit\"","point":"commit","classification":"transition","reason":"The commit statement's completion \u2014 the database outcome is committed."}]} *)
+(* @link {"bind":[{"id":"ConduitAudit::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::CommitConfirmed","actor":"\"audit\"","operation":"\"audit\"","point":"commit","classification":"transition","reason":"The commit statement's completion \u2014 the database outcome is committed."}]} *)
 CommitConfirmed ==
     /\ phase = "Committing"
     /\ dbOutcome' = "Committed"

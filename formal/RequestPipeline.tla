@@ -1,4 +1,4 @@
------------------------------ MODULE RequestPipeline -----------------------------
+﻿----------------------------- MODULE RequestPipeline -----------------------------
 (***
  Conduit MediatR request pipeline — formal model of the pipeline COMPOSITION:
  Server.Web/Configurations/MediatrConfigs.cs (registration order), the four
@@ -423,7 +423,7 @@ ExitExceptionHandling ==
    skip the decision. The confirmed outcome is the commit's; ambiguity and
    infrastructure failure are TransactionProtocol's and the escape routing's
    subject respectively. *)
-(* @link {"bind":[{"id":"ConduitPipeline::DecideTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::DecideTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The if(response.IsSuccess) decision is not capturable (if statements are not capture sites); the commit statement's invoke is the observable decision moment."}]} *)
+(* @link {"bind":[{"id":"ConduitPipeline::DecideTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::DecideTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The if(response.IsSuccess) decision is not capturable (if statements are not capture sites); the commit statement's invoke is the observable decision moment."}]} *)
 DecideTransaction ==
     /\ pos = "RetTransaction"
     /\ reqKind = "Command"
