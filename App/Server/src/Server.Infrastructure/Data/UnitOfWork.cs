@@ -6,7 +6,10 @@ namespace Server.Infrastructure.Data;
 
 /// <summary>
 /// Unit of Work implementation using EF Core DbContext.
-/// Leverages EF Core execution strategy for automatic retries on transient failures.
+/// Leverages the EF Core execution strategy (CreateExecutionStrategy). The
+/// provider is configured with plain UseSqlServer — no EnableRetryOnFailure —
+/// so the strategy is single-attempt today; automatic retries on transient
+/// failures are the documented intent, not the current configuration.
 /// Integrates AuditScope for transaction auditing.
 /// </summary>
 public class UnitOfWork : IUnitOfWork

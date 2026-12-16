@@ -1826,3 +1826,125 @@ control reports its expected violation under WarpSpec exactly as under TLC).
 The parity covers the model-checking layer. The suite's remaining latency
 (finding 4) is the trace-conformance stages, which WarpSpec does not accelerate
 — TLMatch is a different mechanism from exhaustive state-space search.
+
+### 18.6 Finding 6 — trace correspondence completeness
+
+**The question put to the suite**: could a plausible, compiling, *incorrect*
+implementation still produce an accepted trace — i.e. does the correspondence
+actually constrain the implementation, or merely witness one execution of it?
+
+**The adversarial review** (the `formal-verification-engineering` skill applied
+to this round's own work). The trace correspondence binds the implementation to
+the model **at the recorded execution**. Round 2 closed the structural prefix
+gap (§13.3): the traces now end at *observed terminal moments* — `CommandSettled`
+(the persisted outcome record read back after disposal), `RequestCompleted`
+(the returned Result's status captured after `Send`), and the audit's
+`WriteOutcomeRecord` — not at a decision or a behaviour exit. The handler
+outcome is *independently observed* (`HandlerOutcomeObserved`, before the
+commit/rollback decision), so neither the decision nor a hidden branch can
+substitute an outcome the observation contradicts.
+
+**Rejection attribution — three distinct levels, named by the diagnostic.** The
+skill requires distinguishing genuine semantic rejection from structural binding
+errors and ordinary workload assertions; the suite does, and the diagnostics say
+which:
+
+| Level | Diagnostic | What it means | Carrier |
+|---|---|---|---|
+| Genuine semantic rejection | **TL511 / TLMatch** | the recorded execution has no witness in the model + hidden-step assumptions — the *formal contract's* verdict | early-commit mutant; corrupt trace |
+| Ordinary workload assertion | **TL520** | the workload's own terminal/audit verification rejects — the *implementation-level* check | the stamp mutant (valid prefix, failed terminal obligation) |
+| Structural binding error | **SP001** | the selector match-count is ambiguous — the *correspondence itself* is mis-bound, not the behaviour wrong | the duplicate-token mutant |
+
+Conflating them would misattribute the failure: a TL511 is the contract rejecting
+a behaviour, a TL520 is the implementation's own audit catching it, an SP001 is a
+configuration defect. Keeping them distinct is what makes "the trace was
+rejected" a meaningful claim.
+
+**Plausible incorrect implementations and their fate** (each a compiling,
+agent-plausible defect, each rejected by a named carrier):
+
+- *Commit-on-failure* — the decision commits a handler whose observed outcome
+  is a failure: rejected, because the independently observed status contradicts
+  the commit branch (TL511, semantic).
+- *Stamp the failure branch `"Committed"`* — a valid prefix the passing
+  result-failure trace also witnesses, but the terminal cross-check fails: the
+  recorded `CommandSettled("Committed")` would have no witness against
+  `committedOutcome = "RolledBack"` (TL520, the workload's terminal verification;
+  §13.3's negative control).
+- *Reorder Transaction before Logging* — the 4-state prefix enters Transaction
+  before Logging has recorded (TL511).
+- *Omit `TransactionBehavior`* — registration dropped; the workload's own audit
+  sees it (TL520).
+- *Duplicate the effect token* — the binding is ambiguous, not wrong (SP001).
+
+So the suite does reject the plausible incorrect implementations it was built
+around; the correspondence is not vacuous.
+
+**The remaining exposures, documented** (limitations that cannot reasonably be
+eliminated with existing tooling without expanding the specification surface —
+the round-3 directive was confidence, not surface growth):
+
+1. **Terminality is matched, not enforced.** TLMatch validates recorded
+   *prefixes*; a workload that simply **omits** the terminal event would still
+   conform, because presence is a declared binding the workloads do emit but the
+   tooling does not mechanically require. Closing this would mean an
+   acceptance-level requirement on terminal presence — a consequential decision,
+   surfaced rather than taken.
+2. **Pipeline and audit keep model-side hidden branches without a per-branch
+   observation guard** (the transaction gained the `observedOutcome` per-branch
+   guards in round 2). For the *traced* executions the terminal cross-checks pin
+   the recorded outcome; the per-branch guard is the residual exposure for
+   *untraced* executions, where the model's TLC invariants carry the load. Adding
+   per-branch guards to pipeline/audit would expand the specification surface —
+   also surfaced, not taken.
+
+**Claim discipline.** Prefix-conformance claims (TLMatch: every recorded event
+has a witness) are backed by complete-lifecycle observations wherever the
+workload records the terminal. Where the tooling cannot enforce terminality, or
+where a target keeps a per-branch exposure, this report says so rather than
+presenting partial evidence as complete — the same honesty the round-2 terminal
+work established, now stated for the two exposures that remain.
+
+### 18.7 The architectural decisions — implications, smallest changes, approvals
+
+The six decisions (D-R, D-E, D-C, D-X, D-H, D-O) are *proposed directions*, not
+a blanket authorisation to change production behaviour. Each is assessed below
+against the current implementation (`UnitOfWork.cs`), the model
+(`TransactionProtocol.tla`) and the evidence, then classified: **landed** (the
+smallest change is safe and directed), **surfaced** (consequential — needs the
+operator), or **guarded** (a documented precondition).
+
+| Decision | Current state | Implication | Smallest change | Class |
+|---|---|---|---|---|
+| **D-R** retry policy | `AppDbContextExtensions` uses plain `UseSqlServer` — no `EnableRetryOnFailure`; `CreateExecutionStrategy()` is **single-attempt**. The model's knobs (`MaxAttempts`/`RetryOnTransientFailure`) carry both worlds: 1/FALSE the configured reality, 2/TRUE the documented intent. | The `UnitOfWork` doc comment ("automatic retries on transient failures") **disagrees with the configuration** — the model records this as a finding. | Reconcile the comment to the configured reality (single attempt; retries are the intent). No behaviour change. | **Landed** |
+| **D-E** exception-path audit | The exception path (`catch` → rollback) calls `scope.Discard()` — the audit record is dropped when commit fails / is ambiguous / rollback fails. The model records the discard fact (point 6). | Discarding loses the forensic evidence of *what was attempted* exactly when it matters (the uncertain outcomes). | Record a truthful row with an explicit unknown outcome instead of discarding. A behaviour change to the audit trail. | **Surfaced** |
+| **D-C** ambiguous commits | `CommitAckLost` is real for SQL Server; the ambiguous window (commit lands, acknowledgement lost) is modelled. Effect 1 is contractually exactly-once via `UniqueConstraintOnEffect1` (the database carries the guarantee); effect 2 duplicates harmlessly. | Automatic retries are only sound once an idempotency guarantee exists — a retried commit could otherwise double-apply effect 1. | Require the explicit idempotency guarantee (the effect-1 uniqueness constraint) as the precondition before flipping `RetryOnTransientFailure`/`MaxAttempts`. | **Guarded** |
+| **D-X** cancellation during cleanup | Rollback/disposal reuse the *supplied* cancellation token, which may already be cancelled — `CancelAbandonsCleanup` models the abandoned-cleanup hazard; `CancellationSafety` must catch it. | A cancelled token mid-rollback can silently abandon the cleanup, leaving owned state unsettled. | Use an independent, bounded cleanup cancellation token that preserves the original exception. A behaviour change to the cleanup path. | **Surfaced** |
+| **D-H** cancellation classification | The `catch (Exception ex)` treats `OperationCanceledException` identically to an internal failure (no `OperationCanceledException` filter exists in `Server/src`). | Cancellation (an environmental, expected end) is reported as an application failure — the HTTP provenance and the audit mislabel it. | Distinguish cancellation from internal failures in the catch (and in the audit classification). A behaviour change. | **Surfaced** |
+| **D-O** domain events / outbox | No outbox today; domain events are not yet a committed mechanism. The hazard is an *irreversible external side effect before commit* (the side effect lands even if the commit is lost). | Deferring the outbox is sound only while no irreversible external side effect precedes the commit decision. | Document the deferral **and** guard: no irreversible external side effect before commit until the outbox lands. | **Guarded** |
+
+**The landed change (D-R).** `UnitOfWork`'s summary comment now states the
+configured reality — plain `UseSqlServer`, single attempt — and names automatic
+retries as the documented intent the configuration does not yet enable, instead
+of promising retries the provider does not perform. Single-attempt semantics are
+retained (no behaviour change); the model's 1/FALSE control remains the
+configured-reality fixture.
+
+**The surfaced changes (D-E, D-X, D-H)** each alter production behaviour with an
+observable effect (a forensic audit row, an unsettled-cleanup guarantee, a
+cancellation classification). They are *not* taken unilaterally: the operator
+approves each, and the model already carries the corresponding control
+(`CancelAbandonsCleanup`, the discard fact, the ambiguous classification) so the
+change can be verified the moment it is made.
+
+**The guarded preconditions (D-C, D-O).** D-C makes the effect-1 uniqueness
+guarantee the explicit precondition for enabling retries; D-O defers the outbox
+while guarding that no irreversible external side effect precedes the commit.
+Neither changes behaviour today; both bound the future change so it stays
+verifiable.
+
+**What the decisions do *not* authorise.** No retry is enabled, no outbox added,
+no cancellation semantics changed by this round — the suite verifies the
+*current* single-attempt, discard-on-exception, supplied-token behaviour, and the
+decision analysis is recorded so the next behavioural change lands with its
+control already in place.
