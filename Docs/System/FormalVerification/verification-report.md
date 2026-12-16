@@ -1586,7 +1586,9 @@ current instrumentation lacks. None required modifying TlaLink itself.
   `6ce88ac5` (vacuous audit fix), `2630cb46` (phase 4 terminal),
   `18aed252` (phase 5 audit persistence), `d1c36114` (phase 6 derived
   registration + query), `780e81fd` (phase 7 findings), `219b65a2` (phase 8
-  human authority), `f8f41f47` (phase 9 enforcement), and the phase-10 commit
-  carrying this section.
-- **Final verified commit**: the phase-10 commit below; the sweep above ran
-  against the intended final state with no temporary mutations.
+  human authority), `f8f41f47` (phase 9 enforcement), and `7e384f01` (phase
+  10, carrying this section).
+- **Final verified commit**: `7e384f01` (phase 10). The full `Test*` sweep and
+  the formal aggregate ran against that intended final state with no temporary
+  mutations or uncommitted corrections; the report-only per-target-record
+  completion sits on top without altering the verified state.
