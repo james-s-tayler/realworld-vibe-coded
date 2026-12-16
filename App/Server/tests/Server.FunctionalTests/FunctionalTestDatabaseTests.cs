@@ -1,0 +1,117 @@
+﻿using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Server.Infrastructure.Data;
+
+namespace Server.FunctionalTests;
+
+/// <summary>
+/// Regression tests for the functional-test database reset (see <see cref="FunctionalTestDatabase"/>).
+/// Without the reset, a dev database carrying another branch's migration lineage makes
+/// the app's startup migration fail with "There is already an object named ...".
+/// </summary>
+public class FunctionalTestDatabaseTests : AppTestBase
+{
+  public FunctionalTestDatabaseTests(ApiFixture apiFixture, ITestOutputHelper output) : base(apiFixture, output)
+  {
+  }
+
+  [Fact]
+  public async Task ResetAsync_DropsDatabaseCarryingForeignMigrationState()
+  {
+    var databaseName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var connectionString = BuildConnectionString(databaseName);
+
+    // Arrange: a database left behind by a different migration lineage — a stray
+    // table plus a history row this branch's migration set does not know.
+    await CreateDatabaseAsync(databaseName);
+    await using (var connection = new SqlConnection(connectionString))
+    {
+      await connection.OpenAsync(TestContext.Current.CancellationToken);
+      var command = connection.CreateCommand();
+      command.CommandText = """
+        CREATE TABLE StrayTable (Id int NOT NULL PRIMARY KEY);
+        CREATE TABLE __EFMigrationsHistory (
+          MigrationId nvarchar(150) NOT NULL PRIMARY KEY,
+          ProductVersion nvarchar(32) NOT NULL);
+        INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion)
+          VALUES ('29990101000000_ForeignLineage', '10.0.1');
+        """;
+      await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+    }
+
+    // Act
+    await FunctionalTestDatabase.ResetAsync(connectionString);
+
+    // Assert: the database (and its foreign state) is gone.
+    (await DatabaseExistsAsync(databaseName)).ShouldBeFalse();
+  }
+
+  [Fact]
+  public async Task ResetAsync_WhenDatabaseDoesNotExist_IsNoOp()
+  {
+    var databaseName = $"ConduitResetMissing{Guid.NewGuid():N}";
+
+    await FunctionalTestDatabase.ResetAsync(BuildConnectionString(databaseName));
+
+    (await DatabaseExistsAsync(databaseName)).ShouldBeFalse();
+  }
+
+  [Fact]
+  public void FixtureInitialisation_AppliesEveryMigrationAndLeavesNoForeignHistory()
+  {
+    using var scope = Fixture.Services.CreateScope();
+    var appContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var tenantStoreContext = scope.ServiceProvider.GetRequiredService<TenantStoreDbContext>();
+
+    // Both contexts share one database and one __EFMigrationsHistory table, so the
+    // applied set is the union of both contexts' migrations.
+    var applied = appContext.Database.GetAppliedMigrations();
+    var expected = appContext.Database.GetMigrations()
+      .Concat(tenantStoreContext.Database.GetMigrations())
+      .ToList();
+
+    // Every migration is applied, and no foreign lineage rows (or partial batches)
+    // remain — the reset plus startup migration produced an exactly-clean database.
+    applied.Count().ShouldBe(expected.Count);
+    expected.All(applied.Contains).ShouldBeTrue();
+  }
+
+  private static string BuildConnectionString(string databaseName) =>
+    new SqlConnectionStringBuilder(FunctionalTestDatabase.ResolveConnectionString())
+    {
+      InitialCatalog = databaseName,
+    }.ConnectionString;
+
+  private static async Task CreateDatabaseAsync(string databaseName)
+  {
+    var masterConnectionString = new SqlConnectionStringBuilder(BuildConnectionString(databaseName))
+    {
+      InitialCatalog = "master",
+    }.ConnectionString;
+
+    await using var connection = new SqlConnection(masterConnectionString);
+    await connection.OpenAsync();
+
+    var command = connection.CreateCommand();
+    command.CommandText = $"CREATE DATABASE [{databaseName}];";
+    await command.ExecuteNonQueryAsync();
+  }
+
+  private static async Task<bool> DatabaseExistsAsync(string databaseName)
+  {
+    var masterConnectionString = new SqlConnectionStringBuilder(BuildConnectionString(databaseName))
+    {
+      InitialCatalog = "master",
+    }.ConnectionString;
+
+    await using var connection = new SqlConnection(masterConnectionString);
+    await connection.OpenAsync();
+
+    var command = connection.CreateCommand();
+    command.CommandText = "SELECT COUNT(*) FROM sys.databases WHERE name = @name;";
+    command.Parameters.AddWithValue("@name", databaseName);
+
+    var count = (int)(await command.ExecuteScalarAsync())!;
+    return count > 0;
+  }
+}
