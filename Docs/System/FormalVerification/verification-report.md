@@ -1229,3 +1229,58 @@ model-established and control-pinned, not implementation-traced. Adding a
 cancellation trace would require orchestrating the token to fire mid-rollback
 in the workload, which the current instrumentation does not support without a
 dedicated fault-injection hook.
+
+## 15. Human-authority promotion and review material (phase 8)
+
+Phase 8 promotes the three substantive correspondence obligations to require
+human authority and prepares the material the operator needs to decide them.
+The agent does not approve its own work as independently reviewed.
+
+### 15.1 Promotion
+
+The three correspondence obligations — `transaction-correspondence`,
+`pipeline-correspondence`, `audit-correspondence` — moved from
+`"origin": "agent"` to `"origin": "human"` in their component definitions. The
+historical agent-authored decisions are preserved as append-only evidence in
+`formal/verification/reviews/<obligation>/` and are not rewritten as human
+approvals. The required authority was not reverted to agent to make
+`TestTlaPlusAcceptance` pass.
+
+Because the obligation definition changed, the obligation hash changed, and the
+agent reviews became **stale** against the new obligation — the first live
+demonstration that a relevant change invalidates previous review approval
+(`ReviewStatus`: `review.ObligationSha256 != Schema.Hash(obligation)` → stale).
+
+### 15.2 The pending state keeps both paths honest
+
+With the obligations human-origin, the agent recorded each correspondence
+`disposition: "pending"` (origin `human`). This is the honest blocked state:
+
+- `TestTlaPlus` (normal development verification) **passes** — the WF015
+  pending-review allowance treats a pending human review as the expected state,
+  not a failure.
+- `TestTlaPlusAcceptance` (strict) **fails** with `WF015: … missing current
+  accepted review <obligation>` — strict acceptance must not report successful
+  acceptance while required human reviews are outstanding. It is the promotion
+  gate, and it reports `NOT ACCEPTED (pending)`.
+
+### 15.3 Enforcement demonstrations
+
+| Property | Demonstration | Result |
+|---|---|---|
+| An agent-origin decision cannot satisfy a human-origin obligation | `record-review --origin agent` on the human obligation | `WF001` "Review origin must match the obligation; agent inspection cannot satisfy human review." |
+| An absent/pending human review prevents strict acceptance | `TestTlaPlusAcceptance` with pending reviews | exit 255, `WF015 … missing current accepted review` |
+| A stale human review prevents strict acceptance / relevant changes invalidate approval | promoting the obligation changed its hash → the prior agent decisions went `accepted → stale`; any surface-file edit re-stales a review | dev path fails on `stale` (not pending), forcing re-record |
+| Review failures distinguishable from behavioural verification failures | acceptance separates `WF015` (review authority) from `TLC2110`/`TL511` (behavioural invariants); the classifier fails only on a review that is not *pending* | review failures never masquerade as model failures |
+
+### 15.4 Review material and the operator procedure
+
+`correspondence-review-material.md` carries, for each obligation, the nine
+review items — intended contract, actual implementation correspondence,
+independent observation boundaries, terminal-state evidence, hidden-step
+assumptions, environmental assumptions, actual-implementation mutation results,
+remaining limitations, and the exact decision requiring human approval — plus
+the exact `record-review` commands. The operator records genuine approval with
+`--origin human --disposition accepted`; only then does `TestTlaPlusAcceptance`
+reach `ACCEPTED`. Until then strict acceptance is reported blocked, and the
+development path remains useful.

@@ -228,7 +228,7 @@
         "Transaction.cfg",
         "scope.json"
       ],
-      "origin": "agent"
+      "origin": "human"
     }
   ]
 }

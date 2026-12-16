@@ -178,7 +178,7 @@
         "RequestPipeline.cfg",
         "scope.json"
       ],
-      "origin": "agent"
+      "origin": "human"
     }
   ]
 }

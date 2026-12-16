@@ -1,0 +1,202 @@
+# Correspondence review material — operator approval
+
+This document is the review material the operator reads to decide the three
+substantive correspondence obligations, which were promoted to
+`origin: "human"` in phase 8. Each obligation carries the nine items the
+review requires; the exact approval commands are at the end.
+
+The obligations are **not** approved by the agent. The agent recorded them
+`disposition: "pending"` (origin `human`) so the development path's WF015
+allowance stays honest while strict acceptance remains blocked. The operator's
+genuine approval re-records each with `disposition: "accepted"`.
+
+The agent-authored decisions that predate the promotion are preserved as
+append-only evidence in `formal/verification/reviews/<obligation>/` and are
+**not** rewritten as human approvals.
+
+---
+
+## 1. `transaction-correspondence`
+
+**Intended contract.** The `TransactionProtocol` model: an attempt lifecycle
+`begin → transaction creation → handler execution → outcome-agnostic completion
+→ result branch → commit/rollback → settle`, plus the failure executions
+(result-failure: rollback observed at the branch's post-rollback log;
+commit-failure: commit fault honestly classified as an unknown database
+outcome). Native TLC outcomes alone do not establish C# correspondence.
+
+**Actual implementation correspondence.** The real C# —
+`TransactionBehavior.cs` + `UnitOfWork.cs` — is compiled by TlaLink and driven
+by `TransactionTrace.cs`. The attempt lifecycle is observed at the bound
+statements; the result branches are hidden but discriminated by the recorded
+commit/rollback path and the branch guards; the failure executions are valid
+model executions.
+
+**Independent observation boundaries.** The trace is prefix-validated (TLMatch):
+steps after the last recorded event are not required. Events are recorded at
+the bound statements, not inferred.
+
+**Terminal-state evidence.** `evidence/tlaplus-dev/transaction/` — the healthy
+trace, the commit-failure and result-failure traces, the control rejections, and
+`CancellationSafety` (a cleanup-raced attempt settles with a recorded outcome).
+
+**Hidden-step assumptions.** Result branches are hidden but discriminated by the
+recorded commit/rollback path and the branch guards. Documented capability
+limits: lambda-carrying statements are not capture sites, `await using`
+declarations are not completion points, `if` statements are not capturable; each
+binding deviation lands on a semantically equivalent moment (scope.json
+`hidden_actions` + report §5).
+
+**Environmental assumptions.** One request per workload execution. The
+commit-failure workload closes the physical connection, so the catch branch's
+rollback throws before `Discard` — the persisted record carries no
+`TransactionStatus`; the workload asserts that actual behaviour, not the
+intended discard.
+
+**Actual implementation mutation results.** Commit-failure knob → rejected
+(TL511, no witness); result-failure → passed; corrupt → rejected; the
+cancellation controls pin `CancellationSafety`.
+
+**Remaining limitations.** No cancellation trace mode — cancellation is
+model-control-carried (`transaction-control-cancel` → `CancellationSafety`), not
+implementation-traced. The commit-failure workload asserts actual behaviour
+(record persists unfielded), not the intended discard.
+
+**Exact decision requiring human approval.** Approve (or reject) the
+transaction correspondence claim under human authority, and decide
+**D-X** (should resource cleanup use a non-cancelled token so the original
+failure is preserved?) and the handler cancellation status mapping (**D-H**).
+
+---
+
+## 2. `pipeline-correspondence`
+
+**Intended contract.** The `RequestPipeline` model: the pipeline position
+machine `Tracing → Logging → Transaction → ExceptionHandling → Handler → Ret*
+unwind → PipelineDone → Responded`, the query pass-through (`return await
+next(cancellationToken);` bypassing the transaction), and the registration
+order derived from the real `MediatrConfigs`.
+
+**Actual implementation correspondence.** The behaviours (`Tracing`, `Logging`,
+`Transaction`, `ExceptionHandling`) are compiled and driven by
+`PipelineTrace.cs` in both command and query modes. The registration order is
+derived at runtime from the real `MediatrConfigs` (not a hand-built copy),
+mapped onto the workload's type identities by `FullName`. The query path is
+observed: `SendQueryRequest → EnterLogging → QueryTransactionEntry →
+InvokeHandler → QueryHandlerResultCaptured → ExitLogging → QueryRequestCompleted`
+— the transaction is bypassed, not entered.
+
+**Independent observation boundaries.** Prefix-validated trace; events recorded
+at the bound statements; distinct bound variables per existential so a
+multiply-defined symbol cannot masquerade as a proof.
+
+**Terminal-state evidence.** `evidence/tlaplus-dev/pipeline/` — the command
+trace (9 events) and the query trace (`pipeline-trace-query`, 7 events), plus
+the registration-mutation traces.
+
+**Hidden-step assumptions.** Result branches hidden; `return`/`throw` are
+invoke-only; an observed action cannot also be hidden (TL101); hidden endpoint
+names are unprefixed while required bindings are prefixed.
+
+**Environmental assumptions.** The derived registration must be mapped onto the
+workload's own `typeof()` identities by `FullName` — scratch closed generics
+resolve to different load-context identities, so registering them directly
+silently produced a 4-event trace instead of 9. The generated project references
+prebuilt server DLLs, so a `MediatrConfigs` change only reaches the derivation
+after a `BuildServer` rebuild.
+
+**Actual implementation mutation results.** Three distinguishable rejection
+carriers: reorder (Transaction before Logging) → **TL511** behavioural rejection
+(the trace genuinely nests differently); omit `TransactionBehavior` → workload
+membership throw → **TL520** registration-test rejection; duplicate
+`return await next()` token → **SP001** structural binding rejection.
+
+**Remaining limitations.** The commit-branch-only exit is a narrowed claim
+(commit-branch-only binding, not complete pipeline coverage). The
+registration-test rejection is a membership throw, not a behavioural rejection —
+the three carriers are reported distinctly, not collapsed.
+
+**Exact decision requiring human approval.** Approve (or reject) the pipeline
+correspondence claim under human authority, covering the command path, the query
+pass-through, the runtime-derived registration, and the three rejection
+carriers — accepting the narrowed commit-branch-only exit claim as stated.
+
+---
+
+## 3. `audit-correspondence`
+
+**Intended contract.** The audit correspondence: the `DatabaseTransactionEvent`
+audit record is written by `UnitOfWork` (the only writer), carrying the
+transaction status, and the persistence-outcome and persistence-failure
+executions are modelled.
+
+**Actual implementation correspondence.** `UnitOfWork.cs` writes the
+`DatabaseTransactionEvent` via `AuditScope.CreateAsync` (line 61) and stamps the
+status (`Committed` / `RolledBack` + exception). The audit trace and the
+persistence-failure trace are driven by `TransactionTrace.cs` and validated
+against the model.
+
+**Independent observation boundaries.** Prefix-validated trace; the audit record
+is observed at the write site; `VerifyAuditOutcomeRecord` asserts the expected
+status per mode (`NoRecord` for query — the query opens no transaction).
+
+**Terminal-state evidence.** `evidence/tlaplus-dev/audit/` — the audit trace and
+the persistence-failure trace, both passed.
+
+**Hidden-step assumptions.** The result branch is hidden but discriminated by
+the recorded path; the `Discard` on the failure-Result branch is mutation-proven
+(adding `scope.Discard()` to that branch rejects 1 of 163 unit tests).
+
+**Environmental assumptions.** The audit infrastructure is the environment's
+`AuditScope`; whether the record is discarded when the cleanup rollback throws
+is the environment's behaviour, not a protocol guarantee.
+
+**Actual implementation mutation results.** The corrected assertion
+(`DatabaseTransactionEvent`) + companion exception-path regression test; the
+discard mutation proof above; the persistence-failure trace.
+
+**Remaining limitations.** When the cleanup rollback throws (commit-failure's
+closed connection), `Discard` is never reached and the record persists
+unfielded — asserted actual behaviour, not the intended discard. Retried
+attempts would share the correlation id (finding 4, deferred — attempt identity).
+
+**Exact decision requiring human approval.** Approve (or reject) the audit
+correspondence claim under human authority, and decide **D-E** (strengthen the
+audit infrastructure — discard-before-rollback or nested scopes — so the outcome
+record is discarded even when the cleanup rollback throws, or accept the
+asserted actual behaviour?) and **D-R** (retry policy — enable
+`EnableRetryOnFailure` + attempt identity, or correct the documentation to
+single-attempt?).
+
+---
+
+## Approval commands
+
+The operator records genuine approval with `--origin human` and
+`--disposition accepted`. Run each through the pinned container:
+
+```sh
+# transaction-correspondence
+scripts/run.sh --engine podman --workspace . --evidence evidence/tlaplus-dev \
+  --network none --workspace-rw -- shell -c \
+  "cd /workspace && tlalink record-review \
+     --project formal/tlalink.project.json \
+     --obligation transaction-correspondence \
+     --reviewer <operator> --origin human --disposition accepted \
+     --rationale '<why approved>' \
+     --evidence ../Docs/System/FormalVerification/verification-report.md \
+     --evidence ../Docs/System/FormalVerification/spec-review-notes.md \
+     --evidence ../Docs/System/FormalVerification/correspondence-review-material.md \
+     --evidence scope.json"
+```
+
+Repeat with `--obligation pipeline-correspondence` and
+`--obligation audit-correspondence`. Then:
+
+```sh
+./build.sh TestTlaPlusAcceptance --agent   # strict acceptance must now be ACCEPTED
+```
+
+Until those three `accepted` records exist, `TestTlaPlusAcceptance` reports
+`NOT ACCEPTED (pending)` — the honest blocked state — while `TestTlaPlus`
+(normal development verification) passes via its WF015 pending-review allowance.
