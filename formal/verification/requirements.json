@@ -143,6 +143,13 @@
       "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
     },
     {
+      "id": "transaction-trace-result-failure",
+      "scenario": "transaction",
+      "stage": "transaction-trace-result-failure",
+      "expected": "passed",
+      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+    },
+    {
       "id": "pipeline-model",
       "scenario": "pipeline",
       "stage": "pipeline-model",

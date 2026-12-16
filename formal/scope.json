@@ -9,14 +9,45 @@
       "inputs": [
         "TransactionProtocol.tla"
       ],
+      "hidden_actions": [
+        {
+          "endpoint": "HandlerSucceeds",
+          "reason": "The result branch is shared between outcomes at the bound C# token (the operation declaration's completion point fires identically for every outcome), so no single observation discriminates it. The branch is soundly inferred: the recorded commit/rollback path that follows it does — CommitIssued's guard requires IsSuccess(handlerResult), RollbackIssued's requires ~IsSuccess."
+        },
+        {
+          "endpoint": "HandlerFails",
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds; the rollback path discriminates it (RollbackConfirmed is observed after it)."
+        },
+        {
+          "endpoint": "HandlerDuplicateEffect1",
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds (uniqueness-conflict outcome; no trace currently drives it)."
+        },
+        {
+          "endpoint": "HandlerThrowsConflict",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "HandlerThrowsUnavailable",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "HandlerThrowsCritical",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "RollbackIssued",
+          "reason": "The rollback statement's token text is shared with the catch branch's rollback (one statement text, two occurrences); binding it would fire in both executions and the commit-failure execution's catch rollback would land on a model state that forbids it. The observed RollbackConfirmed (the branch's post-rollback log) is the sound anchor; the issue stays inferred."
+        }
+      ],
       "required_bindings": [
         "ConduitTransaction::BeginAttempt1",
         "ConduitTransaction::TransactionCreated",
         "ConduitTransaction::HandlerRunning",
-        "ConduitTransaction::HandlerSucceeds",
+        "ConduitTransaction::HandlerCompleted",
         "ConduitTransaction::CommitIssued",
         "ConduitTransaction::CommitConfirmed",
-        "ConduitTransaction::CommitFailsBeforeCommit"
+        "ConduitTransaction::CommitFailsBeforeCommit",
+        "ConduitTransaction::RollbackConfirmed"
       ]
     },
     {
@@ -32,7 +63,27 @@
         },
         {
           "endpoint": "HandlerDone",
-          "reason": "Handler completion coincides with the result-recording moment (the operation declaration's complete point, bound as HandlerSucceeds); no separate capturable statement \u2014 hidden."
+          "reason": "Handler completion coincides with the result-recording moment (the operation declaration's complete point, bound as HandlerCompleted); no separate capturable statement \u2014 hidden."
+        },
+        {
+          "endpoint": "HandlerSucceeds",
+          "reason": "Result branch — hidden: the operation declaration's completion point is shared between outcomes, so no single C# observation discriminates the result; the unwind path (DecideTransaction's commit/rollback choice) does."
+        },
+        {
+          "endpoint": "HandlerFails",
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "HandlerThrowsConflict",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "HandlerThrowsUnavailable",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "HandlerThrowsCritical",
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
         },
         {
           "endpoint": "ExitExceptionHandling",
@@ -48,7 +99,7 @@
         "ConduitPipeline::EnterLogging",
         "ConduitPipeline::EnterTransaction",
         "ConduitPipeline::InvokeHandler",
-        "ConduitPipeline::HandlerSucceeds",
+        "ConduitPipeline::HandlerCompleted",
         "ConduitPipeline::DecideTransaction",
         "ConduitPipeline::ExitFromTransaction",
         "ConduitPipeline::ExitLogging"
@@ -60,10 +111,28 @@
       "inputs": [
         "TransactionAudit.tla"
       ],
+      "hidden_actions": [
+        {
+          "endpoint": "HandlerSucceeds",
+          "reason": "Result branch — hidden: the operation declaration's completion point is shared between outcomes, so no single C# observation discriminates the result; the recorded commit/rollback path does (StartCommit's guard requires Success, StartRollback's Failure)."
+        },
+        {
+          "endpoint": "HandlerFails",
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds."
+        },
+        {
+          "endpoint": "StartRollback",
+          "reason": "The rollback decision on the failure-Result path — not bound (its statement text is shared with the catch branch's rollback); inferred between HandlerCompleted and the record verification on failure executions."
+        },
+        {
+          "endpoint": "RollbackDone",
+          "reason": "The rollback's completion — inferred between StartRollback and the record verification on failure executions; the record's TransactionStatus=RolledBack is the observed evidence."
+        }
+      ],
       "required_bindings": [
         "ConduitAudit::BeginAttempt1",
         "ConduitAudit::FlushEntityEvents",
-        "ConduitAudit::HandlerSucceeds",
+        "ConduitAudit::HandlerCompleted",
         "ConduitAudit::StartCommit",
         "ConduitAudit::CommitConfirmed",
         "ConduitAudit::WriteOutcomeRecord"

@@ -167,6 +167,29 @@
       "arguments": [
         "commit-failure"
       ]
+    },
+    {
+      "id": "transaction-trace-result-failure",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "result-failure"
+      ]
     }
   ],
   "check_obligations": [

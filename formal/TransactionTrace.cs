@@ -25,10 +25,21 @@
 //              rethrows, the exception escapes the pipeline (the
 //              InfraExceptionsEscape routing), and the workload expects the
 //              escape. Expected: trace conforms — a valid failure execution.
+//   result-failure — unsuccessful-Result conformance: the handler performs
+//              its mutation and flush, then returns an unsuccessful Result.
+//              The unit of work's failure branch rolls back and records the
+//              outcome; the branch's post-rollback log fires — the
+//              RollbackConfirmed binding — and the failure Result propagates
+//              through the pipeline unchanged. The handler completed but did
+//              NOT succeed: the trace records HandlerCompleted (shared by
+//              every outcome) followed by the rollback path, never
+//              CommitIssued — a failing handler cannot produce a successful-
+//              path observation. Expected: trace conforms.
 //
 // Single-threaded, sequential, deterministic. args[0] is the trace file
 // (TraceRuntime.Complete); args[1] (optional) is the mode.
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Audit.Core;
 using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
@@ -87,6 +98,13 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
       _dbContext.Database.GetDbConnection().Close();
     }
 
+    if (Program.ResultFailureMode)
+    {
+      // The mutation above flushed inside the open transaction; the
+      // unsuccessful Result authorizes the rollback, which discards it.
+      return Result<string>.Invalid(new ErrorDetail("trace-failure", "The traced command failed deliberately."));
+    }
+
     return Result<string>.Success("trace");
   }
 }
@@ -130,15 +148,19 @@ internal static class Program
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
   internal static bool CommitFailureMode;
 
+  /// <summary>Set from the workload mode before the pipeline runs.</summary>
+  internal static bool ResultFailureMode;
+
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure"))
     {
-      throw new ArgumentException("Expected healthy, corrupt or commit-failure workload mode.");
+      throw new ArgumentException("Expected healthy, corrupt, commit-failure or result-failure workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
+    ResultFailureMode = mode == "result-failure";
 
     // Microsoft.Data.Sqlite resolves its native library from the app
     // directory; the generated capture project has no NuGet runtime assets,
@@ -166,6 +188,13 @@ internal static class Program
     // the commit/rollback path sets its custom fields before then).
     string auditDirectory = Path.Combine(Path.GetTempPath(), "conduit-transaction-trace");
     Directory.CreateDirectory(auditDirectory);
+
+    // Start clean: stages share the container's temp directory, and the
+    // verification below asserts on the records THIS execution wrote.
+    foreach (var stale in Directory.GetFiles(auditDirectory, "audit_*.json"))
+    {
+      File.Delete(stale);
+    }
     Configuration.Setup()
         .UseFileLogProvider(config => config
             .Directory(auditDirectory)
@@ -252,6 +281,27 @@ internal static class Program
             $"Corrupt control run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
       }
     }
+    else if (mode == "result-failure")
+    {
+      // Unsuccessful-Result mode: the handler's failure Result propagates
+      // through the pipeline; the unit of work's failure branch rolls back
+      // and records the outcome (the RollbackConfirmed binding fires at the
+      // branch's post-rollback log). The workload asserts the failure
+      // result survived the round trip — no commit, no exception escape.
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      // Distinct local name: the pipeline model's SendCommandRequest binding
+      // matches the LocalDeclarationStatement token
+      // "var result = await mediator.Send(new TestCommand());" in
+      // Program.Main, and two statements with the same text would be
+      // ambiguous (SP001).
+      var failureResult = await mediator.Send(new TestCommand());
+      if (failureResult.IsSuccess)
+      {
+        throw new InvalidOperationException(
+            "Result-failure mode: the pipeline reported success — expected the " +
+            "handler's unsuccessful Result to propagate unchanged.");
+      }
+    }
     else
     {
       // Commit-failure mode: the handler closed the connection, so the
@@ -279,6 +329,209 @@ internal static class Program
       }
     }
 
+    // The outcome record's persistence — verified against the ACTUAL file
+    // provider output after the pipeline returned (the AuditScope was
+    // disposed at the unit of work's lambda end; InsertOnEnd wrote the
+    // record then). This is the ConduitAudit::WriteOutcomeRecord binding's
+    // anchor: the recorded event fires only when the persisted record —
+    // with the mode's expected TransactionStatus — is verifiably on disk
+    // (or verifiably absent on the discard path). The stamp alone (the old
+    // binding) was metadata preparation, not persistence.
+    var auditRecordVerified = VerifyAuditOutcomeRecord(auditDirectory, ExpectedAuditStatus(mode));
+
     TraceRuntime.Complete(args[0]);
+  }
+
+  /// <summary>
+  /// The TransactionStatus the mode's DatabaseTransactionEvent must carry:
+  /// the success paths record Committed; the failure-Result path records
+  /// RolledBack; the commit-failure path's catch branch intends to discard
+  /// the record — but its rollback throws first on the closed connection
+  /// (verified: Microsoft.Data.Sqlite rollback on a closed connection raises
+  /// InvalidOperationException), so Discard is never reached and the record
+  /// is persisted WITHOUT a TransactionStatus — expected status null means
+  /// "present, status absent".
+  /// </summary>
+  internal static string? ExpectedAuditStatus(string mode) => mode switch
+  {
+    "healthy" or "corrupt" => "Committed",
+    "result-failure" => "RolledBack",
+    "commit-failure" => null,
+    _ => throw new ArgumentException($"Unknown workload mode '{mode}'.", nameof(mode)),
+  };
+
+  /// <summary>
+  /// Verifies the persisted DatabaseTransactionEvent record against the
+  /// expected TransactionStatus. Reads every audit_*.json the file provider
+  /// wrote (one event per file), finds the DatabaseTransactionEvent record
+  /// (case-insensitive key matching — the serializer's naming policy is the
+  /// provider's, not ours), and asserts:
+  ///   - expected status null: exactly one record exists and carries no
+  ///     TransactionStatus (the commit-failure mode's failed-cleanup path);
+  ///   - otherwise: exactly one such record exists and its TransactionStatus
+  ///     field equals the expected status.
+  /// Returns a short summary for the trace evidence. Throws on any mismatch
+  /// — the workload fails, and the trace stage with it.
+  /// </summary>
+  internal static string VerifyAuditOutcomeRecord(string auditDirectory, string? expectedStatus)
+  {
+    var files = Directory.GetFiles(auditDirectory, "audit_*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
+    List<JsonElement> transactionRecords = [];
+    int eventFileCount = 0;
+    foreach (var file in files)
+    {
+      using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file));
+      if (!TryFindAuditEvent(doc.RootElement, out JsonElement auditEvent))
+      {
+        continue;
+      }
+
+      eventFileCount++;
+      string? eventType = FindStringProperty(auditEvent, "EventType");
+      if (string.Equals(eventType, "DatabaseTransactionEvent", StringComparison.Ordinal))
+      {
+        transactionRecords.Add(auditEvent.Clone());
+      }
+    }
+
+    if (expectedStatus is null)
+    {
+      // The commit-failure mode: the catch branch's rollback threw on the
+      // closed connection before Discard could run, so the record IS
+      // persisted — without the TransactionStatus stamp (the stamping
+      // statements sit after the failed rollback). Assert exactly that:
+      // one record, no TransactionStatus. (A cleanly-discarded record —
+      // exception path with a successful rollback — is not exercised by
+      // this workload; the closed-connection fixture makes the cleanup
+      // fail first.)
+      if (transactionRecords.Count != 1)
+      {
+        throw new InvalidOperationException(
+            $"Expected one DatabaseTransactionEvent record without TransactionStatus " +
+            $"(cleanup failed before Discard), found {transactionRecords.Count} " +
+            $"among {eventFileCount} audit events.");
+      }
+
+      string? unexpectedStatus = FindCustomField(transactionRecords[0], "TransactionStatus");
+      if (unexpectedStatus is not null)
+      {
+        throw new InvalidOperationException(
+            $"Expected the record to carry NO TransactionStatus (the catch branch's " +
+            $"cleanup failed before stamping), found '{unexpectedStatus}'.");
+      }
+
+      return "audit record verified: present without TransactionStatus (cleanup failed before Discard)";
+    }
+
+    if (transactionRecords.Count != 1)
+    {
+      throw new InvalidOperationException(
+          $"Expected exactly one DatabaseTransactionEvent record, found {transactionRecords.Count} " +
+          $"among {eventFileCount} audit events.");
+    }
+
+    JsonElement record = transactionRecords[0];
+    string? actualStatus = FindCustomField(record, "TransactionStatus");
+    if (!string.Equals(actualStatus, expectedStatus, StringComparison.Ordinal))
+    {
+      throw new InvalidOperationException(
+          $"Persisted DatabaseTransactionEvent carries TransactionStatus='{actualStatus ?? "<missing>"}', " +
+          $"expected '{expectedStatus}'.");
+    }
+
+    return $"audit record verified: TransactionStatus={expectedStatus} ({eventFileCount} event(s) total)";
+  }
+
+  /// <summary>Finds the audit event object inside a file's JSON root (the
+  /// provider serializes the event, possibly wrapped — walk to the object
+  /// carrying an EventType-like property).</summary>
+  private static bool TryFindAuditEvent(JsonElement root, out JsonElement auditEvent)
+  {
+    if (root.ValueKind == JsonValueKind.Object &&
+        (FindStringProperty(root, "EventType") is not null || FindStringProperty(root, "eventType") is not null))
+    {
+      auditEvent = root;
+      return true;
+    }
+
+    foreach (var property in root.EnumerateObject())
+    {
+      if (property.Value.ValueKind == JsonValueKind.Object && TryFindAuditEvent(property.Value, out auditEvent))
+      {
+        return true;
+      }
+
+      if (property.Value.ValueKind == JsonValueKind.Array)
+      {
+        foreach (var item in property.Value.EnumerateArray())
+        {
+          if (item.ValueKind == JsonValueKind.Object && TryFindAuditEvent(item, out auditEvent))
+          {
+            return true;
+          }
+        }
+      }
+    }
+
+    auditEvent = default;
+    return false;
+  }
+
+  private static string? FindStringProperty(JsonElement element, string name)
+  {
+    foreach (var property in element.EnumerateObject())
+    {
+      if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase) &&
+          property.Value.ValueKind == JsonValueKind.String)
+      {
+        return property.Value.GetString();
+      }
+    }
+
+    return null;
+  }
+
+  /// <summary>
+  /// Reads a custom field from a serialized audit event. Audit.NET's file
+  /// provider (System.Text.Json adapter, verified with a scratch probe on
+  /// 31.3.1) FLATTENS the scope's custom fields to the event's top level —
+  /// {"EventType":…,"TransactionStatus":"Committed",…} — with no CustomFields
+  /// wrapper. The wrapper form is kept as a fallback for other providers and
+  /// serializers.
+  /// </summary>
+  private static string? FindCustomField(JsonElement auditEvent, string field)
+  {
+    // Top-level form (the file provider's actual output).
+    foreach (var property in auditEvent.EnumerateObject())
+    {
+      if (string.Equals(property.Name, field, StringComparison.OrdinalIgnoreCase))
+      {
+        return property.Value.ValueKind == JsonValueKind.String
+            ? property.Value.GetString()
+            : property.Value.ToString();
+      }
+    }
+
+    // Wrapped form (CustomFields dictionary), if a serializer keeps it.
+    foreach (var property in auditEvent.EnumerateObject())
+    {
+      if (!string.Equals(property.Name, "CustomFields", StringComparison.OrdinalIgnoreCase) ||
+          property.Value.ValueKind != JsonValueKind.Object)
+      {
+        continue;
+      }
+
+      foreach (var customField in property.Value.EnumerateObject())
+      {
+        if (string.Equals(customField.Name, field, StringComparison.OrdinalIgnoreCase))
+        {
+          return customField.Value.ValueKind == JsonValueKind.String
+              ? customField.Value.GetString()
+              : customField.Value.ToString();
+        }
+      }
+    }
+
+    return null;
   }
 }

@@ -53,8 +53,12 @@
    ReorderEntryOrder        TRUE = ExceptionHandling registered before
                             Transaction (the entry order differs;
                             PipelineOrdering must catch it).
-   SkipLogging              TRUE = Logging not entered (presence violation;
-                            RequiredBehaviorsCannotBeBypassed must catch it).
+   SkipLogging              TRUE = Logging not entered (presence violation —
+                            RequiredBehaviorsCannotBeBypassed and
+                            PipelineOrdering both violated in the mutant's
+                            state space; the pinned control names the FIRST
+                            reported diagnostic, PipelineOrdering — see the
+                            property inventory's control notes).
    QueryOpensTransaction    TRUE = queries open a command transaction
                             (QueryDoesNotOpenOwnedTransaction must catch it).
    QueryHandlerWrites       TRUE = query handlers write durable effects —
@@ -110,7 +114,23 @@
             PipelineControlOrder.cfg           ReorderEntryOrder TRUE
                                                -> PipelineOrdering
             PipelineControlSkip.cfg            SkipLogging TRUE
-                                               -> RequiredBehaviorsCannotBeBypassed
+                                               -> PipelineOrdering — the
+                                               FIRST reported diagnostic
+                                               (shortest counterexample:
+                                               entered ⟨Tracing, Transaction,
+                                               …⟩ violates PipelineOrdering
+                                               before Handler is entered, so
+                                               RBCB's antecedent is still
+                                               false there). RBCB is violated
+                                               in the deeper state space
+                                               (Handler entered, Logging
+                                               bypassed) but is never
+                                               reported — TLC reports the
+                                               shortest counterexample, not
+                                               the list order — so the pin
+                                               names the diagnostic actually
+                                               reported (the audit-controls
+                                               pattern).
             PipelineControlQueryTx.cfg         QueryOpensTransaction TRUE
                                                -> QueryDoesNotOpenOwnedTransaction
             PipelineControlQueryWrite.cfg      QueryHandlerWrites TRUE
@@ -228,6 +248,7 @@ EnterLogging ==
 (* @link {"bind":[{"id":"ConduitPipeline::EnterTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::EnterTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 EnterTransaction ==
     /\ pos = "Logging" \/ (SkipLogging /\ pos = "Tracing")
+       \/ (ReorderEntryOrder /\ pos = "ExceptionHandling")
     /\ pos' = "Transaction"
     /\ entered' = Append(entered, "Transaction")
     /\ txOpened' = IF reqKind = "Query" THEN QueryOpensTransaction ELSE TRUE
@@ -264,7 +285,22 @@ HandlerReturnsResult(res) ==
                    escaped, infraFailed, handlerException, txOpened,
                    txOutcome, responseSent, queryWrites>>
 
-(* @link {"bind":[{"id":"ConduitPipeline::HandlerSucceeds","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::HandlerSucceeds","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","reason":"The operation's completion is the result-recording moment \u2014 the same token the transaction target binds as HandlerSucceeds."}]} *)
+(* @link {"bind":[{"id":"ConduitPipeline::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitPipeline::HandlerCompleted","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"complete","classification":"transition","reason":"The operation declaration's completion \u2014 shared by every outcome; the hidden result branch and the unwind path discriminate the result (same split as the transaction target's HandlerCompleted)."}]} *)
+(* The operation declaration completes — on EVERY outcome. The bound token
+   is shared between outcomes, so it is evidence of completion, not of
+   success; the result branch below is hidden (scope.json) and the
+   recorded unwind path discriminates the result — DecideTransaction's
+   commit/rollback choice consumes the recorded result. The same split as
+   the transaction target's HandlerCompleted. *)
+HandlerCompleted ==
+    /\ pos = "Handler"
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException,
+                   txOpened, txOutcome, responseSent, queryWrites>>
+
+(* The result branch — hidden: HandlerSucceeds / HandlerFails /
+   HandlerThrows* record the handler's Result. No single C# observation
+   discriminates them at the shared completion token. *)
 HandlerSucceeds == HandlerReturnsResult("Success")
 HandlerFails == HandlerReturnsResult("Failure")
 
@@ -444,6 +480,7 @@ SendEscapeResponse ==
 Next ==
     SendCommandRequest \/ SendQueryRequest
     \/ EnterLogging \/ EnterTransaction \/ EnterExceptionHandling \/ InvokeHandler
+    \/ HandlerCompleted
     \/ HandlerSucceeds \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
     \/ QueryHandlerWrite

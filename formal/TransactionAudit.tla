@@ -144,7 +144,12 @@ VARIABLES
     attemptNo,            \* 0 = no attempt; 1..MaxAttempts the current attempt
     phase,                \* "Idle"|"Handler"|"Committing"|"RollingBack"|"Recording"|"Settled"|"Died"
     handlerResult,        \* "Pending"|"Success"|"Failure"
-    dbOutcome,            \* "None"|"Committed"|"RolledBack"|"Ambiguous" (the actual database state)
+    dbOutcome,            \* "None"|"Committed"|"RolledBack"|"Ambiguous" — the
+                         \* attempt's KNOWN outcome; "Ambiguous" = the database
+                         \* did commit but the acknowledgment was lost (the
+                         \* actual state is known only to the database). Same
+                         \* epistemic phrasing as TransactionProtocol's
+                         \* dbOutcome; the reader's verdict is separate (verdict).
     entityEventCount,     \* entity audit events flushed for the current attempt
     entityEventsUntagged, \* the current attempt's entity events carry no attempt identity
     correlationOk,        \* the current attempt's records carry the correlation id
@@ -172,6 +177,11 @@ Init ==
     /\ dbOutcome = "None"
     /\ entityEventCount = 0
     /\ entityEventsUntagged = FALSE
+    (* Deliberate deviation from the house "pin booleans FALSE" rule:
+       correlation has not been dropped yet at Init — TRUE expresses
+       "correlation intact" and is re-pinned by the exiting actions
+       (BeginAttempt1/RetryAttempt/TransactionCreated) before any
+       invariant's antecedent can observe it. Verified safe either way. *)
     /\ correlationOk = TRUE
     /\ outcomeStatus = "None"
     /\ outcomeRecordCount = 0
@@ -201,9 +211,15 @@ BeginAttempt1 ==
     /\ verdict' = "None"
     /\ processDied' = FALSE
 
+(* The strategy retries only an attempt that ended through the exception
+   path (UnitOfWork.cs's strategy lambda: a normal commit/rollback return
+   ends the attempt; only an exception escapes the lambda for the strategy
+   to retry). The same guard the transaction model's RetryAttempt carries
+   via committedOutcome = "None". *)
 RetryAttempt(n) ==
     /\ RetryEnabled
     /\ phase = "Settled"
+    /\ exceptionPath
     /\ attemptNo = n
     /\ n < MaxAttempts
     /\ attemptNo' = n + 1
@@ -248,7 +264,21 @@ HandlerReturns(res) ==
                    outcomeRecordCount, outcomeRecordMissing, exceptionPath,
                    verdict, processDied>>
 
-(* @link {"bind":[{"id":"ConduitAudit::HandlerSucceeds","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::HandlerSucceeds","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"The operation's completion is the result-recording moment \u2014 the same token the transaction target binds as HandlerSucceeds."}]} *)
+(* The operation declaration completes — on EVERY outcome (the bound token
+   is shared between outcomes): evidence of completion, not of success.
+   The result branch (HandlerSucceeds / HandlerFails) is hidden; the
+   recorded commit/rollback path discriminates the result. The same split
+   as the transaction and pipeline targets' HandlerCompleted. *)
+(* @link {"bind":[{"id":"ConduitAudit::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitAudit::HandlerCompleted","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"The operation declaration's completion \u2014 shared by every outcome; the hidden result branch and the commit/rollback path discriminate the result."}]} *)
+HandlerCompleted ==
+    /\ phase = "Handler"
+    /\ UNCHANGED <<attemptNo, phase, handlerResult, dbOutcome, entityEventCount,
+                   entityEventsUntagged, correlationOk, outcomeStatus,
+                   outcomeRecordCount, outcomeRecordMissing, exceptionPath,
+                   verdict, processDied>>
+
+(* The result branch — hidden: no single C# observation discriminates the
+   result at the shared completion token. *)
 HandlerSucceeds == HandlerReturns("Success")
 HandlerFails == HandlerReturns("Failure")
 
@@ -339,7 +369,16 @@ RecordedStatus ==
     ELSE IF AuditFalseRollback /\ dbOutcome = "Committed" THEN "RolledBack"
     ELSE dbOutcome
 
-(* @link {"bind":[{"id":"ConduitAudit::WriteOutcomeRecord","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"scope.SetCustomField(\"TransactionStatus\", \"Committed\");"}}],"capture":[{"binding":"ConduitAudit::WriteOutcomeRecord","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"The record is stamped here; InsertOnEnd persists it at scope disposal \u2014 the stamp is the bindable approximation of the record write."}]} *)
+(* The outcome record's persistence — observed, not approximated. The old
+   binding stamped the record at the SetCustomField moment (metadata
+   preparation inside the transaction); persistence happens at scope
+   disposal (InsertOnEnd). The binding now anchors at the workload's
+   post-execution verification of the ACTUAL persisted record (the file
+   provider's output, read back after the pipeline returns): the event
+   fires only when the record — with the mode's expected TransactionStatus
+   — is verifiably on disk. A stamp without persistence no longer passes
+   as a written record. *)
+(* @link {"bind":[{"id":"ConduitAudit::WriteOutcomeRecord","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"var auditRecordVerified = VerifyAuditOutcomeRecord(auditDirectory, ExpectedAuditStatus(mode));"}}],"capture":[{"binding":"ConduitAudit::WriteOutcomeRecord","actor":"\"audit\"","operation":"\"audit\"","point":"complete","classification":"transition","reason":"Post-execution verification of the persisted outcome record (the file provider's JSON, read back after scope disposal); the statement completes only when the persisted record matches the mode's expected status (or is verifiably absent on the discard path)."}]} *)
 WriteOutcomeRecord ==
     /\ phase = "Recording"
     /\ (~(dbOutcome = "Ambiguous") \/ AuditFalseCommit)
@@ -412,6 +451,7 @@ Next ==
     BeginAttempt1
     \/ \E n \in 1..MaxAttempts : RetryAttempt(n)
     \/ \E c \in 1..2 : FlushEntityEvents(c)
+    \/ HandlerCompleted
     \/ HandlerSucceeds \/ HandlerFails
     \/ StartCommit \/ StartRollback
     \/ CommitConfirmed \/ CommitAmbiguous \/ CommitFails
@@ -441,7 +481,12 @@ Liveness ==
     Spec
     /\ WF_vars(AuditProgress)   \* A1
     /\ WF_vars(FlushAction)     \* every attempt's handler flushes (PV014:
-                                \* command handlers call >=1 repository mutation)
+                                \* command handlers call >=1 repository
+                                \* mutation). NOTE: FlushAction ⊆
+                                \* AuditProgress, so this WF is subsumed by
+                                \* A1 — declared separately only so the
+                                \* PV014 flush guarantee reads as its own
+                                \* assumption line, not an A1 corollary.
 
 (* -----------------------------------------------------------------------
    SAFETY.
