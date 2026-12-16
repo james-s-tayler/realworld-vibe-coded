@@ -1,4 +1,4 @@
------------------------------ MODULE TransactionProtocol -----------------------------
+﻿----------------------------- MODULE TransactionProtocol -----------------------------
 (***
  Conduit transaction lifecycle — formal model of the core request execution
  framework: Server.SharedKernel/MediatR/TransactionBehavior.cs,
@@ -26,15 +26,21 @@
       UnitOfWork.ExecuteInTransactionAsync; the commit/rollback decision is
       `result.IsSuccess` (Status \in {Ok, Created, NoContent}).
    2. UnitOfWork's strategy lambda: BeginTransactionAsync, then AuditScope
-      creation, then try { operation; success -> CommitAsync + audit
-      fields; failure Result -> RollbackAsync + audit fields } catch {
-      bounded-token RollbackAsync (cleanup confirmed -> audit field
-      "RolledBack"; cleanup itself failed -> no classification, the
-      outcome is honestly uncertain) + the Exception field + the record
-      PERSISTS (D-E — no discard) + rethrow of the ORIGINAL exception (a
-      failed cleanup never masks it, D-X). The await-using disposals
-      (transaction, then audit scope) run at lambda end — outside the
-      try/catch.
+      creation, then try { operation; success -> CommitAsync (through the
+      CommitOwnedTransactionAsync seam — round-6 §2; the commit captures
+      bind to THAT statement) + audit fields; failure Result ->
+      RollbackAsync + audit fields } catch { bounded-token RollbackAsync +
+      the Exception field + the record PERSISTS (D-E — no discard) +
+      rethrow of the ORIGINAL exception (a failed cleanup never masks it,
+      D-X). Round-6 §2 — the exception path's classification: a
+      PRE-COMMIT failure with a confirmed cleanup establishes RolledBack
+      (the transaction was open; the rollback settled it); a failure AFTER
+      the commit was ISSUED keeps the classification ABSENT and records
+      the CommitIssued fact — the cleanup's outcome does not establish the
+      commit's outcome (the provider's rollback-after-commit can silently
+      no-op on a completed transaction: SA1 Q1's three outcomes). The
+      await-using disposals (transaction, then audit scope) run at lambda
+      end — outside the try/catch.
    3. ExceptionHandlingBehavior is registered INSIDE TransactionBehavior
       (MediatRConfigs order: Tracing, Logging, Transaction,
       ExceptionHandling, handler; MediatR reverses DI order so first-
@@ -61,13 +67,16 @@
       database (UniqueConstraintOnEffect1). Effect 2 duplicates harmlessly.
    6. The audit DatabaseTransactionEvent is written on the commit path
       (TransactionStatus=Committed), on the failure-Result path
-      (RolledBack) and — since round 4 (D-E) — on the exception path too
-      (RolledBack when the bounded-token cleanup confirms; an unclassified
-      record plus the Exception field when the cleanup itself fails). The
-      pre-round-4 implementation DISCARDED the exception-path record; the
-      auditDiscarded variable retains that historical fact (constant
-      FALSE). Audit scope lifecycle independence is Milestone C's subject
-      (TransactionAudit.tla).
+      (RolledBack) and — since round 4 (D-E) — on the exception path too.
+      Round-6 §2 — the exception path's classification: pre-commit failure
+      + confirmed cleanup -> RolledBack; commit-issued failure -> NO
+      classification plus the CommitIssued fact (the cleanup cannot
+      establish the commit's outcome); cleanup itself failed -> no
+      classification. Every exception-path record carries the Exception
+      field. The pre-round-4 implementation DISCARDED the exception-path
+      record; the auditDiscarded variable retains that historical fact
+      (constant FALSE). Audit scope lifecycle independence is Milestone
+      C's subject (TransactionAudit.tla).
    7. Rollback (cleanup) runs on an INDEPENDENT, bounded cancellation
       token (D-X) — a cancelled request token no longer abandons or masks
       the cleanup; CancelAbandonsCleanup models the abandoned-cleanup
@@ -96,9 +105,14 @@
    * After CommitAckLost the pre-round-4 implementation's catch ran
      RollbackAsync on an already-completed transaction, which threw and
      masked the original exception; the corrected implementation records
-     the honest outcome (the cleanup failure leaves the record
-     unclassified and rethrows the original). The model records the
-     honest outcome (Ambiguous) instead of the exception-masking dance.
+     the honest outcome and rethrows the original. Round-6 §2 refined the
+     classification rule: the rollback-after-commit has three provider
+     outcomes (real wire rollback / silent no-op on the completed
+     transaction / throw — SA1 Q1), so a confirmed cleanup does NOT
+     establish "the commit did not land": any failure after the commit was
+     issued leaves the record unclassified (with the CommitIssued fact),
+     whatever the cleanup did. The model records the honest outcome
+     (Ambiguous) instead of the exception-masking dance.
    * Which exception escapes (and thus which HTTP provenance the client
      sees) is Milestone B's subject (RequestPipeline.tla).
 
@@ -558,7 +572,7 @@ HandlerThrowsCanceled ==
    The commit path: decision (CommitIssued) vs observation
    (CommitConfirmed) — the acknowledgement may be lost between them.
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitTransaction::CommitIssued","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitIssued","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitIssued","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitIssued","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 CommitIssued ==
     /\ txState = "Deciding"
     /\ (CommitRequiresSuccess => IsSuccess(handlerResult))
@@ -572,7 +586,7 @@ CommitIssued ==
 (* The database durably committed; the acknowledgement arrives. The
    attempt's outcome is recorded committed; the audit scope carries
    TransactionStatus=Committed (written at disposal — Milestone C). *)
-(* @link {"bind":[{"id":"ConduitTransaction::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
 CommitConfirmed ==
     /\ txState = "Committing"
     /\ dbOutcome' = "Committed"
@@ -599,8 +613,12 @@ PrematureSuccessSettle ==
 
 (* The environment's ambiguous commit: the database durably committed but
    the acknowledgement was lost (CommitAsync threw or timed out). The
-   implementation's catch runs: rollback on the completed transaction
-   throws and masks the original; the audit scope is discarded. The
+   implementation's catch runs its rollback on the completed transaction —
+   three provider outcomes (SA1 Q1): a real wire rollback, a SILENT NO-OP
+   on the completed transaction, or a throw on the dead-connection zombie
+   probe. The caller cannot tell the first two apart, so round-6 §2: the
+   record claims NO classification whatever the cleanup did (it persists —
+   D-E — carrying the CommitIssued fact and the Exception field). The
    durable effects landed; the attempt's known outcome is Ambiguous and
    the command has NOT settled — nothing confirmed. (The mutant
    MisreportAmbiguousAsRolledBack records the ambiguity as rolled back —
@@ -619,9 +637,13 @@ CommitAckLost ==
                    observedOutcome>>
 
 (* The commit failed before the database committed (a pre-commit failure,
-   not an ambiguity): the catch's rollback succeeds; the attempt is
-   recorded rolled back; the audit scope was discarded. *)
-(* @link {"bind":[{"id":"ConduitTransaction::CommitFailsBeforeCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFailsBeforeCommit","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
+   not an ambiguity): the database fact is rolled back. Round-6 §2: the
+   record claims NO classification — from the caller's side a confirmed
+   cleanup cannot distinguish "the commit definitely did not land" from
+   CommitAckLost's silent-no-op world, so the settled outcome stays the
+   database fact while the record preserves the uncertainty (the record
+   persists — D-E — with the CommitIssued fact and the Exception field). *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitFailsBeforeCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFailsBeforeCommit","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
 CommitFailsBeforeCommit ==
     /\ txState = "Committing"
     /\ dbOutcome' = "RolledBack"
