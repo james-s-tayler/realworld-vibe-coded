@@ -88,4 +88,13 @@
   <data name="AtLeastOneRoleRequired" xml:space="preserve">
     <value>At least one role is required.</value>
   </data>
+  <data name="FrameworkMarkerRequired" xml:space="preserve">
+    <value>is required</value>
+  </data>
+  <data name="FrameworkMarkerTooLong" xml:space="preserve">
+    <value>must be at most 50 characters</value>
+  </data>
+  <data name="FrameworkVerificationFailed" xml:space="preserve">
+    <value>the command failed after flushing its mutation</value>
+  </data>
 </root>
