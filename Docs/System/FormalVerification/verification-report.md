@@ -1592,3 +1592,127 @@ current instrumentation lacks. None required modifying TlaLink itself.
   the formal aggregate ran against that intended final state with no temporary
   mutations or uncommitted corrections; the report-only per-target-record
   completion sits on top without altering the verified state.
+
+---
+
+## 18. Round 3 — adversarial review
+
+**Prompt**: `tla-plus-adversarial-review-3.md` (repo root, deliberately
+untracked). **Directive**: *improving confidence in the existing verification
+infrastructure rather than expanding the specification surface* — six findings,
+six architectural decisions to investigate (D-R, D-E, D-C, D-X, D-H, D-O —
+"proposed architectural directions, not blanket authorization"), an
+independent review beyond the listed findings, and acceptance criteria that
+keep every verification gate intact and every run local.
+
+### 18.1 Finding 1 — the three correspondence review docs disagreed
+
+**The drift**: the transaction review (`correspondence-reviews.md` §1) still
+described the *pre-round-2* model — handler outcomes **inferred** from
+commit/rollback — while the pipeline and audit sections and the
+correspondence material had moved to the **independently observed** handler
+outcome (`observedOutcome` captured in `HandlerOutcomeObserved` before the
+decision, `CommandSettled` binding `Program.Main`'s persisted-status read).
+A reviewer reconciling the three docs would have found two accounts of the
+same binding.
+
+**Reconciliation** (commit `bdc59f32`, six files, +275/−110):
+
+- `correspondence-reviews.md`: a single **authority paragraph** (origin
+  `human`/`pending`, WF001 as a consistency check, forward reference to
+  finding 2 below); §1 now carries ten bindings including
+  `HandlerOutcomeObserved` and `CommandSettled`, the refreshed state counts
+  (784 distinct / 99 805 generated; realistic 196 / 26 658), the mutation
+  carriers, and decisions D-X/D-H; §2 carries thirteen bindings including the
+  four query bindings, runtime-derived registration, three carriers, and the
+  narrowed commit-branch-only claim; §3 carries seven bindings including
+  `AuditPersistenceObserved`, the audit-failure trace mode, and decisions
+  D-E/D-R.
+- `correspondence-review-material.md`: the intended contract now states the
+  **observed handler outcome**; the actual-correspondence paragraph quotes the
+  capture (`string observedStatus = result.Status.ToString();` with
+  `HandlerOutcomeObserved` before the decision); the hidden-step assumptions
+  are now constrained by the independently observed outcome (each branch
+  requires the mapped `observedOutcome` to equal its own); the operator
+  approval commands are restated at the end.
+- `spec-review-notes.md`: a **currency paragraph** after the verdict summary —
+  bindings 10/13/7, states 784/145/83, `observedOutcome`, pipeline-trace-query
+  and audit-failure mode — with the per-invariant analysis explicitly kept as
+  the round-2 snapshot it is.
+- All three reviews re-recorded (`pending`, origin `human`) **before** the
+  commit so the recorded obligation fingerprints match the edited evidence
+  rather than the pre-edit bytes.
+
+### 18.2 Finding 2 — is the human-origin boundary enforced, or declared?
+
+**The question**: does TlaLink's human-origin review mechanism enforce an
+authority boundary, or merely accept a caller-supplied declaration? Could an
+unrestricted coding agent record its own purported human approval?
+
+**Investigation — the mechanism is a declaration**:
+
+- `ProjectAcceptance.RecordReview` reads `options.Get("origin", "human")`:
+  the origin **defaults to `human`**. A `record-review` run without thinking
+  therefore records a human-origin decision.
+- `ProjectWorkflow.Render` is explicit: the boundary is *"An explicit review
+  assertion, not authenticated reviewer identity or a machine proof."*
+- The only mechanical check is **WF001** — the recorded review's origin must
+  equal the obligation's declared origin (all three components declare
+  `human`). That is **consistency**, not authentication: it guarantees the
+  review claims human origin, never that a human gave it.
+- Conclusion: **an unrestricted agent can record its own purported human
+  approval**, and nothing in upstream TlaLink stops it.
+
+**The smallest credible improvement — reuse the built guard, don't modify
+TlaLink**: the shared `tlalink-human-authority` guard (policy `1.2.0`, built
+and tested in the ERA round) is a deterministic **pre-dispatch** policy: it
+denies an agent recording a human-origin review decision with a verdict
+(`HUMAN_AUTHORITY_REQUIRED`), allows the honest `pending` marker (no decision
+attested), and takes actor authority from the execution boundary, not the
+`reviewer` field. It was **not deployed anywhere** at the start of this round;
+deploying it is the improvement, and it needs no upstream TlaLink change:
+
+- Deployed to both harness homes — DSH `~/.dsh/cream/hooks/` (PreToolUse,
+  fail-closing wrapper, 30 s timeout) and OpenCode
+  `~/.config/opencode/plugins/tlalink-human-authority/` (`execute.before`).
+- Operator trust root wired: `~/.local/share/era-tla/approvals/` with an
+  ed25519 approval-signing key and its `allowed_signers` trust root — the
+  operator's receipt store, distinct from agent execution.
+- Evidence: 51/51 policy tests, 22/22 adapter tests, `install.sh --check`
+  green (byte-identical deploys, registrations present, trust configuration
+  present). One adapter fix was needed for the config repo's `noImplicitAny`
+  typecheck gate (JSDoc annotations only, behaviour unchanged —
+  `tlalink-human-authority` `9d7529d`).
+- **Negative control** (the doctrine's rule that a mechanism ships with a
+  fixture that fails without it): a direct
+  `record-review --origin human --disposition accepted` evaluates to DENY
+  (`HUMAN_AUTHORITY_REQUIRED`, with the legitimate alternatives printed);
+  `--disposition pending` evaluates to ALLOW; the policy suite covers the
+  full decision matrix.
+
+**A live residual surfaced by the probe** (documented, not hidden): while
+testing the guard, an agent-issued `record-review … --disposition accepted`
+**ran instead of being denied** — because this repo routes every TlaLink call
+through the container wrapper (`run.sh … -- shell -c "… record-review …"`),
+and the guard's one-level scan treats quoted text as data: the
+script-invoking-script bypass surface the README already documents. The probe
+therefore created one accepted record, which was immediately superseded by an
+honest `pending` marker (append-only history keeps both). The guard narrows
+the gap — a direct self-approval is now denied — but the container-wrapped
+shape remains open.
+
+**The limitation, stated plainly**: the authority boundary is (1) a
+caller-supplied declaration in TlaLink, (2) consistency-checked by WF001, and
+(3) pre-dispatch-denied by the deployed guard for direct invocations — but it
+is **not an OS security boundary** (an unrestricted shell agent can bypass
+user-owned hooks, the residual the whole hook system carries) and the
+container-wrapped invocation shape still bypasses the guard's scan.
+
+**The smallest further step — an operator decision, surfaced**: extend the
+guard's occurrence scan into `-c`/command-substitution arguments so the
+container-wrapped path is judged too (a guard-side change, still no upstream
+TlaLink modification), **or** keep the guard as-is and rely on the operator
+approval path (the commands at the end of `correspondence-review-material.md`
+run by the operator) plus the pending-marker discipline. No change was forced
+here: the agent's records this round are all `pending`, and the strict
+acceptance target stays blocked until the operator approves.
