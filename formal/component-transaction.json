@@ -226,7 +226,9 @@
         "TransactionTrace.cs",
         "TransactionProtocol.tla",
         "Transaction.cfg",
-        "scope.json"
+        "scope.json",
+        "../App/Server/src/Server.SharedKernel/Result/Result.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs"
       ],
       "origin": "human"
     }

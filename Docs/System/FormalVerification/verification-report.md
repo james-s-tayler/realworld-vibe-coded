@@ -1284,3 +1284,90 @@ the exact `record-review` commands. The operator records genuine approval with
 `--origin human --disposition accepted`; only then does `TestTlaPlusAcceptance`
 reach `ACCEPTED`. Until then strict acceptance is reported blocked, and the
 development path remains useful.
+
+## 16. Local enforcement and cache invalidation (phase 9)
+
+Phase 9 validates that the local enforcement actually invalidates and reruns
+the appropriate verification, and that what is verified corresponds to what is
+committed. The enforcement is the derived surface in `.husky/pre-commit` plus
+the TlaLink review-staleness mechanism; neither is a security boundary (see
+16.5).
+
+### 16.1 The derived invalidation surface
+
+The pre-commit surface is **derived from the machine-readable project
+configuration**, not a hand-maintained list: every stage source/model, config,
+scope, obligation input declared by `formal/component-*.json`, plus `formal/`,
+the requirements, the recorded reviews, the verification engine and the hook
+itself. The list cannot drift from the components' own declarations. Phase 9
+closed the three categories that were previously reachable only indirectly:
+
+| Category | Bound by | Previously |
+|---|---|---|
+| Bound production source files | stage sources (Transaction/Logging/ExceptionHandling behaviors) | covered |
+| **Production MediatR registration** | `MediatrConfigs.cs` → pipeline obligation input | **added** |
+| Transaction and persistence code | `UnitOfWork.cs` | covered |
+| **Result semantics** | `Result.cs`, `ResultStatus.cs` → all three obligations | **added** |
+| **Audit infrastructure** | `AuditConfiguration.cs` → audit obligation input | **added** |
+| Formal specifications | `.tla` models | covered |
+| Correspondence bindings | `scope.json` | covered |
+| Verification workloads | `TransactionTrace.cs`, `ImplicitUsings.cs` | covered |
+| Hidden-step configuration | `scope.json` `hidden_actions` | covered |
+| Review obligations | component `obligations` | covered |
+| Verification requirements | `requirements.json` | covered |
+| Dependency / toolchain config | `tlalink.project.json`, `Build.TlaPlus.cs`, `TlaPlusVerification.cs` | covered |
+
+A change to any bound file is a surface hit, so `TestTlaPlus` reruns; because
+the derived registration reads `MediatrConfigs` at runtime and the generated
+project references the freshly built server DLLs, the rerun observes the new
+registration — the phase-6 reorder mutation is now caught by the gate, not only
+by a manual run.
+
+### 16.2 Staged content corresponds to committed content
+
+`TestTlaPlus` verifies the **working tree** while the commit records the
+**index**. A surface file whose index and worktree versions differ would be
+verified as something other than what is committed. The gate requires an
+explicit choice instead of guessing: a partially-staged surface file fails the
+hook with the offending paths, and the author must `git add` the complete
+version (or stash the difference) before committing. This was demonstrated
+live — staging `component-transaction.json` and then editing it further leaves
+it partially staged, and the gate reports exactly that file. The hook therefore
+cannot verify corrected unstaged code while permitting defective staged code.
+
+### 16.3 Review invalidation
+
+Two independent invalidation channels, both exercised this round:
+
+- **Obligation change.** The review pins `obligation_sha256`. Promoting an
+  obligation to `human` (or adding an input) changes the obligation hash and
+  every review for it goes `accepted → stale` until re-recorded.
+- **Input change.** The review fingerprints the obligation inputs and its
+  evidence; editing any fingerprinted byte (including a CRLF normalisation)
+  stales the review. The WF015 staleness loop — edit, re-record, re-stage,
+  re-commit — ran for every surface change in phases 7 and 8.
+
+### 16.4 Performance
+
+The pre-commit hook runs the lint targets selected by the staged paths plus
+`TestTlaPlus` (the full formal aggregate over smoke/transaction/pipeline/audit)
+when the surface is touched, and warns past a 300s budget rather than skipping.
+The full formal aggregate currently completes in roughly three minutes — over
+the ~60s target — and was **not** brought under target by weakening the
+verification or by an invalid cache: the models, negative controls and trace
+stages are unchanged. Faster development feedback uses the single-scenario knob
+(`TLALINK_SCENARIO` / the `TlaScenario` parameter) to run one scenario, and the
+strict `TestTlaPlusAcceptance` gate is the promotion checkpoint run deliberately
+rather than on every intermediate commit. Reaching ~60s for the whole aggregate
+on every commit would require bounding the models or dropping scenarios, which
+the soundness constraint rules out.
+
+### 16.5 Hooks are not a security boundary
+
+The pre-commit hook can be bypassed (`git commit --no-verify`, a direct index
+write, or an agent with unrestricted filesystem and command execution). It is a
+convention gate, not an enforcement boundary: the authority it protects — the
+human correspondence reviews — is recorded in append-only JSON and checked by
+`TestTlaPlusAcceptance`, which fails closed regardless of whether the hook ran.
+The hook makes the common path correct; the acceptance target makes the claim
+trustworthy.
