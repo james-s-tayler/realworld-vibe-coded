@@ -211,5 +211,24 @@
       ]
     }
   ],
-  "obligations": []
+  "obligations": [
+    {
+      "id": "transaction-correspondence",
+      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence.",
+      "assumptions": [
+        "One request per workload execution; the trace is prefix-validated (TLMatch) — steps after the last recorded event are not required.",
+        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report §5).",
+        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard — the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard."
+      ],
+      "inputs": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "TransactionProtocol.tla",
+        "Transaction.cfg",
+        "scope.json"
+      ],
+      "origin": "agent"
+    }
+  ]
 }

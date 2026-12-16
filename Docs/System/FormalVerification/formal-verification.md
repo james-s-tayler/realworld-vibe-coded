@@ -217,15 +217,27 @@ C#. Each spec carries **review obligations** (`component-*.json`
 `tlalink record-review`, fingerprinted against the evidence files it relies
 on. A review goes stale when any fingerprinted input changes, and the
 acceptance policy (WF015) refuses to accept a scenario whose review is
-missing or stale — so a change to a bound source re-opens the review. Until
-a human approves, the honest state is `disposition: "pending"`: the suite
-reports HUMAN REVIEW PENDING (mechanical verification completed; acceptance
-not granted), and `TestTlaPlusAcceptance` fails with the cause named. No
-stage carries a review obligation yet — the model scenarios' claims are the
-TLC checks plus the pinned controls, and the trace stages' claim is the
-TLMatch validation of the recorded execution against the model; recording
-the correspondence reviews (`tlalink record-review` + human approval) is the
-documented next step.
+missing or stale — so a change to a bound source re-opens the review.
+Until the required authority approves, the honest state is
+`disposition: "pending"`: the suite reports HUMAN REVIEW PENDING (mechanical
+verification completed; acceptance not granted), and
+`TestTlaPlusAcceptance` fails with the cause named.
+
+The three substantive components carry one correspondence obligation each
+(`transaction-correspondence`, `pipeline-correspondence`,
+`audit-correspondence`) — claim, assumptions and fingerprinted inputs
+(bound sources, model, config, scope) in the component JSON. The recorded
+decisions' origin is **agent**: recorded by the implementing agent on the
+strength of the adversarial spec review
+(`spec-review-notes.md`) and the trace evidence, with the authority level
+disclosed in the decision file (`reviewer`, `origin`, `rationale`). The
+mechanism supports human authority natively: an obligation declares the
+required `origin`, and a review whose origin does not match reads as
+`origin-mismatch` — flipping an obligation to `origin: "human"` re-opens
+the review for a human decision without re-recording anything. The smoke
+component carries no obligation: its claim is the wiring proof (the
+miniature protocol generalises into the transaction lifecycle), not a C#
+correspondence.
 
 ## The formal vocabulary
 

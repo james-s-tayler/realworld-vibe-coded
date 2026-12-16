@@ -196,13 +196,13 @@ public class UnitOfWorkTests
   }
 
   [Fact]
-  public async Task ExecuteInTransactionAsync_WithErrorResult_ShouldNotInsertAuditEvent()
+  public async Task ExecuteInTransactionAsync_WithErrorResult_ShouldRecordRolledBackAuditEvent()
   {
     // Arrange
     using var unitOfWork = await CreateTestUnitOfWorkAsync();
     var errorResult = Result<string>.Error(new ErrorDetail("Error", "Operation failed"));
 
-    // Configure audit to track events - discarded events should not be inserted
+    // Configure audit to track events
     var auditEvents = new List<AuditEvent>();
     Audit.Core.Configuration.Setup()
       .Use(config => config
@@ -216,10 +216,48 @@ public class UnitOfWorkTests
     // Assert
     result.IsSuccess.ShouldBeFalse();
 
-    // Discarded audit events should not be inserted
-    // The audit scope is discarded, so no Transaction event should be in the list
-    var transactionEvents = auditEvents.Where(e => e.EventType == "Transaction").ToList();
-    transactionEvents.ShouldBeEmpty();
+    // The correlated transaction record exists on the failure-Result path
+    // too — the scope is NOT discarded there (only the exception path
+    // discards). The record's purpose (UnitOfWork's NOTE comment) is
+    // reconstruction of what actually happened: a rolled-back attempt
+    // records RolledBack with the result status. (The previous version of
+    // this test filtered EventType == "Transaction" — a type that never
+    // occurs — so its empty-list assertion was vacuous.)
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("RolledBack");
+    transactionEvents[0].CustomFields.ShouldContainKey("ResultStatus");
+    transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithException_ShouldDiscardAuditEvent()
+  {
+    // Arrange
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+
+    // Configure audit to track events
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    // Act — the operation throws; the catch branch rolls back and DISCARDS
+    // the scope (the outcome is unknown, not rolled-back), then rethrows.
+    await Should.ThrowAsync<InvalidOperationException>(async () =>
+    {
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        ct => throw new InvalidOperationException("boom"),
+        CancellationToken.None);
+    });
+
+    // Assert — the discarded record is never inserted: the exception path
+    // leaves entity-level events (when any) without outcome context. That
+    // gap is the modelled audit defect (TransactionAudit's
+    // ExceptionPathRecordsOutcome knob + the audit controls); this test
+    // pins the CURRENT behaviour so the fix stays visible when it lands.
+    auditEvents.Any(e => e.EventType == "DatabaseTransactionEvent").ShouldBeFalse();
   }
 
   /// <summary>

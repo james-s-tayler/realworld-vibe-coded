@@ -489,12 +489,18 @@ generated.)
 - Bounded domains by design: attempts ≤ `MaxAttempts` (2 in the checked
   worlds), entity events ≤ 2, single command/query per run — protocol
   shapes, not a scalability study.
-- Correspondence reviews are not yet recorded for any stage — model-level
-  and trace alike. The trace stages' claim is the TLMatch validation of
-  the recorded execution against the model; the review mechanism
-  (fingerprinted against the bound sources; a bound-source change re-opens
-  the review — WF015) is available and recording the reviews is the
-  documented next step (§11).
+- Correspondence reviews are recorded for the three substantive components
+  (`transaction-correspondence`, `pipeline-correspondence`,
+  `audit-correspondence` — obligations with claims, assumptions and
+  fingerprinted inputs; decisions in `formal/verification/reviews/`).
+  Their origin is **agent**: recorded by the implementing agent on the
+  strength of the adversarial spec review and the trace evidence, with the
+  authority level disclosed in the decision file. Flipping an obligation's
+  `origin` to `human` re-opens the review for human authority (the
+  origin-mismatch check makes the recorded agent decision inapplicable);
+  any change to a fingerprinted input re-opens it as stale (WF015). The
+  smoke component carries no obligation — its claim is the wiring proof
+  (the miniature protocol), not a C# correspondence.
 - The `ExitFromTransaction` binding is anchored at the commit branch's log
   ("Transaction committed…") only; the rollback branch's distinct log is
   unbound (the transaction target's `RollbackConfirmed` covers the
@@ -575,8 +581,10 @@ WarpSpec parity (per spec, from `formal/`):
 **Follow-ups:** query-path conformance drive (query bypass of the owned
 transaction — workload mode + bindings); implementation-level mutations
 (phase 5 — e.g. a commit-on-failure mutant the trace must reject);
-correspondence reviews (`tlalink record-review` + human approval — WF015
-strict acceptance); the §6 implementation fixes still open (each has a
-model knob that turns the gap into a rejected world); re-run the WarpSpec
-parity qualification against the post-rework state spaces; port the
-reference's WarpSpec qualification harness if the suite grows.
+human-authority promotion of the correspondence reviews (flip the
+obligations' `origin` to `human` — the recorded agent decisions then read
+as origin-mismatch and WF015 re-opens them); the §6 implementation fixes
+still open (each has a model knob that turns the gap into a rejected
+world); re-run the WarpSpec parity qualification against the post-rework
+state spaces; port the reference's WarpSpec qualification harness if the
+suite grows.

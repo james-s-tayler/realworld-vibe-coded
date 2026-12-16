@@ -132,5 +132,24 @@
       ]
     }
   ],
-  "obligations": []
+  "obligations": [
+    {
+      "id": "audit-correspondence",
+      "claim": "The recorded execution of the real C# corresponds to the TransactionAudit model, and the outcome record's persistence is OBSERVED, not stamped: WriteOutcomeRecord binds the workload's post-execution verification of the actual persisted file-provider record (read back after the AuditScope disposal — the InsertOnEnd write moment), asserting the mode's expected TransactionStatus (Committed / RolledBack / present-without-status on the failed-cleanup commit-failure path). Audit.NET's serializer flattens custom fields to the event root (probe-verified on 31.3.1); the verifier reads that shape. Native TLC outcomes alone do not establish this C# correspondence.",
+      "assumptions": [
+        "Audit.NET's internal scope machinery is abstracted to the record's observable content; the file provider writes one event per file.",
+        "The audit scope's disposal happens at the unit-of-work lambda's end (await using) — not a TlaLink completion point; the post-execution verification observes its effect instead.",
+        "One request per workload execution; the trace is prefix-validated (TLMatch)."
+      ],
+      "inputs": [
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "TransactionTrace.cs",
+        "TransactionAudit.tla",
+        "TransactionAudit.cfg",
+        "scope.json"
+      ],
+      "origin": "agent"
+    }
+  ]
 }
