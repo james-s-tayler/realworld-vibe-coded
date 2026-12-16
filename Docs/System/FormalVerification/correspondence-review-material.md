@@ -20,32 +20,43 @@ append-only evidence in `formal/verification/reviews/<obligation>/` and are
 
 **Intended contract.** The `TransactionProtocol` model: an attempt lifecycle
 `begin → transaction creation → handler execution → outcome-agnostic completion
-→ result branch → commit/rollback → settle`, plus the failure executions
-(result-failure: rollback observed at the branch's post-rollback log;
-commit-failure: commit fault honestly classified as an unknown database
-outcome). Native TLC outcomes alone do not establish C# correspondence.
+→ observed handler outcome → result branch → commit/rollback → settle`, plus
+the failure executions (result-failure: rollback observed at the branch's
+post-rollback log; commit-failure: commit fault honestly classified as an
+unknown database outcome). Native TLC outcomes alone do not establish C#
+correspondence.
 
 **Actual implementation correspondence.** The real C# —
 `TransactionBehavior.cs` + `UnitOfWork.cs` — is compiled by TlaLink and driven
 by `TransactionTrace.cs`. The attempt lifecycle is observed at the bound
-statements; the result branches are hidden but discriminated by the recorded
-commit/rollback path and the branch guards; the failure executions are valid
-model executions.
+statements. The handler outcome is **independently observed**: the statement
+after the operation declaration captures the actual returned `Result` status
+(`string observedStatus = result.Status.ToString();`) into the `HandlerOutcome
+Observed` binding, *before* the commit/rollback decision. The result branches
+are hidden, but each now requires the mapped observed outcome to equal its own
+— so neither the transaction decision nor a hidden branch can substitute an
+outcome the observation contradicts (a commit-on-failure mutant is rejected
+because the observed status contradicts the commit branch). The failure
+executions are valid model executions.
 
 **Independent observation boundaries.** The trace is prefix-validated (TLMatch):
 steps after the last recorded event are not required. Events are recorded at
-the bound statements, not inferred.
+the bound statements, not inferred. The handler outcome is observed at its own
+statement (`HandlerOutcomeObserved`), not reconstructed from the commit/rollback
+path — the round-2 correction to the earlier infer-from-outcome description.
 
 **Terminal-state evidence.** `evidence/tlaplus-dev/transaction/` — the healthy
 trace, the commit-failure and result-failure traces, the control rejections, and
 `CancellationSafety` (a cleanup-raced attempt settles with a recorded outcome).
 
-**Hidden-step assumptions.** Result branches are hidden but discriminated by the
-recorded commit/rollback path and the branch guards. Documented capability
-limits: lambda-carrying statements are not capture sites, `await using`
-declarations are not completion points, `if` statements are not capturable; each
-binding deviation lands on a semantically equivalent moment (scope.json
-`hidden_actions` + report §5).
+**Hidden-step assumptions.** Result branches are hidden; they are constrained
+by the independently observed handler outcome (each branch requires the mapped
+`observedOutcome` to equal its own) and discriminated by the recorded
+commit/rollback path and the branch guards. Documented capability limits:
+lambda-carrying statements are not capture sites, `await using` declarations are
+not completion points, `if` statements are not capturable; each binding deviation
+lands on a semantically equivalent moment (scope.json `hidden_actions` + report
+§5, §13.1).
 
 **Environmental assumptions.** One request per workload execution. The
 commit-failure workload closes the physical connection, so the catch branch's

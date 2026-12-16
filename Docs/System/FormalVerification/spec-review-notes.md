@@ -22,6 +22,19 @@ findings below are refinements, not rebuilds: one pin-vs-header control
 mismatch, one under-modelled mutant, one retry over-generalisation, four
 control-less tautologies, and several documentation/vocabulary drifts.
 
+**Currency (round-3 reconciliation).** The counts above are the round-2
+snapshot's; they predate the round-2/3 correspondence additions. Current:
+bindings are **10** transaction (incl. `HandlerOutcomeObserved` — the
+independent handler-outcome observation — and `CommandSettled`), **13**
+pipeline (incl. the four query-path bindings) and **7** audit (incl.
+`AuditPersistenceObserved`); the transaction model independently observes the
+handler outcome (`observedOutcome`, report §13.1) and the query path is bound
+(`pipeline-trace-query`); the audit-persistence failure is exercised by the
+`audit-failure` trace mode. Current state spaces: transaction **784** distinct
+(99,805 generated), pipeline **145** (65,014), audit **83** (4,030). The
+per-invariant analysis below is the round-2 assessment and stands; its line
+references are as of the snapshot.
+
 ---
 
 ## 1. Per-model, per-invariant review

@@ -9,18 +9,21 @@ the model checker establishes, what TlaLink establishes, the known coverage
 limitations, the relevant mutation evidence, and the decisions requiring
 approval.
 
-**Recorded authority.** All three decisions are recorded with
-`origin: "agent"`, `disposition: "accepted"`, `reviewer: dsh-opencode-agent`
-— recorded by the implementing agent on the strength of the adversarial spec
-review ([`spec-review-notes.md`](./spec-review-notes.md)) and the trace
-evidence. The mechanism supports human authority natively: an obligation
-declares the required `origin`, and a review whose origin does not match
-reads as `origin-mismatch`. **Promoting a review to human authority** is a
-one-line change per obligation (`"origin": "human"`) — the recorded agent
-decision then becomes inapplicable and WF015 re-opens the review for a human
-decision, without re-recording anything. Until then,
-`TestTlaPlusAcceptance` passes on the recorded agent authority; the
-promotion is the operator's call.
+**Recorded authority.** All three obligations were promoted to
+`origin: "human"` (round-2 phase 8). The agent-recorded `accepted` decisions
+that predate the promotion are preserved as append-only evidence in
+`formal/verification/reviews/<obligation>/`; the implementing agent then
+re-recorded each as `disposition: "pending"` under `origin: "human"` so the
+development path's WF015 allowance stays honest while strict acceptance remains
+blocked. `TestTlaPlusAcceptance` reports `NOT ACCEPTED (pending)` until the
+operator records genuine approval — the exact commands are in
+[`correspondence-review-material.md`](./correspondence-review-material.md). The
+mechanism enforces **origin consistency**: a review whose origin does not match
+the obligation's declared origin reads as `origin-mismatch` (WF001). Pending,
+accepted and rejected are distinct states; pending is an outstanding obligation,
+not a satisfied requirement. (Whether the origin check is an enforced authority
+boundary or a caller-supplied declaration is investigated under finding 2 —
+report §18.)
 
 ---
 
@@ -45,16 +48,23 @@ through the real MediatR DI registration (the four behaviors closed-generic
 in `MediatrConfigs` order) against a real `AppDbContext` on in-memory SQLite,
 with Audit.NET's file provider (`InsertOnEnd`).
 
-**Observation points (eight bindings).** `BeginAttempt1` ← the command-path
+**Observation points (ten bindings).** `BeginAttempt1` ← the command-path
 entry log in `TransactionBehavior.Handle` (invoke); `TransactionCreated` ←
 the `Transaction started` log (invoke); `HandlerRunning` ← the operation
 invocation (invoke); `HandlerCompleted` ← the operation declaration
-(complete — outcome-agnostic); `CommitIssued`/`CommitConfirmed`/
+(complete — outcome-agnostic); `HandlerOutcomeObserved` ← the statement that
+follows it in `UnitOfWork.ExecuteInTransactionAsync`, capturing the actual
+returned `Result` status (`string observedStatus = result.Status.ToString();`)
+*before* the commit/rollback decision; `CommitIssued`/`CommitConfirmed`/
 `CommitFailsBeforeCommit` ← the `transaction.CommitAsync` statement
 (invoke / commit / fault); `RollbackConfirmed` ← the failure branch's
-post-rollback log (invoke). The result branches are hidden actions
-(`scope.json`): the shared completion token cannot discriminate them — the
-recorded commit/rollback path and the branch guards do.
+post-rollback log (invoke); `CommandSettled` ← the persisted outcome record's
+`TransactionStatus` read back after disposal. The result branches are hidden
+actions (`scope.json`): each is constrained by the observed handler outcome —
+the branch requires the mapped `observedOutcome` to equal its own — and
+discriminated by the recorded commit/rollback path and the branch guards, so a
+branch cannot substitute an outcome the observation contradicts (round-2
+report §13.1).
 
 **Assumptions.** One request per workload execution; the trace is
 prefix-validated (TLMatch — steps after the last recorded event are not
@@ -67,9 +77,10 @@ rollback: the persisted record carries no `TransactionStatus` and the
 workload asserts that actual behaviour, not the intended discard.
 
 **What the model checker establishes.** Safety invariants (9) in the
-positive world and in every defect world; liveness (`Settles` + 5 witnesses)
-under fairness; the pinned controls' rejections (each names its invariant's
-first diagnostic). 439 distinct states — exhaustive.
+positive world and in every defect world; liveness (settling + the pinned
+witnesses) under fairness; the pinned controls' rejections (each names its
+invariant's first diagnostic). 784 distinct states (99,805 generated at depth
+20) — exhaustive; the realistic single-attempt world is 196 distinct states.
 
 **What TlaLink establishes.** The recorded executions of the real C# are
 witnesses of the model: `transaction-trace` (healthy),
@@ -88,26 +99,31 @@ target's exit binding is commit-branch-only (see §2).
 
 **Mutation evidence.** Model level: the commit-on-failure, premature-
 success, cleanup, cancel, retry-state, no-unique and ambiguous controls all
-reject with their pinned diagnostics. Implementation level: the corrupt
-trace is the removed-observation mutation; the mode switch carries the
-failure paths; the 6.1 mutation demo — adding `scope.Discard()` to the
-failure-Result branch of `UnitOfWork` — is rejected by the corrected unit
-test (`ExecuteInTransactionAsync_WithErrorResult_ShouldRecordRolledBackAuditEvent`,
-1 of 163 unit tests fail under the mutant) while the baseline passes again;
-and the phase-5 production mutations are recorded in report §7 — commit-
-despite-failure is rejected structurally (SP001 binding ambiguity), and
-skip-explicit-rollback escapes for a recorded cause (the rollback call is
-not a binding site; EF disposal's implicit rollback preserves the durable
-effect; the model-level cleanup control covers the property).
-Further phase-5 mutations (e.g. a commit-on-failure mutant rejected by the
-trace's own semantics rather than the binding layer) remain a documented
-next step.
+reject with their pinned diagnostics (26 negative/defect worlds across the
+suite). Implementation level, with the rejection carrier attributed:
+- the **corrupt trace** (pipeline entry bypassed — a required observation
+  removed) rejects with **TL511** (behavioural: no witness in the model);
+- the round-2 **commit-on-failure** mutation is rejected **behaviourally** —
+  the observed handler outcome contradicts the commit branch (report §13.1);
+- the **6.1 discard mutation** — adding `scope.Discard()` to the
+  failure-Result branch of `UnitOfWork` — is rejected by an **ordinary unit
+  test** (`ExecuteInTransactionAsync_WithErrorResult_ShouldRecordRolledBackAuditEvent`,
+  1 of 163 unit tests fail under the mutant) while the baseline passes;
+- the **phase-5** production mutations (report §7): commit-despite-failure
+  (`RollbackAsync`→`CommitAsync`) is rejected **structurally** (SP001 — the
+  failure branch's commit duplicates the success branch's statement token, so
+  the `CommitIssued` binding's single match is ambiguous); skip-explicit-
+  rollback **escapes** for a recorded cause (the rollback call is not a binding
+  site; EF disposal's implicit rollback preserves the durable effect; the
+  model-level cleanup control covers the property).
 
-**Decisions requiring approval.** (a) Promote the obligation to
-`origin: "human"` (re-opens the review for a human decision)? (b) Accept
-the agent-recorded decision as-is? (c) Any binding you want moved to a
-stronger observation point once TlaLink's capture grammar grows (e.g.
-statement-level branch selection)?
+**Decisions requiring approval.** Approve (or reject) the transaction
+correspondence claim under human authority, and decide **D-X** (should resource
+cleanup use an independent, bounded cancellation token so the original failure
+is preserved?) and **D-H** (distinguish cancellation from internal application
+failures in the handler status mapping?). The origin promotion that was
+previously decision (a) is done (round-2 phase 8); the agent-recorded decisions
+are preserved as append-only evidence, not rewritten as human approvals.
 
 ---
 
@@ -127,13 +143,17 @@ precedes the settle.
 the real framework files. Entry/exit anchors are each behavior's first/last
 observable statement (e.g. `EnterLogging` at `Stopwatch.StartNew()`).
 
-**Observation points (eight bindings).** `SendCommandRequest` ← the
-`mediator.Send` call in the workload; behavior entry/exit at the anchored
-statements; `InvokeHandler` ← the handler invocation; `HandlerCompleted` ←
-the operation declaration (outcome-agnostic — the result branches are
-hidden; the decision and response path discriminate the outcome);
-`DecideTransaction`/`ExitFromTransaction`/`ExitLogging` at the decision and
-exit observables.
+**Observation points (thirteen bindings).** Command path:
+`SendCommandRequest` ← the `mediator.Send` call in the workload; behavior
+entry/exit at the anchored statements (`EnterLogging`, `EnterTransaction`,
+`ExitFromTransaction`, `ExitLogging`); `InvokeHandler` ← the handler
+invocation; `HandlerCompleted` ← the operation declaration (outcome-agnostic);
+`DecideTransaction` at the decision observable; `RequestCompleted` ← the
+returned `Result` status captured after Send completed. Query path (round 2):
+`SendQueryRequest`, `QueryTransactionEntry` (the pass-through binding that
+shows the transaction is bypassed, not entered), `QueryHandlerResultCaptured`
+and `QueryRequestCompleted`, interleaved with the shared `EnterLogging` /
+`InvokeHandler` / `ExitLogging` observables.
 
 **Assumptions.** Behavior lifecycles are represented by entry and exit
 moments (intermediate statements are not capture sites). The pipeline
@@ -149,26 +169,36 @@ map-to-success, drift, premature, routing) each rejecting with their
 diagnostics — with the skip control's first-diagnostic nuance documented
 (PipelineOrdering reported before RBCB; the header and knob doc name it).
 
-**What TlaLink establishes.** `pipeline-trace`: the recorded phase lifecycle
-of a real pipeline run conforms to the model. The pipeline witnesses are
-escape-shaped and pass on query-free runs — the stage proves
-starvation-freedom, not reachability of the committed path (recorded; the
-query-path conformance drive is the real carrier for that claim).
+**What TlaLink establishes.** `pipeline-trace`: the recorded command-path
+phase lifecycle of a real pipeline run conforms to the model. `pipeline-trace-
+query` (round 2): the query pass-through conforms — `QueryTransactionEntry`
+shows the owned transaction is bypassed, not entered, and the query completes
+without one. The registration order is derived at runtime from the real
+`MediatrConfigs` and mapped onto the workload's type identities by `FullName`
+(not a hand-built copy). The pipeline witnesses are escape-shaped and pass on
+query-free runs — the stage proves starvation-freedom, not reachability of the
+committed path (recorded; the command- and query-conformance drives are the
+real carriers for those claims).
 
-**Known coverage limitations.** Query-path conformance not bound; the
-witness-escape-shape weakness above; `TracingBehavior`'s internals are not
-bound (the send entry covers the pipeline invocation).
+**Known coverage limitations.** The commit-branch-only `ExitFromTransaction`
+exit is a narrowed claim (commit-branch-only binding, not complete pipeline
+coverage); the witness-escape-shape weakness above; `TracingBehavior`'s
+internals are not bound (the send entry covers the pipeline invocation).
 
-**Mutation evidence.** The eight controls (model level); the reorder
-mutant is a true permutation since F2. Implementation-level pipeline
-mutations (a reordered registration) are covered by `MediatrConfigs`
-order being fixed in the workload — the phase-5 mutation set would exercise
-a swapped registration.
+**Mutation evidence.** The eight controls (model level); the reorder mutant is
+a true permutation. Implementation-level, with three distinguishable rejection
+carriers (round-2 phase 6): a reordered registration (Transaction before
+Logging) → **TL511** behavioural rejection (the trace genuinely nests
+differently); omitting `TransactionBehavior` → workload membership throw →
+**TL520** registration-test rejection; a duplicate `return await next()` token
+→ **SP001** structural binding rejection. The carriers are reported distinctly,
+not collapsed into one "mutation killed" number.
 
-**Decisions requiring approval.** (a) Origin promotion as above. (b) Is
-the commit-branch-only `ExitFromTransaction` binding acceptable, or should
-the rollback branch's log become a second binding when TlaLink's grammar
-allows it?
+**Decisions requiring approval.** Approve (or reject) the pipeline
+correspondence claim under human authority — covering the command path, the
+query pass-through, the runtime-derived registration and the three rejection
+carriers — accepting the narrowed commit-branch-only exit claim as stated. The
+origin promotion that was previously decision (a) is done (phase 8).
 
 ---
 
@@ -187,18 +217,18 @@ persisted after the scope disposal.
 mutation and auto-saves inside the open transaction (PV014-faithful), with
 the real file provider (`InsertOnEnd`, one event per file).
 
-**Observation points (six bindings).** `BeginAttempt1`,
+**Observation points (seven bindings).** `BeginAttempt1`,
 `FlushEntityEvents` (the save completion), `HandlerCompleted`
-(outcome-agnostic), `StartCommit`, `CommitConfirmed`, and — the rework's
-core — `WriteOutcomeRecord` ← the workload's **post-execution verification
-of the persisted record**: after the pipeline returns (the scope disposed,
-`InsertOnEnd` written), the workload reads every `audit_*.json`, locates
-the `DatabaseTransactionEvent` and asserts the mode's expected
-`TransactionStatus`: `Committed` (healthy/corrupt), `RolledBack`
-(result-failure), present-without-status (commit-failure — the catch
-branch's cleanup failed before `Discard`). Audit.NET's serializer flattens
-custom fields to the event root (probe-verified on 31.3.1); the verifier
-reads that shape with a wrapper fallback.
+(outcome-agnostic), `StartCommit`, `CommitConfirmed`, `WriteOutcomeRecord` ←
+the workload's **post-execution verification of the persisted record** (after
+the pipeline returns and the scope is disposed, the workload reads every
+`audit_*.json`, locates the `DatabaseTransactionEvent` and asserts the mode's
+expected `TransactionStatus`: `Committed` healthy/corrupt, `RolledBack`
+result-failure, present-without-status commit-failure — the catch branch's
+cleanup failed before `Discard`), and `AuditPersistenceObserved` ← the
+persisted outcome's read-back (`authorCount > 0 ? "Committed" : "Missing"`).
+Audit.NET's serializer flattens custom fields to the event root (probe-verified
+on 31.3.1); the verifier reads that shape with a wrapper fallback.
 
 **Assumptions.** Audit.NET's internal scope machinery is abstracted to the
 record's observable content. The scope's disposal is a `await using`
@@ -218,23 +248,30 @@ written record. Two honest findings came out of it: the flatten-to-root
 serialisation, and the discard defeated by a failed cleanup rollback (the
 record is written unfielded; the verifier asserts exactly that).
 
-**Known coverage limitations.** Audit persistence *failure* (the provider
-itself failing) is modelled (`AuditPersistenceCanFail`) but not exercised
-by a trace mode — the file provider's failures are not injectable without
-a workload seam. The entity-level events' correlation identity (6.5) is
-modelled; the current implementation's attempt-tagging gap is carried by
-the controls.
+**Known coverage limitations.** The entity-level events' correlation identity
+(6.5) is modelled; the current implementation's attempt-tagging gap is carried
+by the controls. Whether the record is discarded when the cleanup rollback
+throws is the environment's behaviour, not a protocol guarantee (the commit-
+failure workload asserts that actual behaviour).
 
 **Mutation evidence.** The duplicate-outcome, false-commit, false-rollback,
-missing-record, misread and untagged controls (model level); the
-commit-failure trace exercises the failed-cleanup persistence path.
+missing-record, misread and untagged controls (model level, including
+`AuditControlPersistence` pinning `AuditPersistenceCanFail`); the
+commit-failure trace exercises the failed-cleanup persistence path; and the
+`audit-failure` trace mode (round-2 phase 5.1) exercises the audit-persistence
+failure at the conformance layer — the provider's insert actually throws (a
+root-proof seam, since a read-only directory would not block the file provider
+as root), so `AuditPersistenceCanFail` is now exercised, not merely modelled.
 
-**Decisions requiring approval.** (a) Origin promotion as above. (b) Should
-a trace mode inject an audit-persistence failure (a workload seam on the
-provider) to exercise `AuditPersistenceCanFail` at the conformance layer?
-(c) The exception-path discard decision (finding 2) — keep the discard, or
-record the unknown outcome explicitly (the stronger audit infrastructure
-the model's positive scenario carries)?
+**Decisions requiring approval.** Approve (or reject) the audit
+correspondence claim under human authority, and decide **D-E** (prefer truthful
+audit records, including an explicitly unknown database outcome, over
+discarding potentially valuable forensic evidence — the current behaviour
+asserts the record persists unfielded when the cleanup rollback throws) and
+**D-R** (retain single-attempt semantics and reconcile the documentation, or
+enable `EnableRetryOnFailure` + attempt identity?). The audit-persistence-failure
+trace mode that was previously decision (b) is done (phase 5.1); the origin
+promotion that was previously decision (a) is done (phase 8).
 
 ---
 
@@ -247,6 +284,13 @@ the model's positive scenario carries)?
 - **WF015 distinguishability.** A missing/pending review reports WF015
   (dev mode: reported, not failed; strict: acceptance refused with the
   cause named) — never confused with a behavioural verification failure.
-- **No fabricated approval.** The agent decisions disclose their origin,
-  reviewer and rationale; promotion to human authority is the operator's
-  one-line decision, recorded without re-recording.
+- **No fabricated approval (so far).** The agent decisions disclose their
+  origin, reviewer and rationale; the agent re-recorded each human obligation
+  as `pending` rather than self-approving. The origin check enforces
+  *consistency* (a review's origin must equal its obligation's declared
+  origin), not authenticated authority: an unrestricted agent that knows the
+  obligation says `human` can record an `origin: human` review for its own
+  work. Whether that is a genuine authority boundary or a caller-supplied
+  declaration — and the smallest credible improvement — is finding 2
+  (report §18). Genuine approval arrives through the operator-only path in
+  `correspondence-review-material.md`; pending is an outstanding obligation.
