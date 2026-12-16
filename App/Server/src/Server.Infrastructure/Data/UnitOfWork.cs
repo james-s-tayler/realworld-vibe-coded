@@ -31,8 +31,24 @@ public class UnitOfWork : IUnitOfWork
   /// failure); the bound ensures a stuck cleanup cannot hang the request
   /// indefinitely. The model carries the hazard as
   /// CancelDuringCleanupAction + CancelAbandonsCleanup.
+  ///
+  /// The bound measures the CLEANUP's own duration: the token source is
+  /// created when cleanup begins (<see cref="NewCleanupCts"/>), not when
+  /// the attempt begins — a legitimately slow handler must not burn the
+  /// cleanup budget. The setter is internal so a test can shrink the bound
+  /// and pin this semantics (Server.UnitTests drives the expired-bound
+  /// path); production keeps <see cref="DefaultCleanupTimeout"/>.
   /// </summary>
-  private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
+  private static readonly TimeSpan DefaultCleanupTimeout = TimeSpan.FromSeconds(30);
+
+  internal TimeSpan CleanupTimeout { get; set; } = DefaultCleanupTimeout;
+
+  /// <summary>
+  /// A fresh bounded token source for a cleanup operation: the bound
+  /// measures the cleanup's own duration from this point (D-X). Tests shrink
+  /// <see cref="CleanupTimeout"/> to drive the expired-bound path.
+  /// </summary>
+  private CancellationTokenSource NewCleanupCts() => new(CleanupTimeout);
 
   private readonly AppDbContext _dbContext;
   private readonly ILogger<UnitOfWork> _logger;
@@ -52,12 +68,6 @@ public class UnitOfWork : IUnitOfWork
 
     return await strategy.ExecuteAsync(async () =>
     {
-      // D-X: the independent, bounded cleanup token. Rollback (both the
-      // failure-Result branch and the exception branch) is cleanup: it must
-      // run even when the request token is already cancelled, and a
-      // cancelled cleanup must not mask the failure it follows.
-      using var cleanupCts = new CancellationTokenSource(CleanupTimeout);
-
       // Begin transaction — resource allocation is NOT governed by the
       // request's cancellation (D-X): an already-cancelled request still
       // opens the transaction so the attempt enters the protocol, the
@@ -94,12 +104,17 @@ public class UnitOfWork : IUnitOfWork
        *       Ahhhh distributed systems!
        */
 
-      // The audit scope's creation token governs its persistence at disposal
-      // (InsertOnEnd writes the record then) — outcome RECORDING is cleanup
-      // territory (D-E: a cancelled request must still settle its record),
-      // so the scope observes the independent bounded token, not the
-      // request's.
-      await using var scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, cleanupCts.Token);
+      // Outcome RECORDING is cleanup territory (D-E: a cancelled request
+      // must still settle its record), so scope creation must not be
+      // cancelled by the request token. The creation token governs only the
+      // scope's creation (the OnScopeCreated stamping actions — correlation
+      // id, user); under the configured InsertOnEnd policy the record's
+      // write happens at disposal, and Audit.NET writes it token-unbounded
+      // (DisposeAsync -> EndAsync -> SaveEventAsync, CancellationToken.None
+      // — verified against the Audit.NET 31.3.1 source), so a cancelled
+      // request's record settles regardless. The bounded token governs the
+      // cleanup operations (rollback) below, not the record write.
+      await using var scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, CancellationToken.None);
 
       try
       {
@@ -127,7 +142,10 @@ public class UnitOfWork : IUnitOfWork
         {
           // Rollback transaction on failure — cleanup on the bounded token
           // (D-X): the failure decision was made, so the rollback must run
-          // even if the request token is cancelled.
+          // even if the request token is cancelled. The bound starts at the
+          // cleanup's own start (NewCleanupCts) — a slow handler must not
+          // burn the cleanup budget.
+          using var cleanupCts = NewCleanupCts();
           await transaction.RollbackAsync(cleanupCts.Token);
           scope.SetCustomField("TransactionStatus", "RolledBack");
           scope.SetCustomField("ResultStatus", result.Status.ToString());
@@ -141,11 +159,13 @@ public class UnitOfWork : IUnitOfWork
         // Rollback transaction on exception — cleanup on the INDEPENDENT,
         // BOUNDED token (D-X): a cancelled request token must not abandon
         // the cleanup, and a cleanup failure must not mask the original
-        // failure (finding 5). When the rollback itself throws, the outcome
+        // failure (finding 5). The bound starts at the cleanup's own start
+        // (NewCleanupCts). When the rollback itself throws, the outcome
         // is uncertain: the record persists WITHOUT a classification
         // (explicitly distinguishable from Committed and RolledBack) and
         // with the exception (D-E — the honest record instead of the
         // previous Discard).
+        using var cleanupCts = NewCleanupCts();
         try
         {
           await transaction.RollbackAsync(cleanupCts.Token);

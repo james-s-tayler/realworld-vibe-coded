@@ -427,3 +427,23 @@ that might preempt the pinned one, and all hold.
   and is recorded rather than worked around — verified at the bindings.
 - All 34 config pins, all pinned diagnostics, all report state counts:
   re-verified against the evidence, no drift.
+
+---
+
+## Round-4 addendum (2026-12-16) — superseded descriptions and landed decisions
+
+- **D3's line references are pre-round-4.** The catch branch it describes
+  (RollbackAsync before SetCustomField/Discard; the "masking dance") was
+  replaced: cleanup runs on an independent bounded token, the exception path
+  records a truthful outcome (no `Discard`), and a failed cleanup logs a
+  warning and leaves the classification honestly absent while carrying the
+  `Exception` field. The TA header fact 3 cross-reference D3 asked for landed
+  with the round-4 header rewrite.
+- **D-X / D-E / D-H landed** (round-4 authorisation): bounded cleanup token;
+  honest exception-path records; `Canceled` → 499 classification. The model
+  knobs carry the pre-round-4 worlds (`ExceptionPathRecordsOutcome=FALSE`,
+  `AuditControlSoundness`, `CancelAbandonsCleanup`), so the controls remain
+  valid negative controls for the corrected defect.
+- **Terminality is now enforced** (the workload requires its declared
+  terminal; negative control recorded) — C2's "well handled" stands, with the
+  enforcement moved from matched-but-not-required to required.

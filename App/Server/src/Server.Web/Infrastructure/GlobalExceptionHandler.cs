@@ -8,6 +8,16 @@ namespace Server.Web.Infrastructure;
 /// </summary>
 public class GlobalExceptionHandler : IGlobalPostProcessor
 {
+  /// <summary>
+  /// HTTP 499 — client closed request (not an ASP.NET constant). Cancellation
+  /// is environmental wherever it surfaces (D-H): handler-phase cancellations
+  /// are classified inside the pipeline (ExceptionHandling behavior); a
+  /// cancellation that escapes the unit of work — e.g. the request's token
+  /// fires during the commit phase — still classifies as cancellation here,
+  /// not as a server error, so the response's provenance stays truthful.
+  /// </summary>
+  private const int StatusClientClosedRequest = 499;
+
   public async Task PostProcessAsync(IPostProcessorContext ctx, CancellationToken ct)
   {
     if (!ctx.HasExceptionOccurred)
@@ -27,6 +37,14 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
     // Mark the exception as handled to prevent automatic re-throwing
     ctx.MarkExceptionAsHandled();
 
+    // D-H: cancellation classifies as 499 (client closed request) even when
+    // it surfaces here — the unit of work rethrows, and the exception
+    // handler is the last classification point. TaskCanceledException is an
+    // OperationCanceledException and shares the classification.
+    var statusCode = exception is OperationCanceledException
+      ? StatusClientClosedRequest
+      : StatusCodes.Status500InternalServerError;
+
     // Return error in same format as Result.CriticalError
     // This uses FastEndpoints' SendErrorsAsync which formats as problem details
     // Unwrap all inner exceptions to provide full error chain
@@ -34,7 +52,7 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
 
     await ctx.HttpContext.Response.SendErrorsAsync(
       validationFailures,
-      statusCode: StatusCodes.Status500InternalServerError,
+      statusCode: statusCode,
       cancellation: ct);
   }
 

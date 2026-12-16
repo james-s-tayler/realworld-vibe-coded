@@ -405,6 +405,49 @@ public class UnitOfWorkTests
     transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
   }
 
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithSlowHandlerAndFailureResult_ShouldGiveCleanupItsFullBudget()
+  {
+    // Arrange — semantics pin for the bounded cleanup token (D-X, round-4
+    // review finding): the bound measures the CLEANUP's own duration — the
+    // token source is created when cleanup begins, not when the attempt
+    // begins. A handler that legitimately outlasts the bound must not burn
+    // the cleanup budget: the rollback gets a fresh token, confirms, and
+    // the failure Result propagates with a RolledBack record. Under an
+    // attempt-start bound the expired token would escape as an
+    // OperationCanceledException and swallow the failure Result.
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+    unitOfWork.CleanupTimeout = TimeSpan.FromMilliseconds(50);
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var errorResult = Result<string>.Error(new ErrorDetail("SlowHandler", "handler outlasted the bound"));
+
+    // Act — the handler outlasts the (shrunk) bound, then fails.
+    var result = await unitOfWork.ExecuteInTransactionAsync<string>(
+      async ct =>
+      {
+        await Task.Delay(150, ct);
+        return errorResult;
+      },
+      CancellationToken.None);
+
+    // Assert — the failure Result propagates (not swallowed by an escaped
+    // cancellation), and the cleanup ran with its own budget: classified
+    // RolledBack. This test fails against an attempt-start bound (the
+    // expired token escapes as OperationCanceledException) — it pins the
+    // chosen semantics in both directions.
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Error);
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("RolledBack");
+    transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
+  }
+
   /// <summary>
   /// Creates a test UnitOfWork with an in-memory SQLite database.
   /// </summary>

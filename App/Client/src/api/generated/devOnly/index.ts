@@ -10,6 +10,8 @@ import { TestDataRequestBuilderNavigationMetadata, type TestDataRequestBuilder }
 // @ts-ignore
 import { TestErrorRequestBuilderNavigationMetadata, type TestErrorRequestBuilder } from './testError/index.js';
 // @ts-ignore
+import { TestFrameworkRequestBuilderNavigationMetadata, type TestFrameworkRequestBuilder } from './testFramework/index.js';
+// @ts-ignore
 import { type BaseRequestBuilder, type KeysToExcludeForNavigationMetadata, type NavigationMetadata } from '@microsoft/kiota-abstractions';
 
 /**
@@ -32,6 +34,10 @@ export interface DevOnlyRequestBuilder extends BaseRequestBuilder<DevOnlyRequest
      * The testError property
      */
     get testError(): TestErrorRequestBuilder;
+    /**
+     * The testFramework property
+     */
+    get testFramework(): TestFrameworkRequestBuilder;
 }
 /**
  * Uri template for the request builder.
@@ -52,6 +58,9 @@ export const DevOnlyRequestBuilderNavigationMetadata: Record<Exclude<keyof DevOn
     },
     testError: {
         navigationMetadata: TestErrorRequestBuilderNavigationMetadata,
+    },
+    testFramework: {
+        navigationMetadata: TestFrameworkRequestBuilderNavigationMetadata,
     },
 };
 /* tslint:enable */

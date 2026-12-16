@@ -184,15 +184,37 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
 
   /// <summary>
   /// Finds this request's DatabaseTransactionEvent among the audit files
-  /// written since the request started, matched by correlation id.
+  /// written since the request started, matched by correlation id. The
+  /// audit directory is shared with parallel test classes, so a neighbour's
+  /// file can be mid-write; bounded retries absorb that contention (this
+  /// scenario's own record is complete and closed before the response —
+  /// the scope's disposal is awaited).
   /// </summary>
   private static JsonElement? FindTransactionRecord(string auditDirectory, HashSet<string> filesBefore, string correlationId)
   {
     var newFiles = Directory.GetFiles(auditDirectory, "audit_*.json").Where(f => !filesBefore.Contains(f));
     foreach (var file in newFiles)
     {
-      var auditEvent = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file));
-      if (auditEvent.ValueKind != JsonValueKind.Object)
+      JsonElement auditEvent = default;
+      var readable = false;
+      for (var attempt = 0; attempt < 5 && !readable; attempt++)
+      {
+        try
+        {
+          auditEvent = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file));
+          readable = true;
+        }
+        catch (IOException)
+        {
+          Thread.Sleep(20);
+        }
+        catch (JsonException)
+        {
+          Thread.Sleep(20);
+        }
+      }
+
+      if (!readable || auditEvent.ValueKind != JsonValueKind.Object)
       {
         continue;
       }

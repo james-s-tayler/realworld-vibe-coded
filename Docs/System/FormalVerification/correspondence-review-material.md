@@ -211,3 +211,27 @@ Repeat with `--obligation pipeline-correspondence` and
 Until those three `accepted` records exist, `TestTlaPlusAcceptance` reports
 `NOT ACCEPTED (pending)` — the honest blocked state — while `TestTlaPlus`
 (normal development verification) passes via its WF015 pending-review allowance.
+---
+
+## Round-4 addendum (2026-12-16) — decisions landed; the material's history
+
+The "exact decision requiring human approval" above (D-X, D-H) was decided
+and landed in round 4 under the operator's authorisation, together with D-E:
+
+- **D-X**: cleanup runs on an independent, bounded cancellation token;
+  transaction creation is decoupled from the request token; a failed cleanup
+  no longer masks the original failure.
+- **D-E**: the exception path records a truthful outcome instead of
+  discarding — `RolledBack` when the cleanup confirms; an unclassified record
+  carrying the `Exception` field when the cleanup itself fails. The
+  commit-failure workload's "record persists unfielded" assertion remains
+  valid (the uncertain form); the pre-round-4 "intended discard" description
+  is history, pinned by the `ExceptionPathRecordsOutcome=FALSE` control.
+- **D-H**: `OperationCanceledException` classifies as `ResultStatus.Canceled`
+  → HTTP 499, distinct from `CriticalError` → 500.
+
+The claims above now have production enforcement: five DevOnly scenarios
+(`test-framework`) run these behaviours through the real pipeline, observed
+by raw SQL and audit-file read-back (report §19.4). The re-recorded pending
+reviews (append-only history) carry rationales describing these changes; the
+material's earlier sections are the round-2/3 state they reviewed.

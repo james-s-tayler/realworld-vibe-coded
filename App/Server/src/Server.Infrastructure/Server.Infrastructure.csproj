@@ -26,4 +26,8 @@
     <ProjectReference Include="..\Server.UseCases\Server.UseCases.csproj" />
     <ProjectReference Include="..\Server.SharedKernel\Server.SharedKernel.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Server.UnitTests" />
+  </ItemGroup>
 </Project>

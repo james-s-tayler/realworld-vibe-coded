@@ -2053,3 +2053,315 @@ three correspondence reviews (transaction-, pipeline-, audit-correspondence).
 Until then `TestTlaPlusAcceptance` is blocked by design; the mechanical
 verification it gates is complete and green, and the blocked state is the honest
 report — not a waiver.
+
+## 19. Round 4 — defect closure: production correctness as the deliverable
+
+Round 4 (`tla-plus-adversarial-review-4.md`) authorized a different kind of
+round: not more verification infrastructure, but a **more correct production
+framework**. The authorization was specific — defect-resolution methodology
+(reproduce → regression check → fix → reintroduction check → integrate), the
+D-X/D-E/D-H defects, the §7 integrity gaps, and DevOnly counterexample
+translation. This section records what landed, what is enforced through real
+execution, and what remains.
+
+### 19.1 The methodology in practice
+
+Every production defect was reproduced by a failing regression test **before**
+its fix, and the fix was reintroduction-checked through the model's knobs and
+negative controls:
+
+| Defect | Reproduction (failed pre-fix, for the intended reason) | Reintroduction check |
+|---|---|---|
+| D-X — cleanup escaped the request's cancellation | `ExecuteInTransactionAsync_WithPreCancelledTokenAndException_ShouldPreserveOriginalException` (TaskCanceledException masked the original) | `CancelAbandonsCleanup=FALSE` knob world; the cancelled-token unit tests |
+| D-E — the exception path discarded its audit record | `..._ShouldRecordHonestAuditEvent` (0 records where 1 was owed) | `ExceptionPathRecordsOutcome=FALSE` + `AuditControlSoundness` pin the discard world |
+| D-E (uncertain form) — failed cleanup produced no record | `..._WhenCleanupRollbackFails_ShouldPreserveOriginalAndRecordUncertainOutcome` | the commit-failure trace mode (record without classification) |
+| D-H — cancellation classified as critical error | `Handle_WithOperationCanceledException_ShouldReturnCanceledResult` (CriticalError ≠ Canceled) | the models carry `HandlerThrowsCanceled`; `ResultVocab` pins the four mapped outcomes |
+| Result contract — the Created branch never awaited its send | exhaustive-switch compile guard + the mapping tests | both switch methods fixed (newly discovered defect) |
+
+Six unit regression tests plus the functional scenarios below; all failed
+pre-fix for their intended reasons and pass post-fix (TestServer 342/342).
+
+### 19.2 Defects closed — the behaviours that improved
+
+1. **D-X: cancellation-safe transaction cleanup.** Cleanup runs on an
+   independent, bounded cancellation token (30 s); transaction *creation* is
+   decoupled from the request token (a cancelled request still enters the
+   protocol — the model's attempt lifecycle has no "cancelled before begin"
+   state); the audit scope observes the bounded token, so a cancelled request
+   still settles its record. A failed cleanup no longer masks the original
+   failure (finding 5): the cleanup exception is logged, the original
+   propagates, and the outcome is recorded as honestly uncertain.
+2. **D-E: truthful audit outcomes.** The exception path records a truthful
+   outcome instead of discarding: `RolledBack` when the cleanup confirms; an
+   unclassified record carrying the `Exception` field when the cleanup itself
+   fails. `TransactionAudit.WriteOutcomeRecord` gains the
+   `Absent-on-Ambiguous` disjunct for that form.
+3. **D-H: exception preservation and cancellation classification.**
+   `OperationCanceledException` classifies as `ResultStatus.Canceled` → HTTP
+   499 (client-closed-request), distinct from `CriticalError` → 500. The
+   vocabulary, both protocol models and the mapping extension carry the
+   fourth outcome.
+4. **Result contract.** `Created`'s unawaited `SendResultAsync` fixed in both
+   switch methods; `Canceled` factories added.
+
+The functional scenarios also **documented the pipeline's division of
+labour**: a handler exception is classified by `ExceptionHandlingBehavior`
+*before* the unit of work sees it, so the record carries the classified result
+status; the `Exception` field belongs to exceptions that reach the unit of
+work directly (the commit-failure scenario and the unit tests). The tests
+assert exactly that — no over-claiming.
+
+### 19.3 §7 integrity gaps — disposition
+
+1. **Terminal observations enforced** (was: matched but not required). The
+   trace workload now mechanically requires its declared terminal event
+   (`RequireTerminalObservation` — TLMatch validates prefixes; terminality is
+   enforced at the workload). Negative control: a terminal-absent mutant is
+   rejected with the named diagnostic — `evidence/tlaplus-dev/round4-terminal-negative/`
+   (run.log, trace.json ending at `CommitConfirmed`, result.json TL520).
+2. **Destructive-reset ownership** — closed in round 3 (F3): the reset is
+   authorized by actual test-resource ownership, with a negative control
+   (`ResetAsync_RejectsADatabaseTheTestsDoNotOwn`).
+3. **Human-authority guard container-wrapper bypass** — closed: the guard's
+   occurrence scan now judges embedded command strings (quoted `-c` arguments
+   — the container wrapper — and command substitutions). `tlalink-human-authority`
+   v1.3.0, 122/122 tests, both harness homes redeployed (activation binding
+   verified). The guard is still a harness hook, not an authenticated security
+   boundary — the README says so; the approval-signing trust root remains the
+   authenticated authority.
+4. **Integration-test-count reconciliation.** §18.3 counted 331
+   (163 unit + 7 integration + 161 functional) while §18.9 counted 324
+   (163 + 161) — the seven integration tests were omitted from one sweep's
+   accounting. The reconciliation rule now in force: **every sweep enumerates
+   per assembly; no aggregate without the breakdown.** This round: 169 unit +
+   7 integration + 166 functional = 342 (TestServer), each assembly counted
+   in the sweep table below.
+
+### 19.4 DevOnly counterexample translation (§2)
+
+The formal counterexamples and production defects are now verified through
+**actual execution**: a new DevOnly subgroup `test-framework` (five command
+scenarios through the real pipeline — endpoints, behaviours, unit of work,
+audit provider; no artificial harness code) and five functional tests with
+**independent observation** — raw SQL for the database state (bypassing the
+ORM) and audit-file read-back matched by a caller-supplied correlation id.
+
+| Scenario | What it enforces end to end |
+|---|---|
+| `persist` | the committed mutation is visible in the database; the record says Committed/Ok |
+| `persist-then-fail` | the flushed mutation is rolled back; 422; the record says RolledBack/Error |
+| `throw-after-flush` | the exception reaches the caller; the record is honest (classified CriticalError — the pipeline's division of labour) |
+| `cancellation` | 499 + ProblemDetails + RolledBack/Canceled record — D-H end to end |
+| `commit-failure` | the record persists **without** a classification, carrying the Exception — D-E's strongest form |
+
+The scenarios run through registered tenant clients (every entity in this
+database is multi-tenant) — the same authentication path production requests
+use. Production availability is the established mechanism's own guarantee:
+outside Development/Testing the endpoint filter drops every `dev-only/*`
+route, so the scenarios exist where the framework is verified and nowhere
+else. Deterministic throughout — controlled fault injection (a closed
+connection, a thrown cancellation), no timing-sensitive sleeps; rollback is
+inferred from raw-SQL observation of the database, never from a log message,
+an audit stamp or a failure response alone.
+
+### 19.5 The obligation inventory
+
+`formal/verification/obligations.json` — 16 entries, machine-readable
+(schema_version 1): stable ids, class, status (`corrected` /
+`corrected-previous-round` / `guarded` / `deferred` / `unenforced` /
+`recorded` / `operator`), the spec property and implementation each covers,
+executable evidence, resolution criteria, and notes. It is the round's
+outstanding-obligation register: future rounds reconcile against it instead
+of re-deriving the list.
+
+### 19.6 The six questions (§10 of the prompt)
+
+1. **Is the framework more correct?** Yes — three confirmed production
+   defects closed (D-X, D-E, D-H) plus the Result-contract defect, each
+   reproduced before its fix and reintroduction-checked after; the framework's
+   observable behaviours changed in the ways the adversarial review demanded.
+2. **Which behaviours improved?** Cancellation during/after a handler no
+   longer escapes cleanup or masks the original failure; the exception path
+   records a truthful outcome instead of discarding; cancellation classifies
+   as 499/Canceled instead of 500/CriticalError; the Created branch awaits its
+   send; terminal presence is enforced, not merely matched.
+3. **Executable evidence?** `Reports/Server/Results/*.trx` (342/342),
+   `evidence/tlaplus-dev/<scenario>/{run,acceptance.json}` + traces,
+   `evidence/tlaplus-dev/round4-terminal-negative/`, the audit files
+   (`Logs/Test/Server/Server.Web/Audit.NET/`), the guard repo's 122/122 test
+   run, and the obligation inventory.
+4. **Which properties are enforced through real execution?** The five
+   DevOnly scenarios (§19.4) — transaction lifecycle, rollback visibility,
+   honest records, cancellation classification — plus the trace workload's
+   terminal requirement and the trace correspondence stages.
+5. **What prevents reintroduction?** The model knobs carry the defect worlds
+   (`ExceptionPathRecordsOutcome=FALSE`, `AuditControlSoundness`,
+   `CancelAbandonsCleanup`), the terminal-absent and quoted-echo negative
+   controls, the six unit regression tests, the five functional scenarios,
+   and the obligation inventory's resolution criteria.
+6. **Which obligations remain unenforced?** From the inventory:
+   `retry-preconditions`, `ambiguous-commit-safety`,
+   `domain-events-before-commit` (guarded — configured reality, recorded),
+   `query-read-only-assumption` (unenforced — an analyzer is the candidate
+   mechanism, not built this round), `audit-attempt-identity` (deferred),
+   `two-sources-of-500` (recorded), and `strict-acceptance-human-approval`
+   (operator — the three correspondence reviews remain pending by design).
+
+### 19.7 Test target inventory (round-4 sweep)
+
+The round-4 sweep ran all fifteen test targets against the batch-3 state.
+Counts are per assembly (§19.3's reconciliation rule); E2E and Postman rows
+cite their Reports artifacts instead of inline counts, per the §12 format.
+
+| Target | Result | Duration | Count / evidence |
+|---|---|---|---|
+| TestServer | PASS | 28 s | 342 = 169 unit + 7 integration + 166 functional |
+| TestClient | PASS | 7 s | 239 |
+| TestServerPostmanArticlesEmpty | PASS | 56 s | `Reports/Test/postman/` |
+| TestServerPostmanAuth | PASS | 50 s | `Reports/Test/postman/` |
+| TestServerPostmanProfiles | PASS | 50 s | `Reports/Test/postman/` |
+| TestServerPostmanFeedAndArticles | PASS | 53 s | `Reports/Test/postman/` |
+| TestServerPostmanArticle | PASS | 52 s | `Reports/Test/postman/` |
+| TestE2e | PASS | 78 s | `Reports/Test/e2e/` (+ Playwright traces) |
+| TestE2eAuth | PASS | 72 s | `Reports/Test/e2e/` |
+| TestE2eArticles | PASS | 61 s | `Reports/Test/e2e/` |
+| TestE2eFeed | PASS | 69 s | `Reports/Test/e2e/` |
+| TestE2eMultitenancy | PASS | 71 s | `Reports/Test/e2e/` |
+| TestE2eMobile | build artifact | 11 s | see below |
+| TestTlaPlus | build artifact | 4 s | see below |
+| TestTlaPlusAcceptance | build artifact | 28 s | see below |
+
+The three artifact rows are not test failures. They ran mid-batch, while the
+cleanup-bound edits were still landing: `UnitOfWork.cs` carried a doc-comment
+`cref` to `NewCleanupCts` before the method existed, so those three builds
+failed with `CS1574` (unresolved cref) before any test executed — the classic
+partial-edit state, recorded here rather than silently dropped.
+
+Final-state re-runs after batch 3 completed:
+
+| Target | Result | Duration | Count / evidence |
+|---|---|---|---|
+| TestServer | PASS | — | **347** = 174 unit + 7 integration + 166 functional. The unit count adds the cleanup-bound semantics test (F2) and the four GlobalExceptionHandler classification tests (F3). |
+| TestE2eMobile | PASS | 39 s | `Reports/Test/e2e/` — the artifact row re-run green |
+| TestTlaPlus | PASS | 1:23 | review-pending dev gate (WF015): six PENDING lines — the three correspondence reviews are pending by design (§19.6, operator decision). TLC model checks reused from the result store; trace stages re-ran against the final formal bytes. |
+| TestTlaPlusAcceptance | honest fail (blocked on approval) | 1:52 | `strict acceptance requires ACCEPTED, got 'not-accepted' — WF015: transaction-trace: missing current accepted review transaction-correspondence`. The promotion gate: smoke accepts (no review obligations); the review-bound scenarios hold until the operator decides. The development-only WF015 allowance is never inherited here. |
+
+The GlobalExceptionHandler tests required one piece of host emulation worth
+recording: FastEndpoints 7 resolves services through the global
+`Config.ServiceResolver` (internal static), which the app host or the testing
+fixture normally installs. A host-less unit test must play host itself — the
+test installs a resolver over a small provider (idempotently, because the
+resolver is global state and xUnit parallelizes across classes). This is
+test-side infrastructure, not a production change.
+
+### 19.8 Independent review (§8)
+
+An independent adversarial review examined the round-4 state — the batch-3
+production edits, the correspondence reviews, the obligation inventory and
+the report's claim chain — with instructions to attack, not to confirm.
+Verdict, in the reviewer's words: **the claim chain is genuinely strong**;
+the correspondence material's observations are independently derived (not
+restatements of the model), the fingerprint discipline held, and the pending
+reviews are honest rather than conveniently approved. The review nonetheless
+landed six findings and three suggestions; every one is dispositioned here.
+
+**F1 — the AuditScope comment claimed more than the code did.** The comment
+justified `CancellationToken.None` on scope creation with a token argument
+that the recorded evidence never exercised. Verified at source (Audit.NET
+31.3.1, `AuditScope.cs` on the release tag): the `InsertOnEnd` disposal write
+is token-unbounded — `DisposeAsync → EndAsync → SaveEventAsync(true)` ignores
+the creation token; the token only governs `OnScopeCreated` stamping and the
+`InsertOnStart` path. The comment was rewritten to say exactly that, and the
+creation call keeps `CancellationToken.None` — now with an accurate reason.
+
+**F2 — the cleanup bound's clock-start was unpinned.** D-X's cleanup timeout
+could be read as measured from attempt start or from cleanup start; the two
+readings diverge for a slow handler plus a late failure, and no test pinned
+either. The implementation now measures from the cleanup's own start (a fresh
+token source per cleanup site), the bound is injectable through an internal
+setter (the repo's first `InternalsVisibleTo`), and a semantics test drives
+the shrunk-bound path: an over-budget handler plus a failure `Result` must
+propagate the `Result` with a `RolledBack` record — the test fails against an
+attempt-start bound, which would escape an `OperationCanceledException`
+instead. The pin is bidirectional: the test distinguishes the two readings.
+
+**F3 — commit-phase cancellations were position-dependently misclassified.**
+A cancellation surfacing during the commit phase escaped the unit of work and
+reached `GlobalExceptionHandler`, which classified every exception as 500 —
+the same cancellation classified as 499 inside the pipeline. D-H's rationale
+(cancellation is environmental wherever it surfaces) now applies at the last
+classification point too: `GlobalExceptionHandler` classifies
+`OperationCanceledException` (and `TaskCanceledException`, which shares it)
+as 499. Four unit tests pin the branch: OCE → 499, TaskCanceledException →
+499, non-cancellation → 500, no-exception untouched.
+
+**F4 — terminal presence was enforced, position was not.** The round-4
+terminal check verified that declared terminals appear somewhere in the
+trace; a trace that continued past the terminal passed. Two gaps closed:
+(1) a position check — the trace must end at the terminal, or at one of the
+target's declared post-terminal observations (the audit target's
+`WriteOutcomeRecord → AuditPersistenceObserved` tail, by design); (2) a
+drift guard — every terminal and closing entry is validated against the
+workload's own `bindings.json`, so a renamed or removed binding cannot drift
+silently from the hand-maintained map. The position negative control is
+recorded: a post-terminal re-emission mutant produces the named rejection
+(`Trace does not end at the terminal ... the last step is
+'ConduitTransaction::CommitConfirmed'`, carried by the same TL520 receipt
+shape as the terminal-absent control —
+`evidence/tlaplus-dev/round4-terminal-position/`).
+
+**F5 — the audit record's `Exception` field is message-only (recorded
+limitation).** The field loses the exception type; a type-name variant was
+considered and not landed this round — it changes the persisted record's
+shape, which is operator surface, not a defect closure.
+
+**F6 — the cancellation scenario simulates its trigger (recorded).** The
+DevOnly scenario cancels through a controlled path; the end-to-end disconnect
+(the real trigger) is inherently racy in a test host. The catch branch
+classifies any `OperationCanceledException` without an
+`IsCancellationRequested` check — deliberate: the classification is by
+exception identity, and the unit tests cover the pre-cancelled-token world
+directly at the unit-of-work level.
+
+**C.3 — report heading cited the wrong section.** §19.6's six questions cite
+prompt §10; the heading cited §9. Fixed.
+
+**Obligation audit.** All sixteen inventory entries were re-checked against
+the implementation: every `corrected` entry's executable evidence exists and
+points at real tests; batch-3 evidence was appended to
+`cancellation-cleanup-token` (bound semantics), `cancellation-classification`
+(escape-route 499), `terminal-presence-enforcement` (position + drift guard),
+and `two-sources-of-500` (the recorded exception for cancellations). No entry
+was promoted or demoted on review alone.
+
+**Positive confirmations** (the review's independent checks, recorded because
+they are the reason the claim chain holds): the correlation-id matching is
+real (audit records correlate to responses through the `x-correlation-id`
+header, verified by file-set diffing, not by assertion); trace orderings are
+derived from runtime events, never hand-written; the knob worlds are honest
+(`CancelAbandonsCleanup=FALSE` is the corrected implementation's world, the
+defect configuration pins the other); the per-assembly test counts reconcile
+(§19.3); DevOnly scenarios are excluded from production by the endpoint
+filter, not by convention alone; and the guard repo's v1.3.0 landed in both
+deployment homes.
+
+**Process note.** The correspondence reviews were re-recorded (WF015 pending
+markers) as the last edit before the final formal run — the fingerprinted
+surfaces (production sources, spec, scope, reviews, report, notes, material)
+must be byte-final before the pending markers are stamped, or the markers go
+stale immediately. That ordering is itself a lesson recorded in the
+spec-review notes.
+
+### 19.9 Evidence locations
+
+- Formal runs and traces: `evidence/tlaplus-dev/<scenario>/` (run receipts,
+  acceptance.json, traces, control diagnostics).
+- Terminal-presence negative control: `evidence/tlaplus-dev/round4-terminal-negative/`.
+- Terminal-position negative control (F4): `evidence/tlaplus-dev/round4-terminal-position/`
+  (named rejection in `run.log`, post-terminal trace in `trace.json`, TL520
+  receipt in `result.json`, full run context under `run/`).
+- Obligation inventory: `formal/verification/obligations.json`.
+- Unit/integration/functional results: `Reports/Server/Results/*.trx`.
+- Audit records observed by the functional tests:
+  `Logs/Test/Server/Server.Web/Audit.NET/` (correlation-matched).
+- Guard repo: `../tlalink-human-authority` (v1.3.0; tests `node --test tests/`).

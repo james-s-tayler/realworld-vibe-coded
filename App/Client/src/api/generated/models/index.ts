@@ -294,6 +294,15 @@ export function createFeatureManagementSectionFromDiscriminatorValue(parseNode: 
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {FrameworkMarkerRequest}
+ */
+// @ts-ignore
+export function createFrameworkMarkerRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoFrameworkMarkerRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {InviteRequest}
  */
 // @ts-ignore
@@ -668,6 +677,17 @@ export function deserializeIntoFeatureManagementSection(featureManagementSection
 }
 /**
  * The deserialization information for the current model
+ * @param FrameworkMarkerRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoFrameworkMarkerRequest(frameworkMarkerRequest: Partial<FrameworkMarkerRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "marker": n => { frameworkMarkerRequest.marker = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param InviteRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -954,6 +974,15 @@ export interface FeatureManagementSection extends Parsable {
      * The feature_flags property
      */
     featureFlags?: FeatureFlagEntry[] | null;
+}
+/**
+ * Identifies one framework verification run. The marker makes everyscenario's mutation uniquely observable (the persisted username isprefixed with it) and is echoed through the audit correlation so a testcan match its own records.
+ */
+export interface FrameworkMarkerRequest extends Parsable {
+    /**
+     * A unique token for this scenario run.
+     */
+    marker?: string | null;
 }
 export interface InviteRequest extends Parsable {
     /**
@@ -1268,6 +1297,17 @@ export function serializeFeatureFlagsResponse(writer: SerializationWriter, featu
 export function serializeFeatureManagementSection(writer: SerializationWriter, featureManagementSection: Partial<FeatureManagementSection> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!featureManagementSection || isSerializingDerivedType) { return; }
     writer.writeCollectionOfObjectValues<FeatureFlagEntry>("feature_flags", featureManagementSection.featureFlags, serializeFeatureFlagEntry);
+}
+/**
+ * Serializes information the current object
+ * @param FrameworkMarkerRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeFrameworkMarkerRequest(writer: SerializationWriter, frameworkMarkerRequest: Partial<FrameworkMarkerRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!frameworkMarkerRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("marker", frameworkMarkerRequest.marker);
 }
 /**
  * Serializes information the current object

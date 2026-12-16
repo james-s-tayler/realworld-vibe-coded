@@ -12,9 +12,9 @@
       "decision": "D-X",
       "spec_property": "TransactionProtocol::CancellationSafety; CancelAbandonsCleanup knob; CancelDuringCleanupAction",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch-branch and failure-branch rollback)",
-      "executable_evidence": "Server.UnitTests UnitOfWorkTests: cancelled-token cleanup tests (original exception preserved; record persists with the honest classification)",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests: cancelled-token cleanup tests (original exception preserved; record persists with the honest classification); DevOnly scenario persist-then-fail through the real pipeline (FunctionalVerificationTests: 422, mutation rolled back, RolledBack record) — Server.FunctionalTests/FrameworkTest. The cleanup bound is measured from the cleanup's own start (the token source is created when cleanup begins, not when the attempt begins) — pinned by a semantics test that shrinks the bound via the internal setter and drives an over-budget handler (the failure Result propagates with a RolledBack record; an attempt-start bound would escape an OperationCanceledException instead).",
       "resolution_criteria": "A pre-cancelled request token no longer prevents or masks transaction cleanup; cleanup uses an independent bounded policy; the original failure survives.",
-      "notes": "Round-4 authorization (adversarial-review-4 §4.1). Model knob CancelAbandonsCleanup=FALSE is the corrected implementation's world; TransactionControlCancel.cfg pins the defect world."
+      "notes": "Round-4 authorization (adversarial-review-4 §4.1). Model knob CancelAbandonsCleanup=FALSE is the corrected implementation's world; TransactionControlCancel.cfg pins the defect world. Round-4 review finding F2: the bound's clock-start was unpinned; the semantics is now pinned in both directions (the test fails against an attempt-start bound)."
     },
     {
       "id": "cleanup-failure-preservation",
@@ -24,7 +24,7 @@
       "decision": "D-X",
       "spec_property": "TransactionProtocol::CancellationSafety; RollbackFails",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch branch)",
-      "executable_evidence": "Server.UnitTests UnitOfWorkTests: rollback-failure preservation tests; transaction trace commit-failure mode (record persists without a classification)",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests: rollback-failure preservation tests; transaction trace commit-failure mode (record persists without a classification); DevOnly scenario commit-failure (FunctionalVerificationTests: record without TransactionStatus, carrying the Exception field).",
       "resolution_criteria": "When the cleanup rollback itself throws, the original exception is rethrown and the outcome is recorded honestly instead of being masked.",
       "notes": "Adjacent fact established round 2: a rollback that throws on a closed connection left the record persisted unfielded."
     },
@@ -36,7 +36,7 @@
       "decision": "D-E",
       "spec_property": "TransactionAudit::ExceptionPathRecordsOutcome; AuditSoundness; MissingOutcomeIsUnknown; DiscardOutcomeRecord",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch branch: stamp + persist, no Discard)",
-      "executable_evidence": "Server.UnitTests UnitOfWorkTests (exception path records RolledBack + Exception); audit trace stages; audit-control-soundness pins the discard world",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests (exception path records RolledBack + Exception); audit trace stages; audit-control-soundness pins the discard world; DevOnly scenarios throw-after-flush (recorded CriticalError outcome — the pipeline classifies handler exceptions before the unit of work) and commit-failure (uncertain record) — Server.FunctionalTests/FrameworkTest.",
       "resolution_criteria": "Confirmed rollbacks record RolledBack; uncertain outcomes (cleanup failed) are explicitly distinguishable (record present, no classification, Exception field); audit records never falsely claim success.",
       "notes": "Round-4 authorization (§4.3). Audit model main check already carried ExceptionPathRecordsOutcome=TRUE; the control (FALSE) remains the negative control for the corrected defect."
     },
@@ -48,9 +48,9 @@
       "decision": "D-H",
       "spec_property": "ResultVocab::Results vocabulary (success/error class split); ExceptionHandlingBehavior provenance",
       "implementation": "App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs; ResultStatus.Canceled; ResultExtensions mapping; formal/ResultVocab.tla",
-      "executable_evidence": "Server.UnitTests ExceptionHandlingBehavior cancellation tests; DevOnly functional cancellation scenario (HTTP response semantics)",
+      "executable_evidence": "Server.UnitTests ExceptionHandlingBehaviorTests cancellation tests; DevOnly functional cancellation scenario end to end (HTTP 499 + ProblemDetails + RolledBack/Canceled audit record) — Server.FunctionalTests/FrameworkTest. The escape route is classified too: a cancellation that leaves the unit of work (commit-phase) reaches GlobalExceptionHandler, which classifies OperationCanceledException (and TaskCanceledException) as 499 — Server.UnitTests GlobalExceptionHandlerTests (4 tests: OCE, TaskCanceledException, non-cancellation 500, no-exception).",
       "resolution_criteria": "OperationCanceledException from a handler maps to a cancellation-specific Result status and HTTP response, distinct from CriticalError; audit classification follows the same split.",
-      "notes": "Round-4 authorization (§4.2). HTTP code 499 (de facto client-closed-request code; no pre-existing convention in the repo — recorded as the chosen semantics)."
+      "notes": "Round-4 authorization (§4.2). HTTP code 499 (de facto client-closed-request code; no pre-existing convention in the repo — recorded as the chosen semantics). Round-4 review finding F3: commit-phase cancellations were position-dependently misclassified as 500; GlobalExceptionHandler now shares D-H's classification."
     },
     {
       "id": "retry-preconditions",
@@ -119,10 +119,10 @@
       "status": "corrected",
       "decision": null,
       "spec_property": "scope.json required_bindings; CommandSettled / RequestCompleted / QueryRequestCompleted / WriteOutcomeRecord",
-      "implementation": "formal/TransactionTrace.cs (post-completion read-back requiring the declared terminal events)",
-      "executable_evidence": "Negative control: terminal event omitted -> workload rejection (recorded in the report §19)",
-      "resolution_criteria": "A trace whose workload omits a required terminal event is rejected, not silently conformed.",
-      "notes": "Round 2 established terminal observations; round 3 left terminality 'matched, not enforced'; round 4 closes the enforcement gap."
+      "implementation": "formal/TransactionTrace.cs (post-completion read-back requiring the declared terminal events, their position, and bindings.json consistency)",
+      "executable_evidence": "Negative control: terminal-absent mutant -> workload rejection with the named diagnostic (evidence/tlaplus-dev/round4-terminal-negative). Position negative control: a post-terminal re-emission mutant -> the trace must END at the terminal (or the target's declared post-terminal observation) — named rejection (evidence/tlaplus-dev/round4-terminal-position). Drift guard: every terminal/closing entry is validated against the workload's own bindings.json, so a renamed or removed binding cannot drift silently. The healthy traces carry their terminals (evidence/tlaplus-dev).",
+      "resolution_criteria": "A trace whose workload omits its required terminal event, or ends after it (outside the declared post-terminal observations), is rejected, not silently conformed; the terminal map cannot drift from the workload's bindings.",
+      "notes": "Round 2 established terminal observations; round 3 left terminality 'matched, not enforced'; round 4 closes the enforcement gap. Round-4 review finding F4: presence-only enforcement and a hardcoded terminal map — both closed (position check + bindings.json consistency guard)."
     },
     {
       "id": "destructive-reset-ownership",
@@ -144,7 +144,7 @@
       "decision": null,
       "spec_property": "Authority provenance (skill principle 10); WF001 origin consistency",
       "implementation": "tlalink-human-authority guard occurrence scan extended to -c / command-substitution arguments (guard repo)",
-      "executable_evidence": "Guard policy tests: wrapped record-review with a verdict is denied; pending marker allowed",
+      "executable_evidence": "Guard policy tests (tlalink-human-authority v1.3.0, 122/122): record-review inside a quoted -c argument denies; pending/agent inside -c allow; quoted echo data still skips; both harness homes redeployed (activation binding verified).",
       "resolution_criteria": "The container-wrapper bypass surface (quoted text treated as data) is closed for record-review verdicts; the guard remains a policy boundary, not an OS security boundary.",
       "notes": "The residual honesty statement (hooks are not a security boundary) is retained in the report."
     },
@@ -170,7 +170,7 @@
       "implementation": "ExceptionHandlingBehavior (in-pipeline conversion) vs UnitOfWork/commit exceptions escaping to GlobalExceptionHandler",
       "executable_evidence": "Pipeline controls pin both routings; commit-failure trace mode witnesses the escape",
       "resolution_criteria": "A decision on whether infrastructure exceptions should also convert to Results (provenance unification) — no behaviour change forced this round.",
-      "notes": "Same status code (500), different provenance and logging surface. Kept visible."
+      "notes": "Same status code (500), different provenance and logging surface. Kept visible. Round-4 review finding F3: cancellations are the recorded exception — GlobalExceptionHandler classifies OCE/TaskCanceledException as 499 (D-H), so cancellation no longer depends on the phase in which it surfaces; other infrastructure exceptions keep 500."
     },
     {
       "id": "result-contract-invalid-states",
@@ -180,7 +180,7 @@
       "decision": null,
       "spec_property": "ResultVocab::IsSuccess (the success rule); ResultExtensions exhaustive status mapping",
       "implementation": "App/Server/src/Server.SharedKernel/Result/Result.cs; Server.Infrastructure/ResultExtensions.cs (exhaustive switches — a new ResultStatus fails the build until mapped)",
-      "executable_evidence": "Exhaustive-switch compiler guard; Result mapping tests; Created-branch await fix (newly discovered defect, corrected)",
+      "executable_evidence": "Exhaustive-switch compiler guard; Result mapping tests; Created-branch await fix (both switch methods — newly discovered defect, corrected); DevOnly persist scenario proves the Ok branch carries the value (200 + username).",
       "resolution_criteria": "Invalid or contradictory states are rejected mechanically where a cheap mechanism exists; remaining conventions are recorded.",
       "notes": "Findings: implicit operator T unwraps unsuccessful Results to default (existing usage — preserved); Created null-value branch did not await SendResultAsync (fixed); status/Value contradictions are constructor-reachable but factory-guarded."
     },

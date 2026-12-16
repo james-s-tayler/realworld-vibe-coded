@@ -507,15 +507,18 @@ internal static class Program
 
     TraceRuntime.Complete(args[0]);
 
-    // Terminal presence — the correspondence claim's terminal obligation is
-    // MECHANICALLY required, not merely matched (§7 gap 1, round 4). TLMatch
-    // validates recorded prefixes: a workload that simply omitted its
-    // terminal event would still conform. This read-back makes the declared
-    // terminal observation part of every conformance stage: the trace must
-    // contain the target's terminal event (CommandSettled /
-    // RequestCompleted / QueryRequestCompleted / WriteOutcomeRecord), or the
-    // workload fails. Negative control: omitting the terminal emission
-    // rejects with the named diagnostic (round-4 evidence).
+    // Terminal presence AND position — the correspondence claim's terminal
+    // obligation is MECHANICALLY required, not merely matched (§7 gap 1,
+    // round 4). TLMatch validates recorded prefixes: a workload that simply
+    // omitted its terminal event would still conform. This read-back makes
+    // the declared terminal observation part of every conformance stage:
+    // the trace must contain the target's terminal event (CommandSettled /
+    // RequestCompleted / QueryRequestCompleted / WriteOutcomeRecord) AND
+    // END at it — or at the target's declared post-terminal observation —
+    // or the workload fails; the terminal map is drift-guarded against the
+    // workload's own bindings.json (round-4 review findings). Negative
+    // control: omitting the terminal emission rejects with the named
+    // diagnostic (round-4 evidence).
     RequireTerminalObservation(args[0], mode);
   }
 
@@ -525,6 +528,19 @@ internal static class Program
   /// (scope.json). The emitted steps are the fully-qualified binding steps
   /// ("Target::Step"), so the target is derived from the trace's own events,
   /// never assumed; the requirement is the target's declared terminal.
+  ///
+  /// Terminality is enforced in two positions (round-4 review findings):
+  /// PRESENCE — the terminal must appear in the trace; and POSITION — the
+  /// trace must END at the terminal, or at a binding declared as the
+  /// target's post-terminal observation (ConduitAudit's independent database
+  /// inspection, which follows the persistence outcome by design). A
+  /// terminal mid-sequence does not establish that the correspondence
+  /// claim's terminal is the attempt's closing word.
+  ///
+  /// The terminal map and the closing sets are copies of scope.json's
+  /// declared structure; the bindings-consistency guard below verifies every
+  /// entry against the workload's own generated bindings.json (written from
+  /// the same scope), so a renamed or removed binding cannot drift silently.
   /// </summary>
   private static void RequireTerminalObservation(string tracePath, string mode)
   {
@@ -551,6 +567,38 @@ internal static class Program
       _ => throw new InvalidOperationException($"Unknown correspondence target '{target}'."),
     };
 
+    // The bindings a trace may END at: the terminal itself, plus — for the
+    // audit target — the post-terminal independent observation (the database
+    // inspection that follows the persistence outcome by design). Every
+    // other target closes at its terminal.
+    string[] closingBindings = target switch
+    {
+      "ConduitAudit" => ["ConduitAudit::WriteOutcomeRecord", "ConduitAudit::AuditPersistenceObserved"],
+      _ => requiredTerminals,
+    };
+
+    // Drift guard: every terminal and closing entry must be a real binding
+    // step of the target in the workload's own bindings.json (the trace's
+    // sibling generated/ directory — tlalink writes both from the same
+    // scope). A renamed or removed binding fails here instead of drifting.
+    var bindingsPath = Path.Combine(Path.GetDirectoryName(tracePath) ?? string.Empty, "generated", "bindings.json");
+    if (File.Exists(bindingsPath))
+    {
+      using var bindingsDocument = JsonDocument.Parse(File.ReadAllText(bindingsPath));
+      var targetBindings = bindingsDocument.RootElement.GetProperty("events").EnumerateArray()
+          .Where(e => e.GetProperty("model").GetString() == target)
+          .Select(e => e.GetProperty("step").GetString() ?? string.Empty)
+          .ToHashSet();
+      var unknown = requiredTerminals.Concat(closingBindings).Distinct()
+          .Where(b => !targetBindings.Contains(b)).ToList();
+      if (unknown.Count > 0)
+      {
+        throw new InvalidOperationException(
+            $"Terminal/closing binding(s) {string.Join(", ", unknown)} are not bindings of '{target}' " +
+            "in bindings.json — the terminal map has drifted from the workload's declared bindings.");
+      }
+    }
+
     var emitted = new HashSet<string>(emittedSteps);
     var missing = requiredTerminals.Where(t => !emitted.Contains(t)).ToList();
     if (missing.Count > 0)
@@ -559,6 +607,14 @@ internal static class Program
           $"Terminal observation(s) {string.Join(", ", missing)} absent from the trace — " +
           $"the correspondence claim requires the terminal ({target}); TLMatch validates " +
           "prefixes, so terminality is enforced here, not by the trace matcher.");
+    }
+
+    var lastStep = emittedSteps[^1];
+    if (!closingBindings.Contains(lastStep))
+    {
+      throw new InvalidOperationException(
+          $"Trace does not end at the terminal ({target}): the last step is '{lastStep}', " +
+          $"expected one of {string.Join(", ", closingBindings)}.");
     }
   }
 
