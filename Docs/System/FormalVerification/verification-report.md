@@ -1819,7 +1819,10 @@ state-space statistics with the authoritative TLC results:
 
 All four scenarios agree on verdict (**ok**) and on the distinct/generated state
 counts. **Parity is established** — TLC stays authoritative, and WarpSpec (CPU)
-is now a validated differential oracle for these models. The control
+is now a validated differential oracle for these models. The raw WarpSpec
+invocations are recorded under `evidence/tlaplus-dev/warpspec-parity/` (gitignored
+as data, like all TlaLink evidence; the table above is the durable record, and
+`warpspec` is deterministic, so the invocations re-derive). The control
 configurations behave identically under both checkers (e.g. the persistence
 control reports its expected violation under WarpSpec exactly as under TLC).
 
