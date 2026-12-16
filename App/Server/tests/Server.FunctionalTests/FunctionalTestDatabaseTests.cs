@@ -57,6 +57,38 @@ public class FunctionalTestDatabaseTests : AppTestBase
   }
 
   [Fact]
+  public void IsAuthorizedDisposableDatabase_AcceptsOnlyTheTestsOwnDatabases()
+  {
+    // The fixture's own database and the scratch databases the tests create are
+    // authorized (the fixture's name is case-insensitive, as SQL Server is).
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("Conduit").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("conduit").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitResetTest123").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitResetMissing456").ShouldBeTrue();
+
+    // Anything else — a shared or production database under a related name — is not.
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitProduction").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitReporting").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("SomeSharedDb").ShouldBeFalse();
+  }
+
+  [Fact]
+  public async Task ResetAsync_RejectsADatabaseTheTestsDoNotOwn()
+  {
+    // Negative control: an unsafe configuration — a connection string pointing at a
+    // database outside the authorized disposable set — must be rejected, and the
+    // database must survive the refused reset.
+    var databaseName = $"ConduitProduction{Guid.NewGuid():N}";
+    var connectionString = BuildConnectionString(databaseName);
+    await CreateDatabaseAsync(databaseName);
+
+    await Should.ThrowAsync<InvalidOperationException>(
+      () => FunctionalTestDatabase.ResetAsync(connectionString));
+
+    (await DatabaseExistsAsync(databaseName)).ShouldBeTrue();
+  }
+
+  [Fact]
   public void FixtureInitialisation_AppliesEveryMigrationAndLeavesNoForeignHistory()
   {
     using var scope = Fixture.Services.CreateScope();

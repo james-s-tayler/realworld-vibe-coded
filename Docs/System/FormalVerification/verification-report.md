@@ -1716,3 +1716,51 @@ approval path (the commands at the end of `correspondence-review-material.md`
 run by the operator) plus the pending-marker discipline. No change was forced
 here: the agent's records this round are all `pending`, and the strict
 acceptance target stays blocked until the operator approves.
+
+### 18.3 Finding 3 — destructive database operation safety
+
+**The mechanism under review**: the functional-test fixture drops its configured
+database before the app host starts (`ApiFixture.PreSetupAsync` →
+`FunctionalTestDatabase.ResetAsync`), so the startup migration always runs
+against a clean slate — resolving the "There is already an object named …"
+conflict that divergent branch migration lineages caused. The same precondition
+CI gets from a fresh SQL Server container and the Postman targets from
+`DbResetForce`.
+
+**The gap**: the drop previously reached *whatever* database the connection
+string named. That was trust-based, not mechanical — a misconfigured connection
+string (pointing the functional tests at a shared or production database) would
+have been dropped without protest.
+
+**The smallest appropriate change — mechanical restriction (rung 2: mechanical
+rejection)**: `FunctionalTestDatabase` now declares its authorized disposable
+databases explicitly and `ResetAsync` rejects anything else **before connecting**:
+
+- `IsAuthorizedDisposableDatabase(name)` accepts exactly two kinds: the
+  fixture's own database (`Conduit` — case-insensitive, as SQL Server is) and
+  the scratch databases the regression tests create (`ConduitReset*`, which
+  covers `ConduitResetTest*` and `ConduitResetMissing*`).
+- `ResetAsync` throws `InvalidOperationException` with a named cause when the
+  connection string points at any other database — a database the tests do not
+  own — so the destructive `DROP DATABASE` can never silently reach beyond the
+  test fixture.
+
+A rung-1 form (a type that only *represents* authorized databases) was
+considered and set aside: the database name is parsed from a connection string
+at runtime, so mechanical rejection at the single destructive seam is the
+smaller honest change. This is stated on the ladder deliberately — a detection
+fix where a rejection would do would be a downgrade.
+
+**Negative controls** (the mechanism ships with fixtures that fail without it):
+
+- `IsAuthorizedDisposableDatabase_AcceptsOnlyTheTestsOwnDatabases` — the
+  predicate accepts the fixture database and the scratch prefix, and rejects
+  related-but-unauthorized names (`ConduitProduction`, `ConduitReporting`,
+  `SomeSharedDb`).
+- `ResetAsync_RejectsADatabaseTheTestsDoNotOwn` — an unsafe configuration (a
+  database outside the authorized set) is refused, **and the database survives
+  the refused reset** — proving the drop never reached it.
+
+**Evidence**: `TestServer` — 331 tests passing (163 unit + 7 integration +
+161 functional; the functional count rose from 159 to 161 with this finding's
+two tests), exit 0.
