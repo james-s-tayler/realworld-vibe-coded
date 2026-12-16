@@ -30,9 +30,12 @@ services:
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Conduit;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true;Command Timeout=60"
       Audit__LogsPath: /app/Logs/Test/e2e/Server.Web/Audit.NET
       Serilog__WriteTo__1__Args__Path: /app/Logs/Test/e2e/Server.Web/Serilog/logs.txt
-    ports:
-      - "${PORT_API_HTTP:-5000}:5000"
-      - "${PORT_API_HTTPS:-5001}:5001"
+    # No host port mappings: the tests reach the API over the compose network
+    # (PLAYWRIGHT_BASE_URL=https://api:5001) and the healthcheck is internal.
+    # Mapping the host ports made the main checkout contend with whatever owns
+    # 5000/5001 on the host (on this host the MLflow tracking server owns 5000
+    # — "address already in use"). For ad-hoc debugging use `docker compose
+    # port api 5001` or exec into the container.
     volumes:
       - ../../Logs:/app/Logs
     healthcheck:
