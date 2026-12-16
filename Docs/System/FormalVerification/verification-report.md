@@ -631,17 +631,27 @@ WarpSpec parity (per spec, from `formal/`):
 | `114bf435` | TestE2e/TestServerPostman*: drop host port mappings (MLflow/dev-deps collisions) |
 | `c2b191c8` | CI: remove the formal-verification job (local-only acceptance) |
 | `70d380a4` | Spec review notes (subagent deliverable; F-list applied) |
-| `6ce88ac5` | Report rewrite (final correspondence state, resolved finding 9, state counts, limitations) + correspondence review activation: three `*-correspondence` obligations with agent-origin recorded decisions (WF015 satisfied), human review material, pre-commit surface derived from the components' machine-readable declarations + partially-staged gate, report + harness doc review sections. Vacuous audit test fixed in the same commit (finding 1): corrected `RolledBack` contract assertion + exception-path discard regression; mutation proof (discard-on-failure mutant rejected, 1/163) |
-| *(this commit)* | Report: finding-1 resolution detail, full-sweep reproduction procedure; correspondence review material |
+| `2c5ff898` | Report rewrite: final correspondence state, resolved finding 9, updated state counts and limitations |
+| `6ce88ac5` | Correspondence review activation: three `*-correspondence` obligations with agent-origin recorded decisions; pre-commit surface derived from the components' machine-readable declarations + partially-staged gate (hook rides along). Vacuous audit test fixed in the same commit (finding 1): corrected `RolledBack` contract assertion + exception-path discard regression; mutation proof (discard-on-failure mutant rejected, 1/163) |
+| `d80ad01f` | Correspondence review material (`correspondence-reviews.md`); report finding-1 resolution detail, full-sweep reproduction procedure |
+| `db5fb83b` | WF015 review wiring (obligations attached to the trace requirements) + origin-flip and corrupt negative controls; phase-5 mutation record (commit-on-failure rejected via SP001; skip-rollback escaped, cause recorded); 15-target inventory with measured durations; rule-doc updates |
+| *(this commit)* | Report §11 completion; review decisions re-recorded against the final report |
+
+**Final verified commit:** the repository state this report describes —
+the final verification evidence (15-target sweep, strict acceptance,
+controls) corresponds to it; the commit after it touches only this report's
+commit table and the re-recorded review decisions (same claims, fresh
+fingerprints), re-verified by a final strict acceptance run.
 
 **Follow-ups:** query-path conformance drive (query bypass of the owned
 transaction — workload mode + bindings); human-authority promotion of the
-correspondence reviews (flip the obligations' `origin` to `human` — the
-recorded agent decisions then read as origin-mismatch and WF015 re-opens
-them; verified negative control); the §6 implementation fixes still open
-(each has a model knob that turns the gap into a rejected world); re-run
-the WarpSpec parity qualification against the post-rework state spaces;
-port the reference's WarpSpec qualification harness if the suite grows.
+correspondence reviews (flip the obligations' `origin` to `human` and
+re-record the decisions — the origin is inside the obligation hash, so the
+flip alone reads stale; verified negative control); the §6 implementation
+fixes still open (each has a model knob that turns the gap into a rejected
+world); re-run the WarpSpec parity qualification against the post-rework
+state spaces; port the reference's WarpSpec qualification harness if the
+suite grows.
 
 ## 12. Test target inventory (acceptance gate)
 
