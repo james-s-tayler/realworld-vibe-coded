@@ -31,14 +31,14 @@
       "scenario": "transaction",
       "stage": "transaction-model",
       "expected": "passed",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
     },
     {
       "id": "transaction-realistic",
       "scenario": "transaction",
       "stage": "transaction-realistic",
       "expected": "passed",
-      "config_sha256": "9c76127f3b338eadefaa4db9b9ff19f6e9445641c4e907eae8eb152623a64ff6"
+      "config_sha256": "490be129800b7011922e4df96a142aa55a4b89f8fef35a22b86ba5c60c446ade"
     },
     {
       "id": "transaction-control-commit",
@@ -47,7 +47,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant NoCommitOnFailure is violated.",
-      "config_sha256": "c8e063a5935fca9cd8bfe8d053f9497fe34d73745451f5e15cde64d2d13afee8"
+      "config_sha256": "897d8499c28a821e9e1eccb3711c589b976ae9e76304eee9f8b014f2db58532e"
     },
     {
       "id": "transaction-control-no-unique",
@@ -56,7 +56,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant NoDuplicateEffects is violated.",
-      "config_sha256": "5509b7902d30439871bf285e4c1b214e5513fc33656073108c43f92b62dfae32"
+      "config_sha256": "f4792c05c37ed604113986c074606e5fef3e99c496369da79159c8a9ca84cc6c"
     },
     {
       "id": "transaction-control-ambiguous",
@@ -65,7 +65,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant OutcomeSoundness is violated.",
-      "config_sha256": "eea374ec900af4a4b465e33b002d61aea54ba4a6e6a2d2d7f3190ae8ca8256a0"
+      "config_sha256": "0adf65145494f5ccd6656df35b68eeb5c7103c67a9ab888132eb75a49c5fbb83"
     },
     {
       "id": "transaction-control-retry-state",
@@ -74,7 +74,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant RetryIsolation is violated.",
-      "config_sha256": "81d8518705eef0ec2cba8f4d096bfa756babe3725bf0a1974953d5c9f990d875"
+      "config_sha256": "7375c4cd5e694aa6a121058d4bb8be93a98fdb8f4877491fb0d28fb32eee1964"
     },
     {
       "id": "transaction-control-cleanup",
@@ -83,7 +83,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant TransactionCleanup is violated.",
-      "config_sha256": "3e420a88041bd23419e433c0f3f7ecb94e93cddd70ca8bf38ec2c4cb1bae8def"
+      "config_sha256": "102721f4a7c0b8ba259fb262407e92c7505d2ed85522ecc42bcf407e2020a80d"
     },
     {
       "id": "transaction-control-cancel",
@@ -92,7 +92,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant CancellationSafety is violated.",
-      "config_sha256": "3bf0bc61d936194f41c5bf6737f9a37979cf02c442e274bff94e1f311a2e3d01"
+      "config_sha256": "fc92d2263c3b03d100d32cce948e4eba4e994fdc39dd9fadb2c606489a9f3123"
     },
     {
       "id": "transaction-control-premature",
@@ -101,7 +101,16 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant SuccessRequiresCommit is violated.",
-      "config_sha256": "1f63f67fb28cfb5f016762980bbebe9d3f196cc211359a118de653d5331eeb95"
+      "config_sha256": "1feeb134f8bc3dcc56a512be85cc1fd7a2043fdfa179a2209c1b23c1a9845185"
+    },
+    {
+      "id": "transaction-control-pre-cancelled",
+      "scenario": "transaction",
+      "stage": "transaction-control-pre-cancelled",
+      "expected": "rejected",
+      "diagnostic": "TLC2116",
+      "diagnostic_text": "Temporal property PreCancelledSettlesUnrecorded was violated.",
+      "config_sha256": "9a8db5e685f2f67688232b665e32fd49886f352af35e7dc6f471139a365ac170"
     },
     {
       "id": "transaction-no-progress",
@@ -110,21 +119,21 @@
       "expected": "rejected",
       "diagnostic": "TLC2116",
       "diagnostic_text": "Temporal property WitnessAttempted was violated.",
-      "config_sha256": "801091804af67d387f122bcbb0b0382e83eeae0cf0d16521a6ecbf4e1dad0f34"
+      "config_sha256": "93414401f66e6c33ae3478575c88036d778451aeda8b3aba0c379d9dc5e5bc64"
     },
     {
       "id": "transaction-witnesses",
       "scenario": "transaction",
       "stage": "transaction-witnesses",
       "expected": "passed",
-      "config_sha256": "ebabc75d1aa70400f2875c32132192fcc5814351ad77ab18661161c3bdf4cb34"
+      "config_sha256": "40daca354362b543747e0331d6a44acb0877e3db32ce64fe5cb032de0ce6c270"
     },
     {
       "id": "transaction-trace",
       "scenario": "transaction",
       "stage": "transaction-trace",
       "expected": "passed",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
       "reviews": [
         "transaction-correspondence"
       ]
@@ -136,21 +145,31 @@
       "expected": "rejected",
       "diagnostic": "TL511",
       "diagnostic_text": "The complete recorded execution has no witness in the selected model and hidden-step assumptions.",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
     },
     {
       "id": "transaction-trace-commit-failure",
       "scenario": "transaction",
       "stage": "transaction-trace-commit-failure",
       "expected": "passed",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
     },
     {
       "id": "transaction-trace-result-failure",
       "scenario": "transaction",
       "stage": "transaction-trace-result-failure",
       "expected": "passed",
-      "config_sha256": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7"
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
+    },
+    {
+      "id": "transaction-trace-pre-cancelled",
+      "scenario": "transaction",
+      "stage": "transaction-trace-pre-cancelled",
+      "expected": "passed",
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+      "reviews": [
+        "transaction-correspondence"
+      ]
     },
     {
       "id": "pipeline-model",

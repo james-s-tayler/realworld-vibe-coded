@@ -59,8 +59,28 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
     catch (OperationCanceledException ex)
     {
       // D-H: cancellation is an environmental, expected end — not an
-      // internal application failure. Classifying it as CriticalError (500)
-      // mislabels the HTTP provenance and the audit classification.
+      // internal application failure. Round-5 §1: the exception TYPE alone
+      // does not establish that the CLIENT cancelled — the attributed token
+      // decides. Client-request cancellation (and handler-originated
+      // signalling — the handler declared the operation's end) classifies
+      // as Canceled (499); a cancellation attributed to a NON-request token
+      // (an internal deadline or bound — the client is still connected)
+      // joins the timeout family (Unavailable, 503), not the client-closed
+      // status. The same classifier serves the global exception handler,
+      // so both classification points agree.
+      var provenance = CancellationProvenanceClassifier.Of(ex, cancellationToken);
+      if (provenance == CancellationProvenance.InternalCancellation)
+      {
+        _logger.LogInformation(
+            ex,
+            "Internal cancellation (deadline or bound) while processing {RequestName}",
+            typeof(TRequest).Name);
+
+        return Result<T>.Unavailable(new ErrorDetail(
+            "cancellationProvenance",
+            "an internal cancellation token (deadline or bound) fired — not the request token"));
+      }
+
       _logger.LogInformation(ex, "Request cancelled while processing {RequestName}", typeof(TRequest).Name);
 
       return Result<T>.Canceled(ex);

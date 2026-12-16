@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "6B61404F941193E0FF26B04AEA50DCD90A6D338D7E6AE2C48C2905F175E4B4B4",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 5 (final bytes): audit-scope disposal containment - secondary disposal failures logged and never propagated over the attempt outcome (masking and committed-result fixtures plus the workload escaped-flag assertion); the failure-path bounded rollback contained symmetrically; absence of the record is the honest forensic fact; AuditPersistenceObserved escape flag remains unconstrained; correlation enrichment unchanged. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T16:36:24.9099398+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "bc9ef0528a2ca15c0fcc8384932d6f7bb29e91094bcc567241f3a14820047422",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "TransactionTrace.cs": "2fcdfc60092296bf713b8a3cec4a2f4a965deac97a0ae548e57a46f3bdc6c620",
+    "TransactionAudit.tla": "444c8f61ae2fee28345f78236fb80793ae64092748f41364d2f76f3b056f5d2c",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "254f72cb5c79b1e3929d007a6f381747f92c591be74ca46138840178de45c1d3",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "21bcf8d2d99f17a230d506d98bbec7fc25cf3d00fa89daf3f534a6a5930a6d92",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "e2775a6c8a234fcc1fe3467f5c8c51b60e7b37b650916c61d061c11444c86da7",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "142216d1b25bdfd7d3296b390be28d700554997a5b36ccba4c6952ce856d732d",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d26b80f70b133c412750fde7950b9b9279cffbc4f54dfbb975e93ca7c079ffd2"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

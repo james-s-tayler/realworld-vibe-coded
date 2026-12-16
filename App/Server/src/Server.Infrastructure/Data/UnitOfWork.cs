@@ -19,6 +19,12 @@ namespace Server.Infrastructure.Data;
 /// RolledBack when the cleanup confirms, an unclassified record plus the
 /// exception when the cleanup itself fails — instead of discarding the
 /// audit record (D-E).
+///
+/// Disposal containment (round-5 §3): the audit scope's disposal (the
+/// InsertOnEnd persistence write) and the transaction's disposal run in a
+/// finally whose secondary failures are logged, never propagated over the
+/// attempt's outcome — a committed attempt answers with its Result, and an
+/// original failure is never masked by a disposal failure.
 /// </summary>
 public class UnitOfWork : IUnitOfWork
 {
@@ -75,7 +81,13 @@ public class UnitOfWork : IUnitOfWork
       // state (the model's attempt lifecycle has no "cancelled before
       // begin" state — TransactionCreated is the entry). The commit — the
       // operation's outcome — keeps the request token below.
-      await using var transaction = await _dbContext.Database.BeginTransactionAsync(CancellationToken.None);
+      //
+      // Round-5 §2's admission boundary lives one layer out: the pipeline's
+      // transaction behavior guards an already-cancelled request BEFORE
+      // entering this unit of work (no attempt, no record). A direct caller
+      // with a cancelled token still enters the protocol — the attempt's
+      // owned state must settle — and the handler observes the token.
+      var transaction = await _dbContext.Database.BeginTransactionAsync(CancellationToken.None);
 
       /*
        * NOTE: The following AuditScope logic is designed to mitigate the following problem.
@@ -114,7 +126,19 @@ public class UnitOfWork : IUnitOfWork
       // — verified against the Audit.NET 31.3.1 source), so a cancelled
       // request's record settles regardless. The bounded token governs the
       // cleanup operations (rollback) below, not the record write.
-      await using var scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, CancellationToken.None);
+      AuditScope scope;
+      try
+      {
+        scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, CancellationToken.None);
+      }
+      catch
+      {
+        // Creation failure: no record, no operation — but the begun
+        // transaction still settles (round-5 §3: every resource path
+        // disposes; a disposal failure never overrides the creation failure).
+        await DisposeSecondaryAsync(transaction, "transaction");
+        throw;
+      }
 
       try
       {
@@ -145,11 +169,30 @@ public class UnitOfWork : IUnitOfWork
           // even if the request token is cancelled. The bound starts at the
           // cleanup's own start (NewCleanupCts) — a slow handler must not
           // burn the cleanup budget.
+          //
+          // Round-5 §3 symmetry: the failure path's rollback is cleanup too
+          // — a bounded-token expiry or a dead connection must not replace
+          // the handler's failure Result with an escaped cancellation (the
+          // exception path contains its cleanup failure the same way). The
+          // outcome is uncertain when the cleanup fails: the record persists
+          // WITHOUT a TransactionStatus (the classification honestly absent
+          // — the model's RollbackFails semantics, which is branch-agnostic)
+          // and the handler's failure Result propagates unchanged.
           using var cleanupCts = NewCleanupCts();
-          await transaction.RollbackAsync(cleanupCts.Token);
-          scope.SetCustomField("TransactionStatus", "RolledBack");
           scope.SetCustomField("ResultStatus", result.Status.ToString());
-          _logger.LogWarning("Transaction rolled back due to operation failure. Result: {@Result}", result);
+          try
+          {
+            await transaction.RollbackAsync(cleanupCts.Token);
+            scope.SetCustomField("TransactionStatus", "RolledBack");
+            _logger.LogWarning("Transaction rolled back due to operation failure. Result: {@Result}", result);
+          }
+          catch (Exception cleanupEx)
+          {
+            _logger.LogWarning(
+                cleanupEx,
+                "Failure-path cleanup rollback failed — the outcome is uncertain: the record persists without a classification and the handler's failure Result propagates. Result: {@Result}",
+                result);
+          }
         }
 
         return result;
@@ -182,6 +225,46 @@ public class UnitOfWork : IUnitOfWork
         _logger.LogError(ex, "Transaction failed with exception, rolling back");
         throw;
       }
+      finally
+      {
+        // Round-5 §3 — lifecycle completeness: the audit scope's disposal
+        // (the InsertOnEnd persistence write) and the transaction's disposal
+        // previously ran at the lambda's end via await-using — OUTSIDE the
+        // try/catch's protection, where a disposal throw REPLACES the
+        // in-flight outcome: a committed attempt answered with the audit
+        // failure (the misleading-outcome defect), and an original failure
+        // was masked by it (the masking defect). Secondary failures are
+        // logged, never propagated over the primary outcome: the database
+        // outcome and the application Result stand; the audit record's
+        // absence is the honest forensic fact (verifiably missing on
+        // read-back). Order: scope first, then transaction — the
+        // reverse-declaration order the model's disposal sequence assumes.
+        await DisposeSecondaryAsync(scope, "audit scope");
+        await DisposeSecondaryAsync(transaction, "transaction");
+      }
     });
+  }
+
+  /// <summary>
+  /// Disposes a secondary resource (audit scope, transaction) whose failure
+  /// must not override the attempt's outcome (round-5 §3): the disposal's
+  /// exception is logged — the database outcome, the application Result and
+  /// the original failure provenance stand. The record's absence stays the
+  /// honest forensic fact: an un-written audit record is observed, not
+  /// papered over.
+  /// </summary>
+  private async Task DisposeSecondaryAsync(IAsyncDisposable disposable, string what)
+  {
+    try
+    {
+      await disposable.DisposeAsync();
+    }
+    catch (Exception ex)
+    {
+      _logger.LogWarning(
+          ex,
+          "{What} disposal failed — the secondary failure does not override the attempt's outcome; the audit record's absence is the honest forensic fact",
+          what);
+    }
   }
 }

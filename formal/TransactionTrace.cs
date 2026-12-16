@@ -43,6 +43,13 @@
 //              failure escapes at scope disposal; the workload independently
 //              inspects the database (the committed effect persists) and
 //              records both facts. Expected: trace conforms.
+//   pre-cancelled — admission-boundary conformance (round-5 §2): the command
+//              is sent through the real pipeline with an ALREADY-CANCELLED
+//              request token. The transaction behavior's entry guard must
+//              settle the request as Canceled without an attempt — no
+//              transaction acquired, no handler executed, no record; the
+//              terminal observation is CommandSettled NoRecord. Expected:
+//              trace conforms (CancelBeforeEntry + CommandSettled).
 //
 // Single-threaded, sequential, deterministic. args[0] is the trace file
 // (TraceRuntime.Complete); args[1] (optional) is the mode.
@@ -184,10 +191,10 @@ internal static class Program
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure" or "query"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure" or "query" or "pre-cancelled"))
     {
       throw new ArgumentException(
-          "Expected healthy, corrupt, commit-failure, result-failure, audit-failure or query workload mode.");
+          "Expected healthy, corrupt, commit-failure, result-failure, audit-failure, query or pre-cancelled workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
@@ -234,8 +241,11 @@ internal static class Program
       // directory would not block the file provider's write; the throwing
       // insert hook is the root-proof seam (the same Audit.NET mechanism
       // the unit tests use to observe inserts). Audit.NET does not catch
-      // provider failures (SaveEventAsync propagates), so the failure
-      // escapes the unit of work at scope disposal.
+      // provider failures (SaveEventAsync propagates). Round-5 §3
+      // containment: the disposal runs in the unit of work's finally, where
+      // the secondary failure is logged — the committed Result stands and
+      // the record is verifiably absent (the mode's containment assertion
+      // below is the regression pin).
       Configuration.Setup()
           .Use(config => config.OnInsert(_ =>
               throw new IOException("audit persistence failed (injected)")))
@@ -426,9 +436,12 @@ internal static class Program
       // persistence insert fails (the mode-conditional throwing provider
       // above — the actual operation fails, not an omitted trace event).
       // Audit.NET does not catch provider failures (SaveEventAsync
-      // propagates), and the scope disposal sits after the try/catch, at
-      // the await-using boundary — so the failure escapes the unit of work
-      // and the request.
+      // propagates). Round-5 §3 containment: the scope disposal runs in
+      // the unit of work's finally, where a secondary failure is logged,
+      // never propagated over the attempt's outcome — the caller receives
+      // the committed Result and the record is verifiably absent.
+      // (Defect world: await-using disposal sat after the try/catch and
+      // replaced the outcome — the failure escaped the request.)
       var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
       bool escaped = false;
       try
@@ -438,6 +451,17 @@ internal static class Program
       catch (Exception)
       {
         escaped = true;
+      }
+
+      // Round-5 §3 — the containment assertion: the persistence failure is
+      // logged at disposal, not propagated over the attempt's outcome.
+      // Regression: against the await-using disposal (the defect world) the
+      // failure escaped and this assertion fails.
+      if (escaped)
+      {
+        throw new InvalidOperationException(
+            "Audit-failure mode: the persistence failure escaped the unit of work — " +
+            "round-5 containment requires it logged, not propagated over the committed outcome.");
       }
 
       // Independent database inspection AFTER the operation: the committed
@@ -457,6 +481,27 @@ internal static class Program
             "operation — the database outcome must be independently " +
             "observed as committed (the audit failure must not roll it " +
             "back). Author count: " + authorCount + ".");
+      }
+    }
+    else if (mode == "pre-cancelled")
+    {
+      // Admission-boundary mode (round-5 §2): the request token is ALREADY
+      // cancelled when the command is sent — the transaction behavior's entry
+      // guard must settle the request as Canceled WITHOUT an attempt: no
+      // transaction acquired, no handler executed, no outcome record. The
+      // guard's return statement is the captured entry (CancelBeforeEntry);
+      // the terminal observation (CommandSettled NoRecord, read back below)
+      // is the trace's honest end.
+      using var preCancelledCts = new CancellationTokenSource();
+      await preCancelledCts.CancelAsync();
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      var preCancelledResult = await mediator.Send(new TestCommand(), preCancelledCts.Token);
+      if (preCancelledResult.Status != ResultStatus.Canceled)
+      {
+        throw new InvalidOperationException(
+            $"Pre-cancelled mode: expected Canceled, got {preCancelledResult.Status} — " +
+            "the admission guard must settle the already-cancelled request as " +
+            "cancellation without an attempt.");
       }
     }
     else
@@ -640,6 +685,9 @@ internal static class Program
     // work), so no DatabaseTransactionEvent is written — the query opens no
     // transaction and records no outcome.
     "query" => "NoRecord",
+    // The admission guard (round-5 §2): the already-cancelled request settles
+    // without an attempt — no transaction, no handler, no record.
+    "pre-cancelled" => "NoRecord",
     _ => throw new ArgumentException($"Unknown workload mode '{mode}'.", nameof(mode)),
   };
 

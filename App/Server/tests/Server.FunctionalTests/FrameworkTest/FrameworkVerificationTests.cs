@@ -26,6 +26,7 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   private static readonly string ThrowAfterFlushRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/throw-after-flush";
   private static readonly string CancellationRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/cancellation";
   private static readonly string CommitFailureRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/commit-failure";
+  private static readonly string PreCancelledRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/pre-cancelled";
 
   [Fact]
   public async Task SuccessfulCommand_PersistsTheMutationAndRecordsCommitted()
@@ -151,6 +152,42 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     record.ShouldNotBeNull("the cancelled attempt must still record its outcome");
     GetField(record.Value, "TransactionStatus").ShouldBe("RolledBack");
     GetField(record.Value, "ResultStatus").ShouldBe("Canceled");
+  }
+
+  [Fact]
+  public async Task PreCancelledCommand_SettlesAsCancellationWithoutAttempt()
+  {
+    // Arrange — round-5 §2's admission boundary: the request token is ALREADY
+    // cancelled when the command is sent. The transaction behavior's entry
+    // guard must settle it as cancellation WITHOUT acquiring a transaction or
+    // executing the handler. (The scenario reuses the persist-then-fail use
+    // case: had the attempt been admitted, the handler would have run and
+    // recorded — the guard's world records nothing.)
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    var auditDirectory = ResolveAuditDirectory();
+    var auditFilesBefore = Directory.GetFiles(auditDirectory, "audit_*.json").ToHashSet();
+
+    var client = await TenantClientAsync();
+
+    // Act
+    var (response, content) = await PostScenarioAsync(client, PreCancelledRoute, marker, correlationId);
+
+    // Assert — the request classifies as cancellation (499)...
+    ((int)response.StatusCode).ShouldBe(499, "the admission guard's cancellation must map to the client-closed-request status");
+    var problem = DeserializeProblemDetails(content);
+    problem.ShouldNotBeNull();
+    problem.Errors.ShouldNotBeEmpty();
+    problem.Errors.Single(e => e.Name == "cancellationProvenance").Reason
+      .ShouldBe("the request was already cancelled at transaction entry — no transaction acquired, no handler executed");
+
+    // ...and NO attempt was made: no handler execution, no outcome record.
+    // Regression: against the guard-less behaviour the handler runs and the
+    // record exists (RolledBack/Canceled).
+    (await AuthorExistsAsync($"framework-{marker}")).ShouldBeFalse("the guard's world executes no handler");
+
+    var record = FindTransactionRecord(auditDirectory, auditFilesBefore, correlationId);
+    record.ShouldBeNull("an already-cancelled request must not acquire a transaction or record an outcome");
   }
 
   [Fact]

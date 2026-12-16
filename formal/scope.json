@@ -37,9 +37,14 @@
         {
           "endpoint": "RollbackIssued",
           "reason": "The rollback statement's token text is shared with the catch branch's rollback (one statement text, two occurrences); binding it would fire in both executions and the commit-failure execution's catch rollback would land on a model state that forbids it. The observed RollbackConfirmed (the branch's post-rollback log) is the sound anchor; the issue stays inferred."
+        },
+        {
+          "endpoint": "CancelRequest",
+          "reason": "The environmental cancellation (client disconnect / token firing) has no bound production statement — the workload observes its consequence, not its firing. The admission-boundary trace begins at the guard's early return (CancelBeforeEntry at the invoke point), whose precondition (cancelled) is set by this unrecorded environmental step; the same inference treatment as RollbackIssued — the observed anchor is the sound one, the firing stays inferred. Hiding it does not force the step: a witness that never cancels remains valid, so the non-cancelled traces are unaffected."
         }
       ],
       "required_bindings": [
+        "ConduitTransaction::CancelBeforeEntry",
         "ConduitTransaction::BeginAttempt1",
         "ConduitTransaction::TransactionCreated",
         "ConduitTransaction::HandlerRunning",

@@ -235,3 +235,39 @@ The claims above now have production enforcement: five DevOnly scenarios
 by raw SQL and audit-file read-back (report §19.4). The re-recorded pending
 reviews (append-only history) carry rationales describing these changes; the
 material's earlier sections are the round-2/3 state they reviewed.
+
+---
+
+## Round-5 addendum (2026-12-17) — re-recorded material
+
+The three correspondence reviews were re-recorded against the round-5 bytes
+(the 2026-12-16T14:11 receipts went stale — six fingerprinted surfaces
+changed: TransactionBehavior.cs, UnitOfWork.cs, TransactionTrace.cs,
+TransactionProtocol.tla, scope.json, Result.cs). What each review attests to
+on the current bytes:
+
+- **transaction-correspondence**: the admission guard (pre-cancelled token →
+  Result.Canceled before the attempt log — no transaction acquired, no
+  handler executed, no record) maps to `CancelBeforeEntry`; the pre-cancelled
+  trace stage conforms (CancelBeforeEntry → CommandSettled NoRecord) and the
+  defect-world control rejects with the pinned TLC2116 diagnostic. The
+  unit-of-work lifecycle is finally-contained (scope-then-transaction;
+  secondary failures logged, never propagated; the masking, misleading-
+  outcome and failure-path-symmetry fixtures pin it). The result branches
+  remain discriminated by the recorded commit/rollback path and the branch
+  guards.
+- **pipeline-correspondence**: cancellation classification is by attributed
+  token — the shared classifier; ExceptionHandlingBehavior and the global
+  handler agree (internal-token cancellations join the 503 timeout family,
+  not the client-closed status); the request token reaches the handler; the
+  query pass-through is unaffected; round-4's parity (commit-phase OCE →
+  global handler) holds.
+- **audit-correspondence**: the audit record's persistence failure is
+  contained (logged, never propagated over the attempt's outcome); the
+  record's absence is the honest forensic fact; `AuditPersistenceObserved`'s
+  escape flag remains unconstrained (observed fact either way); the
+  correlation enrichment is unchanged.
+
+The operator decision (approve/reject, origin human) remains outstanding —
+the strict gate stays blocked (honest rc=255, not failed) until it lands;
+the dev gate reports the pending state.

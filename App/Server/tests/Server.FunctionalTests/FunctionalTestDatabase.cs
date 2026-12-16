@@ -53,20 +53,71 @@ internal static class FunctionalTestDatabase
   /// (<see cref="ScratchDatabasePrefix"/>*). Everything else — a shared database
   /// under another name, a production database — is not disposable by the tests.
   /// </summary>
+  /// <remarks>
+  /// The name predicate is NECESSARY but not SUFFICIENT (round-5 §5): an
+  /// authorized name on an unauthorized server is not disposable either —
+  /// the ownership declaration is the PAIR (name, server), enforced by
+  /// <see cref="IsAuthorizedDisposableServer"/> at the reset boundary.
+  /// </remarks>
   internal static bool IsAuthorizedDisposableDatabase(string databaseName) =>
     databaseName.Equals(FixtureDatabaseName, StringComparison.OrdinalIgnoreCase) ||
     databaseName.StartsWith(ScratchDatabasePrefix, StringComparison.OrdinalIgnoreCase);
 
   /// <summary>
+  /// The hosts that identify the functional tests' OWN SQL Server: the
+  /// loopback interface — the dev dependency container's published port
+  /// (Task/LocalDev/docker-compose.dev-deps.yml's sqlserver service, exposed
+  /// per worktree offset; the Nuke TestServer target sets
+  /// <c>Server=localhost,{offset}</c>). A remote host names a server the
+  /// tests do not own: the destructive DROP must never reach it, even when
+  /// the database NAME is authorized — the name predicate is not the
+  /// ownership declaration; the server's identity is (round-5 §5). The local
+  /// default instance (<c>.</c>, <c>(local)</c>) is NOT included: the tests'
+  /// server is the container, and a machine default instance is whatever the
+  /// developer happens to run.
+  /// </summary>
+  private static readonly string[] AuthorizedDisposableHosts = ["localhost", "127.0.0.1", "::1"];
+
+  /// <summary>
+  /// Whether the connection string's SERVER is an authorized disposable test
+  /// server (a loopback host — the dev dependency container). The
+  /// destructive reset's ownership declaration is the pair: an authorized
+  /// database name on an authorized server (round-5 §5 — the name predicate
+  /// alone would silently reach a shared or production server under an
+  /// authorized name).
+  /// </summary>
+  internal static bool IsAuthorizedDisposableServer(string connectionString)
+  {
+    var builder = new SqlConnectionStringBuilder(connectionString);
+    var dataSource = builder.DataSource;
+    if (string.IsNullOrWhiteSpace(dataSource))
+    {
+      return false;
+    }
+
+    // The host portion: before the first ',' (port) or '\' (named instance);
+    // bracketed IPv6 hosts ("[::1]") are unbracketed for comparison.
+    var separator = dataSource.IndexOfAny([',', '\\']);
+    var host = (separator >= 0 ? dataSource[..separator] : dataSource).Trim().Trim('[', ']');
+
+    return AuthorizedDisposableHosts.Contains(host, StringComparer.OrdinalIgnoreCase);
+  }
+
+  /// <summary>
   /// Drops the database named in the connection string (if it exists), kicking any
   /// stray connections. The app's startup migration recreates it from scratch. The
-  /// drop is mechanically restricted to authorized disposable test databases (see
-  /// <see cref="IsAuthorizedDisposableDatabase"/>): a connection string pointing at
-  /// any other database is rejected before anything is connected, so the destructive
-  /// DROP can never silently reach a database the tests do not own.
+  /// drop is mechanically restricted to the tests' OWN resources (round-5 §5):
+  /// the SERVER must be an authorized disposable test server
+  /// (<see cref="IsAuthorizedDisposableServer"/> — loopback, the dev dependency
+  /// container) AND the database an authorized disposable test database
+  /// (<see cref="IsAuthorizedDisposableDatabase"/>). A connection string pointing
+  /// at a remote server or any other database is rejected before anything is
+  /// connected, so the destructive DROP can never silently reach a resource the
+  /// tests do not own.
   /// </summary>
-  /// <exception cref="InvalidOperationException">The named database is not an
-  /// authorized disposable test database.</exception>
+  /// <exception cref="InvalidOperationException">The server is not an authorized
+  /// disposable test server, or the named database is not an authorized
+  /// disposable test database.</exception>
   internal static async Task ResetAsync(string connectionString)
   {
     var builder = new SqlConnectionStringBuilder(connectionString);
@@ -74,6 +125,15 @@ internal static class FunctionalTestDatabase
     if (string.IsNullOrWhiteSpace(databaseName))
     {
       return;
+    }
+
+    if (!IsAuthorizedDisposableServer(connectionString))
+    {
+      throw new InvalidOperationException(
+        $"Refusing to drop '{databaseName}' on '{builder.DataSource}': the functional tests' " +
+        "destructive reset reaches only their OWN server (loopback — the dev dependency " +
+        "container). A remote server names a resource the tests do not own, even when the " +
+        "database name is authorized — correct the connection string before resetting.");
     }
 
     if (!IsAuthorizedDisposableDatabase(databaseName))

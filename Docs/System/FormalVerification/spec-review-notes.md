@@ -447,3 +447,50 @@ that might preempt the pinned one, and all hold.
 - **Terminality is now enforced** (the workload requires its declared
   terminal; negative control recorded) — C2's "well handled" stands, with the
   enforcement moved from matched-but-not-required to required.
+
+---
+
+## Round-5 addendum (2026-12-17) — focused correctness closure
+
+- **Spec precedence landed (the §2 gap).** TransactionProtocol had no state
+  for "cancelled before entry" — production bent to the model (the cancelled
+  request entered the protocol anyway). The model gained the state:
+  `CancelBeforeEntry` (bound to the guard's return statement, character-for-
+  character), the `PreCancelledSettlesUnrecorded` witness, the
+  `PreCancelledAdmitted` control knob (the defect world), the `SettleCommand`
+  disjunct, and fairness. The cancel-vs-begin race is modelled by
+  nondeterminism (both entries enabled from cancelled-at-Idle). The
+  admission boundary now enforces what D1/D2's reading assumed: a cancelled
+  request acquires no transaction, runs no handler, records nothing.
+- **Failure provenance (§1).** The cancellation classification was
+  type-based (every OCE → 499). Production now decodes the attributed token
+  (shared `CancellationProvenanceClassifier`, ordered rules, request-token
+  dominance) in both classification points, and the request token propagates
+  into the handler. The model's cancellation knob worlds
+  (`CancelAbandonsCleanup`, the round-4 controls) are unchanged — the knob
+  worlds were already provenance-honest; only the implementation's
+  classification was not.
+- **Lifecycle containment (§3) supersedes D3's line references again.** The
+  disposals are no longer `await using` at lambda end: explicit finally,
+  scope-then-transaction, secondary failures logged and never propagated;
+  the failure path's bounded rollback is contained the same way (round-5
+  review finding 4). The TransactionProtocol disposal comment (~line 727) was
+  updated to match — the review found the contradiction. TransactionAudit's
+  `AuditPersistenceObserved` escape flag remains unconstrained — the escape
+  fact is observed either way; the workload's escaped-flag assertion is the
+  containment pin.
+- **ResultVocab (§4).** The implicit conversion's failure-to-default
+  convention is now documented on the operators and pinned exhaustively
+  (ResultContractTests); the construction surface is sealed (Value private
+  init, auxiliary setters private) — the contradictory state is
+  unrepresentable from outside the type, not merely factory-guarded.
+- **Stale-pin detection (process).** Round-5's cfg edits (the
+  `PreCancelledAdmitted` constant; `PreCancelledSettlesUnrecorded` in
+  TransactionLiveness.cfg's PROPERTIES) initially missed re-pinning three
+  requirements.json hashes (transaction-control-premature,
+  transaction-no-progress, transaction-witnesses). WF004 caught the drift on
+  the first pass (the doctor failed and the transaction scenario never ran);
+  the pins were re-taken against the current bytes. The detection is
+  mechanical; the edit discipline ("every cfg edit invalidates its pin") is
+  the instruction — the doctor is the mechanism that makes the omission
+  visible rather than silent.

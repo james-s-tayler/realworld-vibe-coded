@@ -10,6 +10,8 @@ import { PersistRequestBuilderRequestsMetadata, type PersistRequestBuilder } fro
 // @ts-ignore
 import { PersistThenFailRequestBuilderRequestsMetadata, type PersistThenFailRequestBuilder } from './persistThenFail/index.js';
 // @ts-ignore
+import { PreCancelledRequestBuilderRequestsMetadata, type PreCancelledRequestBuilder } from './preCancelled/index.js';
+// @ts-ignore
 import { ThrowAfterFlushRequestBuilderRequestsMetadata, type ThrowAfterFlushRequestBuilder } from './throwAfterFlush/index.js';
 // @ts-ignore
 import { type BaseRequestBuilder, type KeysToExcludeForNavigationMetadata, type NavigationMetadata } from '@microsoft/kiota-abstractions';
@@ -35,6 +37,10 @@ export interface TestFrameworkRequestBuilder extends BaseRequestBuilder<TestFram
      */
     get persistThenFail(): PersistThenFailRequestBuilder;
     /**
+     * The preCancelled property
+     */
+    get preCancelled(): PreCancelledRequestBuilder;
+    /**
      * The throwAfterFlush property
      */
     get throwAfterFlush(): ThrowAfterFlushRequestBuilder;
@@ -58,6 +64,9 @@ export const TestFrameworkRequestBuilderNavigationMetadata: Record<Exclude<keyof
     },
     persistThenFail: {
         requestsMetadata: PersistThenFailRequestBuilderRequestsMetadata,
+    },
+    preCancelled: {
+        requestsMetadata: PreCancelledRequestBuilderRequestsMetadata,
     },
     throwAfterFlush: {
         requestsMetadata: ThrowAfterFlushRequestBuilderRequestsMetadata,

@@ -2382,3 +2382,441 @@ spec-review notes.
 - Audit records observed by the functional tests:
   `Logs/Test/Server/Server.Web/Audit.NET/` (correlation-matched).
 - Guard repo: `../tlalink-human-authority` (v1.3.0; tests `node --test tests/`).
+
+---
+
+## 20. Round 5 — focused correctness closure (2026-12-17)
+
+Round 5's prompt (`tla-plus-adversarial-review-5.md`) closed the remaining
+substantive gaps of the Result<T> framework without a new infrastructure
+cycle: five defect classes (cancellation provenance, pre-cancelled admission,
+audit lifecycle, Result contract, destructive-DB authorization), obligation
+closure with a mechanical validator, and the established progress preserved.
+The methodology per defect: reproduce → regression test → fix → pass →
+reintroduction check → integrate → update obligations. Every mechanism below
+ships a negative control at the unit, functional and model levels.
+
+### 20.1 Cancellation provenance (§1)
+
+**Defect.** Every `OperationCanceledException` classified as client
+cancellation (499) — the exception type alone decided, but the type does not
+establish that the CLIENT cancelled: an internal deadline or bound firing
+would mislabel a connected client as disconnected. Additionally,
+`TransactionBehavior` invoked the handler delegate without the request token
+(`next()`), so the handler could not observe client cancellation mid-handler.
+
+**Mechanism.** `CancellationProvenance` + `CancellationProvenanceClassifier`
+(`Server.SharedKernel/MediatR`): the OCE's attributed token is decoded against
+the request token — ordered rules: (1) attributed == request token and fired →
+`ClientRequest`; (2) request token fired (dominance — the response goes to a
+disconnected client regardless of attribution) → `ClientRequest`; (3) a
+different token fired → `InternalCancellation`; (4) no cancelled token
+attributed (tokenless or live token — handler signalling) → `Unattributed`.
+`ExceptionHandlingBehavior` and `GlobalExceptionHandler` share the classifier
+(parity): `ClientRequest`/`Unattributed` → `Result.Canceled` (499);
+`InternalCancellation` → `Result.Unavailable` (503 — the timeout family,
+consistent with `TimeoutException`'s mapping). The request token now reaches
+the handler (`next(ct)`), so EF operations observe cancellation and their OCE
+is attributed to the request token.
+
+**The five-class table** (prompt §1) mapped onto the classifier:
+
+| Provenance class | Classifier outcome | Result / HTTP |
+|---|---|---|
+| Client request (disconnect) | `ClientRequest` | `Canceled` / 499 |
+| Server deadline | `InternalCancellation` | `Unavailable` / 503 |
+| Application token | `InternalCancellation` | `Unavailable` / 503 |
+| Cleanup deadline (bounded rollback) | contained in `UnitOfWork` (never reaches a classification point alone — both paths contain it since §3) | n/a |
+| DB infrastructure | surfaces as `SqlException`/`TimeoutException`, not OCE | existing mappings |
+
+The deadline class is conditional: today's only non-request source (the
+cleanup bound) is contained; a future operation-deadline source lands in
+`InternalCancellation` directly.
+
+**Evidence.** `CancellationProvenanceTests` (six attribution semantics incl.
+dominance and `TaskCanceledException` subclass);
+`ExceptionHandlingBehaviorTests` provenance tests (request-token OCE →
+Canceled; internal-token OCE → Unavailable with the `cancellationProvenance`
+error detail; both-fired dominance → Canceled); `GlobalExceptionHandlerTests`
+parity tests (499 for request-token attribution via a cancellable context,
+503 for internal-token attribution); `TransactionBehaviorTests`
+token-propagation pin. Round 4's scenario survives: the tokenless
+`FrameworkCancellationHandler` OCE → `Unattributed` → 499
+(`Cancellation_EndToEnd` passes).
+
+### 20.2 Pre-cancelled admission (§2)
+
+**Defect.** An already-cancelled request entered the transaction protocol:
+the unit of work was acquired, the handler ran (and failed on the cancelled
+token), and an outcome record was written for an attempt that should never
+have begun. The model had no state for it — production bent to the model's
+lifecycle (TransactionCreated as the only entry) instead of the model gaining
+the missing state.
+
+**Mechanism.** `TransactionBehavior` entry guard: an already-cancelled token
+settles the request as `Result.Canceled` (error detail `cancellationProvenance`)
+BEFORE the attempt log — no transaction acquired, no handler executed, no
+record. The guard lives in the behavior, not the unit of work: the unit of
+work keeps its direct-caller semantics (a cancelled direct caller still enters
+the protocol — its owned state must settle), and round 4's independent cleanup
+bound is preserved. The model gained the state: `CancelBeforeEntry` (bound to
+the guard's return statement, character-for-character), the
+`PreCancelledSettlesUnrecorded` witness, the `PreCancelledAdmitted` control
+knob (the defect world), the `SettleCommand` disjunct `(attemptNo = 0 /\
+cancelled)`, and fairness. The cancel-vs-begin race is modelled by
+nondeterminism: from cancelled-at-Idle, `CancelBeforeEntry` and
+`BeginAttempt1` are both enabled — the implementation's synchronous check is
+the real race's faithful abstraction.
+
+**Evidence.** `TransactionBehaviorTests` (pre-cancelled → Canceled, unit of
+work never entered, handler never invoked; query pass-through unaffected);
+`PreCancelledCommand_SettlesAsCancellationWithoutAttempt` (end-to-end: 499 +
+`cancellationProvenance` + NO record + no handler — the DevOnly
+`FrameworkPreCancelled` endpoint reuses the persist-then-fail use case, so
+record presence is the discriminator); trace stage
+`transaction-trace-pre-cancelled` (conforms: CancelBeforeEntry →
+CommandSettled NoRecord); control `transaction-control-pre-cancelled`
+(rejects with the pinned TLC2116 diagnostic — the defect world violates the
+witness; non-vacuity proven: with `PreCancelledAdmitted=TRUE` the guard is
+disabled and the witness state is unreachable).
+
+### 20.3 Audit lifecycle containment (§3)
+
+**Defect.** The audit scope's disposal (the InsertOnEnd persistence write) and
+the transaction's disposal ran at the lambda's end via `await using` — OUTSIDE
+the try/catch's protection. A disposal throw REPLACED the in-flight outcome:
+(a) the masking defect — a handler's original failure surfaced as the audit
+persistence failure; (b) the misleading-outcome defect — a committed attempt
+answered with the audit failure (a 500 over a committed mutation). Audit.NET's
+disposal path is unbounded (`CancellationToken.None` internally) — recorded,
+not worked around.
+
+**Mechanism.** `UnitOfWork` restructured: explicit transaction + scope
+creation in its own try/catch (a creation failure disposes the begun
+transaction and rethrows) + `finally` with `DisposeSecondaryAsync`: secondary
+disposal failures are logged, never propagated over the primary outcome — the
+database outcome and the application Result stand; the audit record's absence
+is the honest forensic fact (verifiably missing on read-back). Order: scope
+first, then transaction — the reverse-declaration order the old `await using`
+produced, exactly once on every path. Round-5 review finding 4 extended the
+containment: the FAILURE path's bounded rollback is cleanup too — a
+bounded-token expiry or dead connection no longer replaces the handler's
+failure Result with an escaped cancellation (the record persists without a
+TransactionStatus — the model's branch-agnostic `RollbackFails` semantics —
+and the Result propagates unchanged).
+
+**Evidence.** `UnitOfWorkTests`: masking test (handler failure + throwing
+persistence → the ORIGINAL failure propagates, reference equality),
+containment test (committed attempt + throwing persistence → the committed
+Result is returned), failure-path symmetry test (failure Result + failed
+cleanup → the Result propagates; record without TransactionStatus, with
+ResultStatus). Trace stage `audit-failure` mode asserts the failure did NOT
+escape (the escaped flag is the workload's containment pin; the audit model's
+escape flag was unconstrained — observed fact either way).
+
+### 20.4 Result contract (§4)
+
+**Defect.** `Result<T>`'s construction surface allowed contradictions:
+`Value` was publicly init-able and `Status`/auxiliary properties protected
+set-able, so an external caller could produce a failure status with a
+meaningful value; the implicit conversion's failure-to-default convention was
+undocumented; the factory constraints were not enforced by the abstraction.
+
+**Mechanism.** `Value` → `private init`; `Status`, `SuccessMessage`,
+`CorrelationId`, `Location`, `ErrorDetails` → `private set`. The construction
+surface is now exactly: the public value constructor (Ok + value), the implicit
+conversion (Ok + value), and the factories — all status/value-consistent. A
+contradictory state is unrepresentable from outside the type (mechanically
+rejected, not documented). The implicit conversion convention (failure →
+`default`) is documented on both operators and pinned. No external call sites
+broke (grep-verified: no external setters, no subclasses, no Result<T>
+deserialization, Kiota unaffected).
+
+**Evidence.** `ResultContractTests`: construction-surface reflection pins
+(only the value constructor public; Value's init accessor private; the five
+auxiliary setters factory-only), exhaustive `IsSuccess` theory over every
+`ResultStatus`, implicit-conversion convention pinned (success → value; failure
+→ default for all nine failure statuses), and the HTTP-mapping theory for all
+twelve statuses (the exhaustive switch is the mechanism — a new status fails
+the build until mapped; the theory pins its semantics). The bare-Created arm's
+service-provider requirement is covered by the fake's logging provider (the
+production endpoint's context always has one).
+
+### 20.5 Destructive DB authorization (§5)
+
+**Defect.** `IsAuthorizedDisposableDatabase` was a NAME predicate presented
+as the ownership declaration: `Server=production.internal;Database=Conduit`
+would have passed — an authorized name on an unauthorized server.
+
+**Mechanism.** The ownership declaration is the PAIR: an authorized database
+name AND an authorized server. `IsAuthorizedDisposableServer` (loopback hosts
+— `localhost`/`127.0.0.1`/`::1`, the dev dependency container's published
+port; bracketed IPv6 unbracketed; host parsed before port/instance).
+`ResetAsync` rejects a remote server before anything is connected. The local
+default instance (`.`/`(local)`) is deliberately excluded: the tests' server
+is the container; a machine default instance is whatever the developer runs.
+The `sa` credential grants access; the authorization boundary is the server's
+identity.
+
+**Evidence.** `IsAuthorizedDisposableServer_AcceptsOnlyLoopbackHosts`
+(predicate: loopback forms true; remote/named/local-instance false) and
+`ResetAsync_RejectsAnAuthorizedNameOnAnUnauthorizedServer` (the negative
+control: authorized name + unauthorized server → rejected; against the
+name-only predicate the reset proceeded). Existing name-predicate tests
+unchanged.
+
+### 20.6 Obligation closure (§6)
+
+`formal/verification/obligations.json` was rewritten to the round-5 taxonomy
+(schema_version 2; 19 entries): `corrected-and-enforced` (12 — each with
+executable evidence, resolution criteria, and an enforcement field: Nuke
+targets + artifacts that exist), `partially-corrected` (1 — two-sources-of-500:
+the cancellation facet provenance-classified, the remaining infrastructure
+ambiguity recorded), `conditional-future-hazards` (3 — retry preconditions,
+ambiguous-commit safety, domain-events-before-commit), `authorized-deferrals`
+(1 — audit attempt identity), `unenforced-assumptions` (1 — query read-only),
+`outstanding-operator-decisions` (1 — the three correspondence reviews). New
+entries: `cancellation-provenance`, `pre-cancelled-admission`,
+`audit-disposal-containment`. `destructive-reset-ownership` was re-opened by
+§5 and closed as corrected-and-enforced (name + server pair).
+
+The validator test (`ObligationsLedgerTests`, Server.UnitTests) mechanically
+checks: the taxonomy (every status ∈ the seven), unique ids, required fields,
+corrected-and-enforced ⇒ executable evidence + criteria + enforcement,
+enforcement targets ⊆ the known Nuke target mirror, enforcement artifacts exist
+on disk, and external enforcement names its home — and prints the outstanding
+list on every run. The ledger is data; the test is its gate.
+
+### 20.7 Established progress preserved (§7)
+
+Regression-tested, not re-litigated: retries stay disabled (the execution
+strategy is single-attempt — `retry-preconditions` unchanged); no outbox
+(`domain-events-before-commit` unchanged); the round-4 cleanup bound and its
+both-directions semantics pin unchanged (now extended by §3's failure-path
+symmetry); human approval not re-recorded (the operator decision stands; the
+round-5 review re-recorded only the pending markers); the authority guard's
+container bypass remains recorded as a container boundary, not an OS
+boundary; DevOnly exclusion by endpoint filter unchanged. The prior rounds'
+controls still reject with their pinned diagnostics (the full TLA+ sweep).
+
+### 20.8 Independent review findings (round 5)
+
+The round-5 review agent (snapshot + post-snapshot state; two empirical
+TestServer runs) returned six findings, all addressed:
+
+| # | Severity | Finding | Resolution |
+|---|----------|---------|------------|
+| 1 | Major | The HTTP-mapping theory's `Created→201` case failed — the bare-Created arm needs a service provider the fake lacked | The fake context carries a logging provider (`HttpResults.Created` resolves its logger from `RequestServices`); the exhaustive-12 claim is now true |
+| 2 | Minor | BOM regression on 9 round-5 files (`.editorconfig`'s `utf-8-bom`) | Normalized (BOM + CRLF + trailing newline) across all round-5-touched files; migration-file noise reverted to keep the diff tight |
+| 3 | Minor | Contradictory disposal-order comment in `TransactionProtocol.tla` (await-using, declaration order) | Rewritten: finally-based containment, scope-then-transaction, secondary failures logged |
+| 4 | Minor | The failure path's bounded-cleanup OCE escaped to classification (replacing the handler's failure Result) — nuancing the enum doc's containment claim | Wrapped like the exception path (symmetry); test added; the classifier's enum doc now states the ordered rules and both-path containment |
+| 5 | Nit | Classifier doc vs the dominance rule ("decodes token identity only") | Enum doc updated: the rules are ordered; request-token firing dominates |
+| 6 | Nit | Stray `// Act` indentation | Fixed |
+
+The review's verified-sound list (recorded because it is the reason the claim
+chain holds): classifier branch semantics incl. TaskCanceledException and
+both-fired dominance; EHB/GEH parity via the shared classifier with EHB
+innermost (registration order confirmed); unit-of-work exactly-once disposal
+on every path with the disposal order preserved; the guard's @link binding
+matching the source character-for-character; witness non-vacuity in both
+worlds (control-unreachability analysis); `SettleCommand`'s disjunct necessary
+and harmless; required_bindings semantics proven target-wide; Result sealing
+clean against external writes, subclasses, deserialization and Kiota; all 12
+cfg sha256 pins matching bytes.
+
+### 20.8a Adversarial verification battery (E1–E6)
+
+An independent verification agent ran the evidence battery (reconciliation →
+scenario sweep → reintroduction red/green pairs → discriminator → closing
+diff verification). Its findings, with dispositions:
+
+**E1 — hash reconciliation.** 44 requirements entries, every stage resolving
+to a component, every cfg existing — but three transaction cfg hashes were
+stale pins (transaction-control-premature, transaction-no-progress,
+transaction-witnesses): round-5's cfg edits had not re-pinned them, and the
+doctor caught it (WF004 — the transaction scenario never ran on pass 1).
+Re-pinned; the final reconciliation: **44 requirements, 0 mismatches, 0
+missing stages, 0 missing cfgs**. The detection is mechanical — the edit
+discipline ("every cfg edit invalidates its pin") is the instruction.
+
+**E2 — full scenario sweep + the root-cause model defect.** Smoke ACCEPTED;
+audit and pipeline 10/10 model+control stages satisfied (the unsatisfied
+trace stages only by WF015 pending reviews — the expected dev-gate state;
+audit-trace-persistence-failure CONFORMED under containment). Transaction
+13/17 — the four unsatisfied stages shared ONE root cause:
+**`CancelBeforeEntry` had been added to the fairness set (StrategyProgress),
+the docs and the @link — but not to `Next`** — the round-5 admission boundary
+was declared but never became a model behavior. Container probes verified the
+consequences: (1) the no-progress control passed VACUOUSLY (ProtocolEnabled=
+FALSE leaves a dead-end state where the action is enabled-as-predicate but
+untakeable — no fair behaviors exist, so every temporal property passes);
+(2) the witnesses stage rejected (the bare `<>PreCancelledSettlesUnrecorded`
+fails on the race's attempt-first fair behaviors — the sibling witnesses
+carry escape disjuncts; the bare one had none); (3) the pre-cancelled trace
+stage rejected TL511 (the recorded guard step was not a model behavior —
+TLMatch requires the action in Next). Fix: `CancelBeforeEntry` added to
+`Next`; new `CancelAtEntry` constant gating the environment's cancellation
+at entry (TRUE everywhere; FALSE in the liveness world, whose attempt
+narrative assumes the request is not cancelled at entry — the guard path is
+verified by the trace stage and the pre-cancelled control instead);
+`WitnessPreCancelledSettled` (bare \/ `<>[](cancelled /\ attemptNo >= 1)` —
+the settle-style escape, the siblings' pattern) carries the liveness cfg;
+the bare property stays the control's pinned diagnostic; scope.json gained
+`CancelRequest` as a hidden action (the guard's precondition — the same
+inference treatment as RollbackIssued: the observed anchor is the sound one,
+the firing stays inferred). Twelve cfgs updated, seventeen requirement hashes
+re-pinned. Post-fix: witnesses passed, no-progress rejected genuinely
+(TLC2116 WitnessAttempted — the control restored), control-pre-cancelled
+rejected with its pinned diagnostic — and the rejection became
+KNOB-ATTRIBUTED (pre-fix it was non-discriminating: the same diagnostic in
+both worlds). The trace stages conform.
+
+**E3 — reintroduction: the admission guard.** Guard commented out, full
+TestServer: exactly 2 failures, both intended — the unit pin
+(`Handle_WithPreCancelledToken_ShouldReturnCanceledWithoutUnitOfWork`:
+"result.IsSuccess should be False but was True" — guard-less, the unit of
+work is entered and the handler runs) and the functional pin
+(`PreCancelledCommand_SettlesAsCancellationWithoutAttempt`: the
+cancellationProvenance detail gone). The query pass-through test stayed
+green (the guard does not gate queries — correct). Guard restored: 409/409,
+byte-exact (0 experiment markers; diff = round-5 only). The guard is the
+single cause of both reds.
+
+**E4 — reintroduction: containment.** `DisposeSecondaryAsync` changed to
+propagate: workload-level red (TlaScenario=audit — audit-trace-persistence-
+failure → TL520 via the escaped assertion at TransactionTrace.cs:464: "the
+persistence failure escaped the unit of work — round-5 containment requires
+it logged, not propagated over the committed outcome"), while audit-trace
+(healthy) stayed conforming — specificity. Unit-level: 4 failures, all the
+injected IOException — 2 direct pins (the masking and committed-result tests)
+and 2 attributable contaminants (Audit.NET's global Configuration leaks the
+throwing OnInsert into subsequent tests; invisible under containment, visible
+under propagation — a test-hygiene observation recorded, not corrected).
+Restored: green.
+
+**E5 — Result sealing (read-only).** Zero assignments to Value/Status/
+SuccessMessage/CorrelationId/Location/ErrorDetails outside Result.cs
+(grep, src); private init/set confirmed; ResultContractTests landed with the
+reflection pins (single public value-constructor; Value's init accessor
+private; auxiliary setters private; IsSuccess and HTTP-mapping exhaustive
+over all 12 statuses) — compiling and passing within the 233 green unit tests.
+
+**E6 — the DevOnly scenario's discriminator.** Guard-off functional red:
+the 499 assertion PASSED guard-less (the OCE path still maps 499), then the
+cancellationProvenance assertion threw — the red fires ONE ASSERTION EARLIER
+than `record.ShouldBeNull`. The record-existence discriminator is still
+pinned: the unit red (handler ran → IsSuccess True) proves the record-exists
+half, and the functional test's `record.ShouldBeNull` is the next assertion.
+Not a vacuous pass: guard-off red / guard-on green, both executed.
+
+**Closing verification.** git diff: 35 files, +1695/−103 — all round-5; 0
+experiment markers; guard and containment restored byte-exact. Final green
+TestServer: 409/409. Flags recorded: the audit evidence dir was mixed after
+the battery (the final rerun rotated it); the RunLocalDependencies seq-1 port
+noise is pre-existing and harmless; the Liquid report tool is missing from
+PATH (pre-existing — report generation warns, targets succeed).
+
+### 20.9 Observations (recorded, not corrected)
+
+- **SqlException timeouts are not `TimeoutException`** — a SQL command timeout
+  surfaces as `SqlException` and classifies `CriticalError` (500), not the
+  timeout family. Recorded; correcting it would change the infra-exception
+  mapping (operator surface).
+- **Audit.NET's disposal persistence is unbounded** — `DisposeAsync →
+  EndAsync → SaveEventAsync` passes `CancellationToken.None` internally
+  (verified against 31.3.1). Bounding it needs a provider-level policy; the
+  containment (§3) makes the hazard observable rather than outcome-replacing.
+- **`LoggingBehavior` maps `Canceled` to Error severity** — a round-4 cosmetic
+  (pre-existing): a 499 cancellation logs at Error. Recorded, not fixed (the
+  severity mapping is cosmetic; the classification is correct).
+- **The pre-cancelled guard's race with the attempt log is real** — the token
+  can fire between the check and the log on another thread; the model's
+  nondeterminism (CancelBeforeEntry vs BeginAttempt1 both enabled) is the
+  faithful abstraction, not an approximation.
+
+### 20.10 Final report — the five answers (§11)
+
+**1. What is more correct?**
+
+| Area | Before round 5 | After round 5 |
+|---|---|---|
+| Cancellation classification | Type decides — every OCE → 499; handler blind to mid-handler cancellation | Attributed token decides; EHB/GEH parity; internal cancellations join the 503 timeout family; the request token reaches the handler |
+| Pre-cancelled admission | Attempt acquired + handler ran + record written | Guard settles before the attempt; model gained `CancelBeforeEntry` + witness + control knob |
+| Audit lifecycle | Disposal failures replaced the outcome (masking + misleading 500) | Contained finally — secondary failures logged; committed Result stands; failure-path symmetry |
+| Result contract | Contradiction constructor-reachable; convention undocumented | Sealed construction surface (unrepresentable from outside); convention documented + pinned exhaustively |
+| Destructive DB reset | Name predicate ≈ ownership declaration | Name + server pair; negative control proves the boundary |
+
+**2. Executable evidence?** Unit (CancellationProvenanceTests, ResultContractTests,
+TransactionBehaviorTests, ExceptionHandlingBehaviorTests,
+GlobalExceptionHandlerTests, UnitOfWorkTests containment/masking/symmetry,
+ObligationsLedgerTests), functional (pre-cancelled end-to-end, §5 boundary
+tests, all prior scenarios), model (control-pre-cancelled rejection,
+pre-cancelled trace conformance, all prior controls/ witnesses/traces), and
+the obligations validator (taxonomy + artifacts + targets, printed outstanding
+list). Test counts reconcile: Server.UnitTests 233, Server.IntegrationTests 7,
+Server.FunctionalTests 169 — 409 total, zero failures.
+
+**3. What prevents reintroduction?** Every mechanism has a named negative
+control that fails without it: guard ↔ guard-less (unit test + functional
+record-discriminator + control cfg rejection), containment ↔ escaped
+assertion (workload) + masking/containment tests (unit), sealing ↔ reflection
+pins + exhaustive theories, provenance ↔ dominance/attribution tests + parity
+tests, reset boundary ↔ authorized-name-on-unauthorized-server control, ledger
+↔ validator test. The cfg sha256 pins + WF015 review freshness keep the
+evidence honest against drift.
+
+**4. Unjustified claims (recorded limits).** The deadline provenance class is
+conditional (no production deadline source today — recorded, not fabricated).
+The audit record's absence on persistence failure is observed as a forensic
+fact, not repaired (the record is verifiably missing; no retry). The
+`SqlException`-timeout and log-severity observations are recorded, not
+corrected. The pre-cancelled guard's race is abstracted by model
+nondeterminism — faithful, but the implementation's check-then-log window is
+not itself instrumented.
+
+**5. Ready for human correspondence acceptance?** Yes, pending the operator's
+review decisions: the three correspondence reviews are re-recorded (WF015
+pending markers — the fingerprinted surfaces changed this round), so
+`TestTlaPlusAcceptance` remains blocked (honest rc=255, not failed) until the
+operator records accepted reviews via the operator-only path. Everything else
+— guards, containment, sealing, provenance, boundary, ledger — is
+corrected-and-enforced with executable evidence and printed in the ledger.
+
+### 20.11 Full sweep (§10)
+
+Per-assembly counts (§19.3's reconciliation rule); E2E and Postman rows cite
+their Reports artifacts, per the §12 format. All targets executed against the
+final tree (no temporary mutations; the verifier's red/green pairs restored
+byte-exact).
+
+| Target | Result | Duration | Count / evidence |
+|---|---|---|---|
+| TestServer | PASS | ~2 min | 409 = 233 unit + 7 integration + 169 functional |
+| TestClient | PASS | 6 s | 239 |
+| TestServerPostmanArticle | PASS | 58 s | `Reports/Test/postman/` |
+| TestServerPostmanArticlesEmpty | PASS | 49 s | `Reports/Test/postman/` |
+| TestServerPostmanAuth | PASS | 55 s | `Reports/Test/postman/` |
+| TestServerPostmanFeedAndArticles | PASS | 53 s | `Reports/Test/postman/` |
+| TestServerPostmanProfiles | PASS | 56 s | `Reports/Test/postman/` |
+| TestE2e | PASS | 76 s | `Reports/Test/e2e/` (+ Playwright traces) |
+| TestE2eAuth | PASS | 77 s | `Reports/Test/e2e/` |
+| TestE2eArticles | PASS | 72 s | `Reports/Test/e2e/` |
+| TestE2eFeed | PASS | 84 s | `Reports/Test/e2e/` |
+| TestE2eMultitenancy | PASS | 72 s | `Reports/Test/e2e/` |
+| TestE2eMobile | PASS | 39 s | `Reports/Test/e2e/` |
+| TestTlaPlus | PASS | ~2 min | all scenarios green; WF015 pending-review allowance (dev gate) |
+| TestTlaPlusAcceptance | blocked (rc=255, honest) | — | pending reviews — the strict gate's blocked state, not a failure |
+
+### 20.12 Evidence locations
+
+- Formal runs and traces: `evidence/tlaplus-dev/<scenario>/` (run receipts,
+  acceptance.json, traces, control diagnostics) — incl.
+  `transaction-control-pre-cancelled` (TL520/TL2116 rejection) and
+  `transaction-trace-pre-cancelled` (conformance trace).
+- Obligations ledger: `formal/verification/obligations.json` (schema 2;
+  validator: `ObligationsLedgerTests`).
+- Unit/integration/functional results: `Reports/Server/Results/*.trx`.
+- Audit records observed by the functional tests:
+  `Logs/Test/Server/Server.Web/Audit.NET/` (correlation-matched).
+- Review snapshots: `/tmp/round5-review-snapshot.diff` (the review agent's
+  working copy).

@@ -74,6 +74,23 @@
       hazard of the pre-round-4 supplied-token behaviour. The
       ambiguous-commit window (commit lands, acknowledgement lost) is real
       for SQL Server (CommitAckLost).
+    8. The admission boundary (round-5 §2): TransactionBehavior observes the
+       request token ONCE at entry — an already-cancelled request returns
+       Result.Canceled without acquiring a transaction, executing the handler
+       or writing a record (CancelBeforeEntry: settled, unrecorded).
+       Cancellation racing the guard (firing after the entry observation)
+       admits the attempt: BeginAttempt1 proceeds, the handler observes the
+       token, cleanup settles the owned state — TLC's nondeterminism between
+       CancelBeforeEntry and BeginAttempt1 from the same cancelled-at-Idle
+       state represents exactly that race. Round 4 had production open a
+       transaction for every admitted request (D-X's CancellationToken.None
+       begin) because the model had no cancelled-before-begin state; round 5
+       reversed the accommodation — the model gained the state, production
+       gained the guard, and the independent cleanup bound is PRESERVED (it
+       guards cleanup AFTER ownership, not admission).
+       PreCancelledAdmitted = TRUE is the round-4 defect world (no guard —
+       the already-cancelled request still begins an attempt): the control's
+       regression fixture, caught by the witness PreCancelledSettlesUnrecorded.
 
  Refinement notes (deliberately left to C# refinements, documented here):
    * After CommitAckLost the pre-round-4 implementation's catch ran
@@ -133,6 +150,17 @@
    ProtocolEnabled           FALSE = attempts never begin (the
                              liveness-blocking control: blocking every
                              request must fail the witnesses).
+   PreCancelledAdmitted      TRUE = the round-4 defect world: the entry
+                             guard does not exist — an already-cancelled
+                             request still begins an attempt (the witness
+                             PreCancelledSettlesUnrecorded must catch it).
+   CancelAtEntry             FALSE = the environment cannot cancel before
+                             any attempt (the liveness world: the attempt
+                             narrative assumes the request is not cancelled
+                             at entry — the guard path is verified by the
+                             trace stage and the pre-cancelled control
+                             instead). TRUE elsewhere: the cancel-vs-begin
+                             race exists and the admission guard resolves it.
 
  Assumptions (liveness spec only):
    A1 WF_vars(StrategyProgress)  — the strategy does not postpone a begun
@@ -166,7 +194,8 @@
                                      as confirmed or rolled back
    PROGRESS Settles (every begun attempt settles)
    WITNESS  WitnessAttempted, WitnessCommitted, WitnessRolledBack,
-            WitnessRetried, WitnessAmbiguousCommit
+            WitnessRetried, WitnessAmbiguousCommit,
+            PreCancelledSettlesUnrecorded
    CONTROLS (each expected-rejected, diagnostic pinned in
              formal/verification/requirements.json)
             TransactionControlCommit.cfg      CommitRequiresSuccess FALSE
@@ -185,6 +214,9 @@
                                               -> SuccessRequiresCommit
             TransactionNoProgress.cfg         ProtocolEnabled FALSE
                                               (witness spec) -> WitnessAttempted
+            TransactionControlPreCancelled.cfg
+                                              PreCancelledAdmitted TRUE
+                                              (witness spec) -> PreCancelledSettlesUnrecorded
  ***)
 
 EXTENDS Integers, FiniteSets, TLC, ResultVocab
@@ -199,7 +231,14 @@ CONSTANTS
     PrematureSuccess,           \* TRUE: settle as committed before confirmation.
     MisreportAmbiguousAsRolledBack, \* TRUE: represent an ambiguous commit as rolled back.
     RetryCarriesState,          \* TRUE: a retry inherits the previous attempt's state.
-    ProtocolEnabled             \* TRUE: requests begin attempts (progress knob).
+    ProtocolEnabled,            \* TRUE: requests begin attempts (progress knob).
+    PreCancelledAdmitted,       \* TRUE: no entry guard — cancelled requests still begin (defect world).
+    CancelAtEntry               \* TRUE: the environment may cancel before any attempt — the
+                                \* race the admission guard resolves. FALSE in the liveness
+                                \* world: the attempt narrative assumes the request is not
+                                \* cancelled at entry (the guard path is verified by the trace
+                                \* stage and the pre-cancelled control, not by the
+                                \* attempt-narrative witnesses).
 
 VARIABLES
     attemptNo,          \* 0 = no attempt begun; 1..MaxAttempts the current attempt
@@ -667,8 +706,19 @@ CancelDuringCleanupAction ==
                    effects2Commits, auditDiscarded,
                    observedOutcome>>
 
+(* The environment's cancellation: the client disconnects (or the request's
+   token fires). Round-5 §2: at entry (attemptNo = 0) the cancellation is
+   gated by CancelAtEntry — the liveness world disables it (the attempt
+   narrative assumes the request is not cancelled at entry; the guard path
+   is verified by the trace stage and the pre-cancelled control instead).
+   Mid-attempt (attemptNo >= 1) the cancellation is always allowed — the
+   handler observes it (the OCE route). The cancelled-at-Idle state this
+   creates is the race the admission guard (CancelBeforeEntry) resolves:
+   from it, CancelBeforeEntry and BeginAttempt1 are both enabled — TLC's
+   nondeterminism between them represents exactly that race. *)
 CancelRequest ==
     /\ ~cancelled
+    /\ (CancelAtEntry \/ attemptNo >= 1)
     /\ cancelled' = TRUE
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome,
                    committedOutcome, committedAttempts, rolledBackAttempts,
@@ -676,11 +726,35 @@ CancelRequest ==
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
+(* Round-5 §2 — the admission boundary: the request token was ALREADY
+   cancelled when TransactionBehavior observed it at entry (the guard's
+   early return). The attempt never begins: no transaction is acquired, no
+   handler runs, no outcome record is written — the command settles
+   unrecorded (CommandSettled "NoRecord"). The race counterpart: cancellation
+   firing AFTER the guard check admits the attempt (BeginAttempt1 proceeds —
+   the handler observes the token); TLC's nondeterminism between this action
+   and BeginAttempt1 from the same cancelled-at-Idle state represents exactly
+   that race. PreCancelledAdmitted = TRUE disables the guard — the round-4
+   defect world (the already-cancelled request still begins an attempt). *)
+(* @link {"bind":[{"id":"ConduitTransaction::CancelBeforeEntry","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ReturnStatement","tokens":"return Result<T>.Canceled(new ErrorDetail(\"cancellationProvenance\", \"the request was already cancelled at transaction entry — no transaction acquired, no handler executed\"));"}}],"capture":[{"binding":"ConduitTransaction::CancelBeforeEntry","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition","reason":"The admission guard's early return: an already-cancelled request settles without an attempt — no transaction acquired, no handler executed, no record (invoke point of the return statement)."}]} *)
+CancelBeforeEntry ==
+    /\ cancelled
+    /\ attemptNo = 0
+    /\ txState = "Idle"
+    /\ ~PreCancelledAdmitted
+    /\ txState' = "AttemptDone"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
+                   committedAttempts, rolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   ownedTx, auditDiscarded, disposed, observedOutcome>>
+
 (* -----------------------------------------------------------------------
-   Disposal + attempt settlement. The await-using disposals run at lambda
-   end: transaction, then audit scope. With DisposalCanFail the disposal
-   does not complete and the ownership lingers — TransactionCleanup must
-   catch it.
+   Disposal + attempt settlement. Round-5 §3: the disposals run in the
+   unit of work's finally — audit scope first, then transaction (the
+   reverse-declaration order the old await-using produced) — with
+   secondary failures logged, never propagated over the attempt's
+   outcome. With DisposalCanFail the disposal does not complete and the
+   ownership lingers — TransactionCleanup must catch it.
    ----------------------------------------------------------------------- *)
 DisposeTransaction ==
     /\ txState = "Disposing"
@@ -717,7 +791,11 @@ SettleCommand ==
     /\ txState = "AttemptDone"
     /\ (committedOutcome \in {"Committed", "RolledBack"}
         \/ attemptNo >= MaxAttempts
-        \/ ~RetryOnTransientFailure)
+        \/ ~RetryOnTransientFailure
+        \* Round-5 §2: the guard-settled request — no attempt was ever begun —
+        \* settles with the strategy stopped (the admission guard ends the
+        \* request before any attempt exists).
+        \/ (attemptNo = 0 /\ cancelled))
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
@@ -782,7 +860,7 @@ Next ==
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
     \/ PrematureSuccessSettle
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
-    \/ CancelDuringCleanupAction \/ CancelRequest
+    \/ CancelDuringCleanupAction \/ CancelRequest \/ CancelBeforeEntry
     \/ DisposeTransaction \/ DisposeFails
     \/ SettleCommand \/ \E st \in SettledStatuses : CommandSettled(st) \/ StrategyRetries
 
@@ -801,7 +879,7 @@ StrategyProgress ==
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
-    \/ CancelRequest \/ CancelDuringCleanupAction
+    \/ CancelRequest \/ CancelBeforeEntry \/ CancelDuringCleanupAction
     \/ DisposeTransaction \/ DisposeFails \/ SettleCommand \/ StrategyRetries
 
 CleanupSettles == RollbackConfirmed \/ RollbackFails \/ DisposeTransaction
@@ -912,5 +990,33 @@ WitnessRetried ==
 
 WitnessAmbiguousCommit ==
     <>(dbOutcome = "Ambiguous") \/ <>[]NonArrival
+
+(* Round-5 §2 — the admission boundary's CONTROL property: the corrected
+   world REACHES the guard-settled state — a request already cancelled at
+   entry settles with no attempt, no handler, no record (CancelBeforeEntry).
+   The defect world (the control: PreCancelledAdmitted = TRUE — no entry
+   guard) has no such state: attemptNo = 0 never settles there (every
+   attempt begins before any settle), so the witness fails — the control's
+   pinned diagnostic names it. The bare form is deliberately NOT the
+   liveness cfg's property: in the corrected world the race admits
+   attempt-first fair behaviors (cancel-at-Idle, then BeginAttempt1 wins),
+   which never reach the guard-settled state — the liveness world
+   (CancelAtEntry = FALSE) carries the escaped sibling below instead. *)
+PreCancelledSettlesUnrecorded ==
+    <>(attemptNo = 0 /\ txState = "AttemptDone" /\ handlerResult = "Pending"
+       /\ dbOutcome = "None" /\ committedOutcome = "None" /\ ~ownedTx /\ disposed)
+
+(* Round-5 §2 — the liveness-world witness (settle-style escape, the
+   siblings' pattern): the race has exactly two fair outcomes — the request
+   guard-settles unrecorded (the first disjunct; verified directly by the
+   trace stage and by the pre-cancelled control's pinned rejection), or it
+   loses the race to an attempt and eventually sees the cancellation
+   (attemptNo >= 1 and cancelled hold forever after — the attempt narrative's
+   witnesses cover that behavior). The liveness world disables entry
+   cancellation (CancelAtEntry = FALSE), so every fair behavior there takes
+   the second disjunct — the property pins "the race's loser still settles"
+   for the attempt narrative. *)
+WitnessPreCancelledSettled ==
+    PreCancelledSettlesUnrecorded \/ <>[](cancelled /\ attemptNo >= 1)
 
 =============================================================================

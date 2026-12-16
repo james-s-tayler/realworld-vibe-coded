@@ -203,6 +203,100 @@ public class TransactionBehaviorTests
     executedInTransaction.ShouldBeTrue();
   }
 
+  [Fact]
+  public async Task Handle_WithPreCancelledToken_ShouldReturnCanceledWithoutUnitOfWork()
+  {
+    // Arrange — round-5 §2's admission boundary: the request token is ALREADY
+    // cancelled at entry. The guard must settle the request as cancellation
+    // before the attempt begins — no transaction acquired, no handler
+    // executed. Regression: against the guard-less behaviour (round 4) the
+    // unit of work is entered and the handler runs.
+    var command = new TestCommand();
+    var handlerInvoked = false;
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+
+    _unitOfWork.ExecuteInTransactionAsync(
+      Arg.Any<Func<CancellationToken, Task<Result<string>>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(callInfo =>
+      {
+        handlerInvoked = true;
+        var operation = callInfo.Arg<Func<CancellationToken, Task<Result<string>>>>();
+        return operation(CancellationToken.None);
+      });
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => Task.FromResult(Result<string>.Success("should-not-run")), cts.Token);
+
+    // Assert
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Canceled);
+    result.ErrorDetails.ShouldContain(e => e.Identifier == "cancellationProvenance");
+    await _unitOfWork.DidNotReceive().ExecuteInTransactionAsync(
+      Arg.Any<Func<CancellationToken, Task<Result<string>>>>(),
+      Arg.Any<CancellationToken>());
+    handlerInvoked.ShouldBeFalse("an already-cancelled request must not execute the handler");
+  }
+
+  [Fact]
+  public async Task Handle_WithPreCancelledTokenAndQuery_ShouldStillPassThrough()
+  {
+    // Arrange — the admission guard belongs to the COMMAND path: a query with
+    // an already-cancelled token still passes through (the query path has no
+    // transaction to acquire; the handler observes the token itself).
+    var query = new TestQuery();
+    var queryBehavior = new TransactionBehavior<TestQuery, string>(
+      _unitOfWork,
+      NullLogger<TransactionBehavior<TestQuery, string>>.Instance);
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+
+    // Act
+    var result = await queryBehavior.Handle(query, (ct) => Task.FromResult(Result<string>.Success("query-ok")), cts.Token);
+
+    // Assert
+    result.IsSuccess.ShouldBeTrue();
+    await _unitOfWork.DidNotReceive().ExecuteInTransactionAsync(
+      Arg.Any<Func<CancellationToken, Task<Result<string>>>>(),
+      Arg.Any<CancellationToken>());
+  }
+
+  [Fact]
+  public async Task Handle_ShouldPassTheRequestTokenToTheHandler()
+  {
+    // Arrange — round-5 §1: the request token reaches the handler — client
+    // cancellation becomes observable MID-handler (EF operations observe the
+    // token; their OCE is attributed to the request token and classifies as
+    // client cancellation). Regression: the token-less delegate invocation
+    // (next() without the token) left the handler on the default token, so
+    // cancellation surfaced only at the commit phase.
+    CancellationToken observed = default;
+    using var cts = new CancellationTokenSource();
+
+    _unitOfWork.ExecuteInTransactionAsync(
+      Arg.Any<Func<CancellationToken, Task<Result<string>>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(callInfo =>
+      {
+        var operation = callInfo.Arg<Func<CancellationToken, Task<Result<string>>>>();
+        return operation(cts.Token);
+      });
+
+    // Act
+    await _behavior.Handle(
+        new TestCommand(),
+        ct =>
+        {
+          observed = ct;
+          return Task.FromResult(Result<string>.Success("ok"));
+        },
+        cts.Token);
+
+    // Assert — the handler observed the REQUEST token.
+    observed.ShouldBe(cts.Token);
+  }
+
   // Test command and query classes
   private record TestCommand : ICommand<string>;
 

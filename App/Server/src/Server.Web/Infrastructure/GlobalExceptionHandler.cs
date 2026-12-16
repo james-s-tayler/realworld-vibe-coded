@@ -1,4 +1,5 @@
 ﻿using FluentValidation.Results;
+using Server.SharedKernel.MediatR;
 
 namespace Server.Web.Infrastructure;
 
@@ -40,9 +41,17 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
     // D-H: cancellation classifies as 499 (client closed request) even when
     // it surfaces here — the unit of work rethrows, and the exception
     // handler is the last classification point. TaskCanceledException is an
-    // OperationCanceledException and shares the classification.
-    var statusCode = exception is OperationCanceledException
-      ? StatusClientClosedRequest
+    // OperationCanceledException and shares the classification. Round-5 §1:
+    // the classification is by PROVENANCE, not type alone — a cancellation
+    // attributed to a non-request token (an internal deadline or bound; the
+    // client is still connected) joins the timeout family (503) instead of
+    // the client-closed status. The same classifier serves the pipeline's
+    // exception handling, so both classification points agree.
+    var statusCode = exception is OperationCanceledException cancellation
+      ? CancellationProvenanceClassifier.Of(cancellation, ctx.HttpContext.RequestAborted)
+            == CancellationProvenance.InternalCancellation
+        ? StatusCodes.Status503ServiceUnavailable
+        : StatusClientClosedRequest
       : StatusCodes.Status500InternalServerError;
 
     // Return error in same format as Result.CriticalError

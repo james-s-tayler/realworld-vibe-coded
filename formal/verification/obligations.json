@@ -1,62 +1,104 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "kind": "correctness-obligation-inventory",
   "project": "conduit",
-  "description": "Machine-readable inventory of the framework correctness obligations: confirmed defects, guarded preconditions, unenforced assumptions and outstanding operator decisions. One entry per obligation with a stable identifier, status, the specification property that governs it, the implementation location, the executable evidence and the resolution criteria. Not an obligation-management framework — a discoverable ledger for future coding agents; the narrative history lives in Docs/System/FormalVerification/verification-report.md. Statuses: corrected (defect fixed with durable regression protection), corrected-previous-round, operator (human decision outstanding), deferred (authorized deferral with recorded precondition), guarded (precondition bounds a future change), unenforced (assumption without a mechanical check), recorded (analysis landed; no behaviour change).",
+  "description": "Machine-readable inventory of the framework correctness obligations: confirmed defects, guarded preconditions, unenforced assumptions and outstanding operator decisions. One entry per obligation with a stable identifier, status, the specification property that governs it, the implementation location, the executable evidence and the resolution criteria. Not an obligation-management framework — a discoverable ledger for future coding agents; the narrative history lives in Docs/System/FormalVerification/verification-report.md. Statuses (round-5 taxonomy): corrected-and-enforced (defect fixed with durable regression protection AND a mechanical enforcement field — targets + artifacts that exist), partially-corrected (one facet fixed, another recorded), confirmed-unresolved (defect confirmed, no fix authorized), authorized-deferrals (deferred with a recorded precondition), conditional-future-hazards (hazard dormant under today's semantics, activates on a recorded condition), unenforced-assumptions (assumption without a mechanical check), outstanding-operator-decisions (human decision pending). The validator test (Server.UnitTests ObligationsLedgerTests) mechanically checks the taxonomy, the corrected-and-enforced evidence/criteria requirement, artifact existence and target participation, and prints the outstanding list.",
   "obligations": [
     {
       "id": "cancellation-cleanup-token",
       "title": "Transaction cleanup must not be cancelled by the request token (D-X)",
       "class": "production-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": "D-X",
       "spec_property": "TransactionProtocol::CancellationSafety; CancelAbandonsCleanup knob; CancelDuringCleanupAction",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch-branch and failure-branch rollback)",
       "executable_evidence": "Server.UnitTests UnitOfWorkTests: cancelled-token cleanup tests (original exception preserved; record persists with the honest classification); DevOnly scenario persist-then-fail through the real pipeline (FunctionalVerificationTests: 422, mutation rolled back, RolledBack record) — Server.FunctionalTests/FrameworkTest. The cleanup bound is measured from the cleanup's own start (the token source is created when cleanup begins, not when the attempt begins) — pinned by a semantics test that shrinks the bound via the internal setter and drives an over-budget handler (the failure Result propagates with a RolledBack record; an attempt-start bound would escape an OperationCanceledException instead).",
       "resolution_criteria": "A pre-cancelled request token no longer prevents or masks transaction cleanup; cleanup uses an independent bounded policy; the original failure survives.",
-      "notes": "Round-4 authorization (adversarial-review-4 §4.1). Model knob CancelAbandonsCleanup=FALSE is the corrected implementation's world; TransactionControlCancel.cfg pins the defect world. Round-4 review finding F2: the bound's clock-start was unpinned; the semantics is now pinned in both directions (the test fails against an attempt-start bound)."
+      "notes": "Round-4 authorization (adversarial-review-4 §4.1). Model knob CancelAbandonsCleanup=FALSE is the corrected implementation's world; TransactionControlCancel.cfg pins the defect world. Round-4 review finding F2: the bound's clock-start was unpinned; the semantics is now pinned in both directions (the test fails against an attempt-start bound).",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
+          "App/Server/tests/Server.FunctionalTests/FrameworkTest/FrameworkVerificationTests.cs"
+        ]
+      }
     },
     {
       "id": "cleanup-failure-preservation",
       "title": "Cleanup failures must not obscure the original failure (finding 5)",
       "class": "production-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": "D-X",
       "spec_property": "TransactionProtocol::CancellationSafety; RollbackFails",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch branch)",
       "executable_evidence": "Server.UnitTests UnitOfWorkTests: rollback-failure preservation tests; transaction trace commit-failure mode (record persists without a classification); DevOnly scenario commit-failure (FunctionalVerificationTests: record without TransactionStatus, carrying the Exception field).",
       "resolution_criteria": "When the cleanup rollback itself throws, the original exception is rethrown and the outcome is recorded honestly instead of being masked.",
-      "notes": "Adjacent fact established round 2: a rollback that throws on a closed connection left the record persisted unfielded."
+      "notes": "Adjacent fact established round 2: a rollback that throws on a closed connection left the record persisted unfielded.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
+          "formal/TransactionTrace.cs"
+        ]
+      }
     },
     {
       "id": "exception-path-audit-record",
       "title": "The exception path records a truthful outcome instead of discarding (D-E, findings 2/3)",
       "class": "production-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": "D-E",
       "spec_property": "TransactionAudit::ExceptionPathRecordsOutcome; AuditSoundness; MissingOutcomeIsUnknown; DiscardOutcomeRecord",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs (catch branch: stamp + persist, no Discard)",
       "executable_evidence": "Server.UnitTests UnitOfWorkTests (exception path records RolledBack + Exception); audit trace stages; audit-control-soundness pins the discard world; DevOnly scenarios throw-after-flush (recorded CriticalError outcome — the pipeline classifies handler exceptions before the unit of work) and commit-failure (uncertain record) — Server.FunctionalTests/FrameworkTest.",
       "resolution_criteria": "Confirmed rollbacks record RolledBack; uncertain outcomes (cleanup failed) are explicitly distinguishable (record present, no classification, Exception field); audit records never falsely claim success.",
-      "notes": "Round-4 authorization (§4.3). Audit model main check already carried ExceptionPathRecordsOutcome=TRUE; the control (FALSE) remains the negative control for the corrected defect."
+      "notes": "Round-4 authorization (§4.3). Audit model main check already carried ExceptionPathRecordsOutcome=TRUE; the control (FALSE) remains the negative control for the corrected defect.",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
+          "formal/TransactionAudit.tla"
+        ]
+      }
     },
     {
       "id": "cancellation-classification",
       "title": "Handler cancellation is classified as cancellation, not internal failure (D-H, finding 6)",
       "class": "production-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": "D-H",
       "spec_property": "ResultVocab::Results vocabulary (success/error class split); ExceptionHandlingBehavior provenance",
-      "implementation": "App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs; ResultStatus.Canceled; ResultExtensions mapping; formal/ResultVocab.tla",
-      "executable_evidence": "Server.UnitTests ExceptionHandlingBehaviorTests cancellation tests; DevOnly functional cancellation scenario end to end (HTTP 499 + ProblemDetails + RolledBack/Canceled audit record) — Server.FunctionalTests/FrameworkTest. The escape route is classified too: a cancellation that leaves the unit of work (commit-phase) reaches GlobalExceptionHandler, which classifies OperationCanceledException (and TaskCanceledException) as 499 — Server.UnitTests GlobalExceptionHandlerTests (4 tests: OCE, TaskCanceledException, non-cancellation 500, no-exception).",
+      "implementation": "App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs; ResultStatus.Canceled; ResultExtensions mapping; formal/ResultVocab.tla. Round-5 §1 extends it: the classification is by PROVENANCE (CancellationProvenanceClassifier — the attributed token decides), shared with GlobalExceptionHandler.",
+      "executable_evidence": "Server.UnitTests ExceptionHandlingBehaviorTests cancellation tests; DevOnly functional cancellation scenario end to end (HTTP 499 + ProblemDetails + RolledBack/Canceled audit record) — Server.FunctionalTests/FrameworkTest. The escape route is classified too: a cancellation that leaves the unit of work (commit-phase) reaches GlobalExceptionHandler, which classifies OperationCanceledException (and TaskCanceledException) as 499 — Server.UnitTests GlobalExceptionHandlerTests (4 tests: OCE, TaskCanceledException, non-cancellation 500, no-exception). Round-5 §1: CancellationProvenanceTests (attribution semantics) + ExceptionHandlingBehaviorTests provenance tests (request-token OCE -> Canceled; internal-token OCE -> Unavailable; dominance) + GlobalExceptionHandlerTests parity tests (499 vs 503 by attribution) — Server.UnitTests.",
       "resolution_criteria": "OperationCanceledException from a handler maps to a cancellation-specific Result status and HTTP response, distinct from CriticalError; audit classification follows the same split.",
-      "notes": "Round-4 authorization (§4.2). HTTP code 499 (de facto client-closed-request code; no pre-existing convention in the repo — recorded as the chosen semantics). Round-4 review finding F3: commit-phase cancellations were position-dependently misclassified as 500; GlobalExceptionHandler now shares D-H's classification."
+      "notes": "Round-4 authorization (§4.2). HTTP code 499 (de facto client-closed-request code; no pre-existing convention in the repo — recorded as the chosen semantics). Round-4 review finding F3: commit-phase cancellations were position-dependently misclassified as 500; GlobalExceptionHandler now shares D-H's classification.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
+          "App/Server/src/Server.Web/Infrastructure/GlobalExceptionHandler.cs",
+          "App/Server/tests/Server.UnitTests/ExceptionHandlingBehaviorTests.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/GlobalExceptionHandlerTests.cs"
+        ]
+      }
     },
     {
       "id": "retry-preconditions",
       "title": "Single-attempt semantics retained; retry preconditions recorded (D-C, §4.5)",
       "class": "guarded-precondition",
-      "status": "guarded",
+      "status": "conditional-future-hazards",
       "decision": "D-C",
       "spec_property": "TransactionProtocol::RetryIsolation, NoDuplicateEffects; MaxAttempts/RetryOnTransientFailure knobs",
       "implementation": "AppDbContextExtensions (plain UseSqlServer — single attempt); UnitOfWork doc comment reconciled round 3 (D-R)",
@@ -68,7 +110,7 @@
       "id": "audit-attempt-identity",
       "title": "Entity events carry no attempt identity (finding 4/8)",
       "class": "production-defect",
-      "status": "deferred",
+      "status": "authorized-deferrals",
       "decision": null,
       "spec_property": "TransactionAudit::AuditAttemptIsolation; EntityEventsAttemptTagged knob",
       "implementation": "Audit scope correlation (retried attempts share the correlation id)",
@@ -80,7 +122,7 @@
       "id": "ambiguous-commit-safety",
       "title": "Ambiguous commit + retry duplicate effects (finding 5, D-C)",
       "class": "conditional-hazard",
-      "status": "guarded",
+      "status": "conditional-future-hazards",
       "decision": "D-C",
       "spec_property": "TransactionProtocol::NoDuplicateEffects; UniqueConstraintOnEffect1; CommitAckLost",
       "implementation": "No retry today; the database uniqueness guarantee is the contractual exactly-once for effect 1",
@@ -92,7 +134,7 @@
       "id": "query-read-only-assumption",
       "title": "Queries do not mutate state — assumption, not enforcement (§4.6)",
       "class": "unenforced-assumption",
-      "status": "unenforced",
+      "status": "unenforced-assumptions",
       "decision": null,
       "spec_property": "RequestPipeline::QueryDoesNotWrite (model assumption); TransactionBehavior command-only wrapping",
       "implementation": "TransactionBehavior wraps only ICommand<T>; nothing prevents a query handler from writing",
@@ -104,7 +146,7 @@
       "id": "domain-events-before-commit",
       "title": "Domain events dispatch before the commit decision (finding 8, D-O)",
       "class": "guarded-precondition",
-      "status": "guarded",
+      "status": "conditional-future-hazards",
       "decision": "D-O",
       "spec_property": "RequestPipeline / TransactionAudit — no irreversible external side effect before commit",
       "implementation": "MediatRDomainEventDispatcher dispatches on SaveChangesAsync inside the open transaction; no modelled flow emits events today",
@@ -116,85 +158,211 @@
       "id": "terminal-presence-enforcement",
       "title": "Correspondence traces must mechanically contain their terminal observations (§7 gap 1)",
       "class": "infrastructure-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "scope.json required_bindings; CommandSettled / RequestCompleted / QueryRequestCompleted / WriteOutcomeRecord",
       "implementation": "formal/TransactionTrace.cs (post-completion read-back requiring the declared terminal events, their position, and bindings.json consistency)",
       "executable_evidence": "Negative control: terminal-absent mutant -> workload rejection with the named diagnostic (evidence/tlaplus-dev/round4-terminal-negative). Position negative control: a post-terminal re-emission mutant -> the trace must END at the terminal (or the target's declared post-terminal observation) — named rejection (evidence/tlaplus-dev/round4-terminal-position). Drift guard: every terminal/closing entry is validated against the workload's own bindings.json, so a renamed or removed binding cannot drift silently. The healthy traces carry their terminals (evidence/tlaplus-dev).",
       "resolution_criteria": "A trace whose workload omits its required terminal event, or ends after it (outside the declared post-terminal observations), is rejected, not silently conformed; the terminal map cannot drift from the workload's bindings.",
-      "notes": "Round 2 established terminal observations; round 3 left terminality 'matched, not enforced'; round 4 closes the enforcement gap. Round-4 review finding F4: presence-only enforcement and a hardcoded terminal map — both closed (position check + bindings.json consistency guard)."
+      "notes": "Round 2 established terminal observations; round 3 left terminality 'matched, not enforced'; round 4 closes the enforcement gap. Round-4 review finding F4: presence-only enforcement and a hardcoded terminal map — both closed (position check + bindings.json consistency guard).",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "formal/TransactionTrace.cs",
+          "formal/scope.json"
+        ]
+      }
     },
     {
       "id": "destructive-reset-ownership",
-      "title": "Destructive database reset restricted to authorized disposables (§7 gap 2, F3)",
+      "title": "Destructive database reset restricted to the tests' OWN resources (§7 gap 2, F3; round-5 §5)",
       "class": "infrastructure-defect",
-      "status": "corrected-previous-round",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "Resource boundaries (skill principle 12)",
-      "implementation": "Server.FunctionalTests FunctionalTestDatabase.IsAuthorizedDisposableDatabase + ResetAsync rejection",
-      "executable_evidence": "FunctionalTestDatabaseTests: predicate accepts only owned databases; refused reset leaves the database surviving",
-      "resolution_criteria": "DROP DATABASE can never silently reach a database the tests do not own.",
-      "notes": "Landed round 3 (F3). The name predicate IS the ownership declaration: the tests own Conduit and ConduitReset* because they create them; the rejected-reset test proves the isolation."
+      "implementation": "Server.FunctionalTests FunctionalTestDatabase.IsAuthorizedDisposableDatabase + IsAuthorizedDisposableServer (loopback boundary) + ResetAsync pair rejection — the ownership declaration is the PAIR (authorized name, authorized server).",
+      "executable_evidence": "FunctionalTestDatabaseTests: predicate accepts only owned databases; refused reset leaves the database surviving; round-5 §5: IsAuthorizedDisposableServer_AcceptsOnlyLoopbackHosts and the negative control ResetAsync_RejectsAnAuthorizedNameOnAnUnauthorizedServer (authorized name on an unauthorized server is insufficient).",
+      "resolution_criteria": "DROP DATABASE can never silently reach a database or a server the tests do not own: the reset requires an authorized disposable database name AND a loopback (own) server.",
+      "notes": "Landed round 3 (F3, name predicate). Round-5 §5 re-opened it: the name predicate is NOT the ownership declaration — an authorized name on a production server would have passed. The server-identity boundary (loopback hosts: localhost/127.0.0.1/::1 — the dev dependency container's published port) completes the declaration; the negative control proves the pair. The sa credential grants access; the authorization boundary is the server's identity. The local default instance (., (local)) is deliberately excluded: the tests' server is the container.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/tests/Server.FunctionalTests/FunctionalTestDatabase.cs",
+          "App/Server/tests/Server.FunctionalTests/FunctionalTestDatabaseTests.cs"
+        ]
+      }
     },
     {
       "id": "authority-guard-container-bypass",
       "title": "Human-authority guard must judge container-wrapped invocations (§7 gap 3)",
       "class": "infrastructure-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "Authority provenance (skill principle 10); WF001 origin consistency",
       "implementation": "tlalink-human-authority guard occurrence scan extended to -c / command-substitution arguments (guard repo)",
       "executable_evidence": "Guard policy tests (tlalink-human-authority v1.3.0, 122/122): record-review inside a quoted -c argument denies; pending/agent inside -c allow; quoted echo data still skips; both harness homes redeployed (activation binding verified).",
       "resolution_criteria": "The container-wrapper bypass surface (quoted text treated as data) is closed for record-review verdicts; the guard remains a policy boundary, not an OS security boundary.",
-      "notes": "The residual honesty statement (hooks are not a security boundary) is retained in the report."
+      "notes": "The residual honesty statement (hooks are not a security boundary) is retained in the report.",
+      "enforcement": {
+        "targets": [],
+        "artifacts": [],
+        "external": "Guard repo (tlalink-human-authority v1.3.0): 122/122 policy tests; both harness homes redeployed — the artifacts live in the guard repo, not this tree."
+      }
     },
     {
       "id": "integration-test-count-reconciliation",
       "title": "Integration-test counts reconciled across verification runs (§7 gap 4)",
       "class": "report-defect",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "Per-target accounting (acceptance-gate discipline)",
       "implementation": "Docs/System/FormalVerification/verification-report.md §19 reconciliation (round-3 sweep recorded 324 = 163 unit + 161 functional, omitting the 7 integration tests recorded elsewhere as 331 = 163 + 7 + 161)",
       "executable_evidence": "Fresh TestServer run with per-assembly counts (this round's sweep)",
       "resolution_criteria": "Every recorded TestServer count decomposes into assembly counts that agree across runs, or the discrepancy is explained.",
-      "notes": "Recounted this round against the trx evidence."
+      "notes": "Recounted this round against the trx evidence.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "Docs/System/FormalVerification/verification-report.md"
+        ]
+      }
     },
     {
       "id": "two-sources-of-500",
       "title": "Handler exceptions convert to Results; infrastructure exceptions escape to the global handler (finding 7/10)",
       "class": "ambiguous-contract",
-      "status": "recorded",
+      "status": "partially-corrected",
       "decision": null,
       "spec_property": "RequestPipeline::HandlerExceptionsConverted / InfraExceptionsEscape routing",
       "implementation": "ExceptionHandlingBehavior (in-pipeline conversion) vs UnitOfWork/commit exceptions escaping to GlobalExceptionHandler",
       "executable_evidence": "Pipeline controls pin both routings; commit-failure trace mode witnesses the escape",
       "resolution_criteria": "A decision on whether infrastructure exceptions should also convert to Results (provenance unification) — no behaviour change forced this round.",
-      "notes": "Same status code (500), different provenance and logging surface. Kept visible. Round-4 review finding F3: cancellations are the recorded exception — GlobalExceptionHandler classifies OCE/TaskCanceledException as 499 (D-H), so cancellation no longer depends on the phase in which it surfaces; other infrastructure exceptions keep 500."
+      "notes": "Same status code (500), different provenance and logging surface. Kept visible. Round-4 F3: cancellations no longer depend on the phase (GlobalExceptionHandler shares D-H). Round-5 §1: the cancellation facet is now provenance-classified in BOTH classification points (shared classifier; internal-token cancellations join the 503 timeout family). Remaining unresolved facet: whether other infrastructure exceptions should also convert to Results (provenance unification) — recorded, no behaviour change forced. Observation: SqlException timeouts are NOT TimeoutException (they classify CriticalError) — recorded in the report, not corrected.",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "formal/RequestPipeline.tla"
+        ]
+      }
     },
     {
       "id": "result-contract-invalid-states",
       "title": "Result<T> invalid states — mechanical guards vs caller conventions (§4.4)",
       "class": "contract-analysis",
-      "status": "corrected",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "ResultVocab::IsSuccess (the success rule); ResultExtensions exhaustive status mapping",
-      "implementation": "App/Server/src/Server.SharedKernel/Result/Result.cs; Server.Infrastructure/ResultExtensions.cs (exhaustive switches — a new ResultStatus fails the build until mapped)",
-      "executable_evidence": "Exhaustive-switch compiler guard; Result mapping tests; Created-branch await fix (both switch methods — newly discovered defect, corrected); DevOnly persist scenario proves the Ok branch carries the value (200 + username).",
-      "resolution_criteria": "Invalid or contradictory states are rejected mechanically where a cheap mechanism exists; remaining conventions are recorded.",
-      "notes": "Findings: implicit operator T unwraps unsuccessful Results to default (existing usage — preserved); Created null-value branch did not await SendResultAsync (fixed); status/Value contradictions are constructor-reachable but factory-guarded."
+      "implementation": "App/Server/src/Server.SharedKernel/Result/Result.cs — Value private init; Status/SuccessMessage/CorrelationId/Location/ErrorDetails private set: the construction surface is exactly the public value constructor, the implicit conversion and the factories, all status/value-consistent. Server.Infrastructure/ResultExtensions.cs (exhaustive switches — a new ResultStatus fails the build until mapped).",
+      "executable_evidence": "Exhaustive-switch compiler guard; ResultContractTests (round-5 §4): construction-surface reflection pins (only the value constructor public; Value's init accessor private; auxiliary setters factory-only), exhaustive IsSuccess theory over every ResultStatus, implicit-conversion convention pinned (success -> value; failure -> default), and the HTTP-mapping theory for every status; DevOnly persist scenario proves the Ok branch carries the value (200 + username).",
+      "resolution_criteria": "Contradictory states are unrepresentable from outside the type (mechanically rejected, not documented); the implicit conversion's failure-to-default convention is documented and pinned; the status mapping is exhaustive.",
+      "notes": "Round-4 findings: implicit operator T unwraps unsuccessful Results to default (convention — preserved, documented, pinned); Created null-value branch await fix (both switch methods). Round-5 §4: the constructor-reachable contradiction is closed — Value/Status setters are class-private, so no external caller can produce a failure status with a meaningful value; the remaining conventions (implicit conversion's default-on-failure) are documented and pinned by parameterized tests.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.SharedKernel/Result/Result.cs",
+          "App/Server/src/Server.Infrastructure/ResultExtensions.cs",
+          "App/Server/tests/Server.UnitTests/Result/ResultContractTests.cs"
+        ]
+      }
     },
     {
       "id": "strict-acceptance-human-approval",
       "title": "Operator acceptance of the three correspondence reviews",
       "class": "operator-decision",
-      "status": "operator",
+      "status": "outstanding-operator-decisions",
       "decision": null,
       "spec_property": "WF015 pending-review allowance (dev gate) vs ACCEPTED (strict gate)",
       "implementation": "formal/verification/reviews/{transaction,pipeline,audit}-correspondence",
       "executable_evidence": "TestTlaPlus (dev gate, WF015 pending) passes; TestTlaPlusAcceptance (strict) blocked, not failed",
       "resolution_criteria": "The operator records accepted reviews via the operator-only path; the strict gate then requires ACCEPTED.",
       "notes": "Round-4 changes re-record the pending markers (fingerprinted surfaces changed); approval itself remains the operator's."
+    },
+    {
+      "id": "cancellation-provenance",
+      "title": "Cancellation classification is by attributed token, not exception type (round-5 §1)",
+      "class": "production-defect",
+      "status": "corrected-and-enforced",
+      "decision": "D-H",
+      "spec_property": "ExceptionHandlingBehavior/GlobalExceptionHandler classification parity; CancellationProvenanceClassifier",
+      "implementation": "App/Server/src/Server.SharedKernel/MediatR/CancellationProvenance.cs + CancellationProvenanceClassifier.cs (ClientRequest/InternalCancellation/Unattributed — decoded from the OCE's attributed token vs the request token); ExceptionHandlingBehavior OCE-catch and GlobalExceptionHandler classify via the shared classifier (internal-token cancellation -> Unavailable 503 timeout family; client-request/unattributed -> Canceled 499); TransactionBehavior propagates the request token into the handler (next(ct)) so mid-handler cancellation is observable and attributed to the request token.",
+      "executable_evidence": "Server.UnitTests: CancellationProvenanceTests (attribution semantics: client, internal, unattributed, live-token, dominance, TaskCanceledException subclass) + ExceptionHandlingBehaviorTests provenance tests (request-token OCE -> Canceled; internal-token OCE -> Unavailable with the cancellationProvenance error detail; both-fired dominance -> Canceled) + GlobalExceptionHandlerTests parity tests (499 for request-token attribution, 503 for internal-token attribution) + TransactionBehaviorTests token-propagation pin (the handler observes the request token).",
+      "resolution_criteria": "The OCE classification is decided by the attributed token, not the exception type; the pipeline and the global handler agree (shared classifier); an internal-cancellation classifies as the timeout family (503), not the client-closed status (499); the request token reaches the handler.",
+      "notes": "The five-class provenance table (prompt §1) maps: client-request -> ClientRequest; server-deadline + app-token -> InternalCancellation/Unattributed (the deadline class is CONDITIONAL — today's only non-request source, the cleanup CTS, is contained inside the unit of work; a future operation-deadline source lands here directly); cleanup-deadline -> contained in UnitOfWork; DB-infra surfaces as SqlException/TimeoutException, not OCE. Observation recorded: SqlException timeouts are not TimeoutException (classify CriticalError) — not corrected this round.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.SharedKernel/MediatR/CancellationProvenance.cs",
+          "App/Server/src/Server.SharedKernel/MediatR/CancellationProvenanceClassifier.cs",
+          "App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
+          "App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+          "App/Server/src/Server.Web/Infrastructure/GlobalExceptionHandler.cs",
+          "App/Server/tests/Server.UnitTests/CancellationProvenanceTests.cs",
+          "App/Server/tests/Server.UnitTests/TransactionBehaviorTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "pre-cancelled-admission",
+      "title": "An already-cancelled request must not acquire a transaction or run the handler (round-5 §2)",
+      "class": "production-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "TransactionProtocol::CancelBeforeEntry; PreCancelledSettlesUnrecorded witness; PreCancelledAdmitted control knob",
+      "implementation": "App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs entry guard (already-cancelled token -> Result.Canceled with the cancellationProvenance detail — no attempt, no record, BEFORE the attempt log); formal/TransactionProtocol.tla (CancelBeforeEntry action bound to the guard's return statement; PreCancelledSettlesUnrecorded witness; PreCancelledAdmitted knob — the defect world; SettleCommand disjunct; fairness); formal/TransactionControlPreCancelled.cfg + requirements entries; formal/TransactionTrace.cs pre-cancelled workload mode; DevOnly FrameworkPreCancelled endpoint (record presence is the discriminator).",
+      "executable_evidence": "Server.UnitTests TransactionBehaviorTests (pre-cancelled -> Canceled, unit of work never entered, handler never invoked; query pass-through unaffected); Server.FunctionalTests PreCancelledCommand_SettlesAsCancellationWithoutAttempt (499 + cancellationProvenance + NO record + no handler); trace stage transaction-trace-pre-cancelled conforms; control transaction-control-pre-cancelled rejects with the pinned TLC2116 diagnostic (the defect world violates the witness — non-vacuity).",
+      "resolution_criteria": "An already-cancelled request acquires no transaction, runs no handler and records nothing; the cancel-vs-begin race is modelled by nondeterminism (CancelBeforeEntry vs BeginAttempt1 both enabled from cancelled-at-Idle); the round-4 independent cleanup bound is preserved (the guard is the admission boundary; UoW semantics for direct callers unchanged).",
+      "notes": "The guard lives in TransactionBehavior (not the unit of work): the unit of work keeps its direct-caller semantics (a cancelled direct caller still enters the protocol — its owned state must settle), and the model maps BeginAttempt1 <-> the attempt log, CancelBeforeEntry <-> the guard's return. PreCancelledAdmitted=TRUE is the defect-world control (the guard disabled).",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+          "App/Server/tests/Server.UnitTests/TransactionBehaviorTests.cs",
+          "App/Server/tests/Server.FunctionalTests/FrameworkTest/FrameworkVerificationTests.cs",
+          "App/Server/src/Server.Web.DevOnly/Endpoints/Framework/FrameworkPreCancelled.cs",
+          "formal/TransactionProtocol.tla",
+          "formal/TransactionControlPreCancelled.cfg",
+          "formal/TransactionTrace.cs"
+        ]
+      }
+    },
+    {
+      "id": "audit-disposal-containment",
+      "title": "Audit-scope and transaction disposal failures must not override the attempt's outcome (round-5 §3)",
+      "class": "production-defect",
+      "status": "corrected-and-enforced",
+      "decision": "D-E",
+      "spec_property": "TransactionAudit::AuditPersistenceObserved (the escape fact is now observed-logged); lifecycle completeness (skill principle)",
+      "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs — explicit transaction + scope-creation try/catch (creation failure disposes the begun transaction and rethrows) + finally with DisposeSecondaryAsync: secondary disposal failures are LOGGED, never propagated over the primary outcome (fixes the masking defect — the original failure survives — and the misleading-outcome defect — a committed attempt answers with its Result); the record's absence is the honest forensic fact.",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests: masking test (handler failure + throwing audit persistence -> the ORIGINAL failure propagates) and containment test (committed attempt + throwing persistence -> the committed Result is returned); trace stage audit-failure mode asserts the failure did NOT escape (the workload's escaped flag); the audit model's escape flag was unconstrained (observed fact either way).",
+      "resolution_criteria": "A secondary disposal failure is logged and never propagates over the primary outcome: an original failure is never masked, a committed attempt never answers with the audit failure, and every resource path disposes exactly once (scope then transaction — the model's disposal order).",
+      "notes": "No unsafe timeout workaround: the containment is structural (finally + log-and-swallow), not a cancellation bound. Audit.NET's InsertOnEnd persistence is unbounded at disposal — recorded (the workload's root-proof throwing seam); bounding it would need a provider-level policy (recorded, not corrected).",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
+          "formal/TransactionTrace.cs",
+          "formal/TransactionAudit.tla"
+        ]
+      }
     }
   ]
 }

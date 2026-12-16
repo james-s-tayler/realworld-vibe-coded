@@ -448,6 +448,121 @@ public class UnitOfWorkTests
     transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
   }
 
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithAuditPersistenceFailure_ShouldNotMaskTheOriginalFailure()
+  {
+    // Arrange — round-5 §3's masking defect: the audit scope's disposal (the
+    // InsertOnEnd persistence write) ran at the lambda's end via await-using,
+    // OUTSIDE the try/catch's protection — a persistence throw there
+    // REPLACED the in-flight outcome: the handler's original failure would
+    // surface as the persistence failure. The throwing OnInsert hook is the
+    // actual fault (the trace workload's audit-failure mode injects the same
+    // fault through the same Audit.NET mechanism).
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev =>
+        {
+          auditEvents.Add(AuditEvent.FromJson(ev.ToJson()));
+          throw new IOException("audit persistence failed (injected)");
+        }))
+      .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+
+    var original = new InvalidOperationException("original handler failure");
+
+    // Act
+    var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+    {
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        ct => throw original,
+        CancellationToken.None);
+    });
+
+    // Assert — the ORIGINAL failure survives the disposal failure: the
+    // secondary failure is logged, never propagated over the primary
+    // outcome. Regression: against the await-using disposal the IOException
+    // replaced the original (the test fails with IOException).
+    thrown.ShouldBe(original);
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithAuditPersistenceFailureAfterCommit_ShouldReturnTheCommittedResult()
+  {
+    // Arrange — round-5 §3's misleading-outcome defect: commit confirmed,
+    // then the audit persistence failed at disposal — await-using disposal
+    // REPLACED the outcome: a committed attempt answered with the audit
+    // failure (a 500 over a committed mutation). The database outcome and
+    // the application Result stand; the record's absence is the honest
+    // forensic fact (verifiably missing on read-back).
+    using var unitOfWork = await CreateTestUnitOfWorkAsync();
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev =>
+        {
+          auditEvents.Add(AuditEvent.FromJson(ev.ToJson()));
+          throw new IOException("audit persistence failed (injected)");
+        }))
+      .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
+
+    // Act
+    var result = await unitOfWork.ExecuteInTransactionAsync<string>(
+      ct => Task.FromResult(Result<string>.Success("committed-effect")),
+      CancellationToken.None);
+
+    // Assert — the committed Result stands. Regression: against the
+    // await-using disposal the IOException escaped (the test fails).
+    result.IsSuccess.ShouldBeTrue();
+    result.Value.ShouldBe("committed-effect");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WithFailureResultAndFailedCleanup_ShouldPropagateResultAndRecordUncertainOutcome()
+  {
+    // Arrange — round-5 §3 symmetry: the failure path's rollback is cleanup
+    // too. The handler closes the physical connection (so the rollback
+    // throws on it) and returns a failure Result: the cleanup failure must
+    // not replace the handler's failure Result with an escaped cancellation,
+    // and the outcome is recorded as uncertain (record present, no
+    // TransactionStatus — the model's branch-agnostic RollbackFails
+    // semantics).
+    var created = await CreateTestUnitOfWorkWithContextAsync();
+    using var unitOfWork = created.UnitOfWork;
+    var context = created.Context;
+
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config
+        .OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var errorResult = Result<string>.Error(new ErrorDetail("FailurePath", "handler failed"));
+
+    // Act
+    var result = await unitOfWork.ExecuteInTransactionAsync<string>(
+      async ct =>
+      {
+        await context.Database.GetDbConnection().CloseAsync();
+        return errorResult;
+      },
+      CancellationToken.None);
+
+    // Assert — the handler's failure Result propagates (not swallowed by an
+    // escaped cleanup cancellation); the record persists WITHOUT a
+    // TransactionStatus (cleanup unconfirmed) and WITH the ResultStatus.
+    // Regression: without containment the escaped cleanup failure replaced
+    // the Result (EHB classification) — the test fails on the escape or the
+    // wrong status.
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Error);
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldNotContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
+  }
+
   /// <summary>
   /// Creates a test UnitOfWork with an in-memory SQLite database.
   /// </summary>

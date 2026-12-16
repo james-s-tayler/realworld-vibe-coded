@@ -85,6 +85,15 @@
       "config": "TransactionControlPremature.cfg"
     },
     {
+      "id": "transaction-control-pre-cancelled",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlPreCancelled.cfg"
+    },
+    {
       "id": "transaction-no-progress",
       "kind": "tlc",
       "timeout_seconds": 240,
@@ -190,6 +199,29 @@
       "arguments": [
         "result-failure"
       ]
+    },
+    {
+      "id": "transaction-trace-pre-cancelled",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "pre-cancelled"
+      ]
     }
   ],
   "check_obligations": [
@@ -214,11 +246,11 @@
   "obligations": [
     {
       "id": "transaction-correspondence",
-      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence.",
+      "claim": "The recorded executions of the real C# \u2014 TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload \u2014 correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 \u00a72 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token \u2014 the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE \u2014 no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
       "assumptions": [
-        "One request per workload execution; the trace is prefix-validated (TLMatch) — steps after the last recorded event are not required.",
-        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report §5).",
-        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard — the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard."
+        "One request per workload execution; the trace is prefix-validated (TLMatch) \u2014 steps after the last recorded event are not required.",
+        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report \u00a75).",
+        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard \u2014 the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard."
       ],
       "inputs": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",

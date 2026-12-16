@@ -89,6 +89,44 @@ public class FunctionalTestDatabaseTests : AppTestBase
   }
 
   [Fact]
+  public void IsAuthorizedDisposableServer_AcceptsOnlyLoopbackHosts()
+  {
+    // The tests' server is the dev dependency container, published on the
+    // loopback interface (the Nuke TestServer target's connection string:
+    // Server=localhost,{offset}).
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=localhost,1433;Database=Conduit;").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=127.0.0.1,1433;Database=Conduit;").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=[::1],1433;Database=Conduit;").ShouldBeTrue();
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=localhost;Database=Conduit;").ShouldBeTrue();
+
+    // A remote server names a machine the tests do not own — and the local
+    // default instance is whatever the developer happens to run (round-5 §5:
+    // the name predicate is not the ownership declaration; the server's
+    // identity is).
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=sqlserver-prod.internal,1433;Database=Conduit;").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=.\\SQLEXPRESS;Database=Conduit;").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableServer("Server=(local);Database=Conduit;").ShouldBeFalse();
+  }
+
+  [Fact]
+  public async Task ResetAsync_RejectsAnAuthorizedNameOnAnUnauthorizedServer()
+  {
+    // Negative control (round-5 §5): the authorized NAME on an unauthorized
+    // SERVER is insufficient — the destructive DROP must never reach a server
+    // the tests do not own, even when the database name is authorized.
+    // Regression: against the name-only predicate this reset proceeded and
+    // the DROP would have reached the remote server's database.
+    var databaseName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var connectionString = new SqlConnectionStringBuilder(BuildConnectionString(databaseName))
+    {
+      DataSource = "sqlserver-prod.internal,1433",
+    }.ConnectionString;
+
+    await Should.ThrowAsync<InvalidOperationException>(
+      () => FunctionalTestDatabase.ResetAsync(connectionString));
+  }
+
+  [Fact]
   public void FixtureInitialisation_AppliesEveryMigrationAndLeavesNoForeignHistory()
   {
     using var scope = Fixture.Services.CreateScope();

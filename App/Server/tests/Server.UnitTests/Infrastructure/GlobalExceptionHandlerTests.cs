@@ -1,8 +1,10 @@
 ﻿using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Security.Claims;
 using FastEndpoints;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Server.Web.Infrastructure;
 
@@ -82,6 +84,51 @@ public class GlobalExceptionHandlerTests
     ctx.HttpContext.Response.StatusCode.ShouldBe(200);
   }
 
+  [Fact]
+  public async Task PostProcessAsync_WithRequestTokenCancellation_ShouldReturnClientClosedRequest()
+  {
+    // Arrange — round-5 §1 parity pin: the escaping cancellation is
+    // attributed to the request's aborted token (the commit-phase
+    // cancellation — the unit of work rethrew it). The SAME classifier
+    // serves the pipeline; the global handler must agree.
+    var handler = new GlobalExceptionHandler();
+    using var requestCts = new CancellationTokenSource();
+    await requestCts.CancelAsync();
+    var ctx = new FakePostProcessorContext(
+        new OperationCanceledException("client disconnected", requestCts.Token),
+        requestCts.Token);
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert — 499: the client closed the request.
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(499);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithInternalTokenCancellation_ShouldReturnServiceUnavailable()
+  {
+    // Arrange — round-5 §1: the escaping cancellation is attributed to a
+    // NON-request token (an internal deadline or bound) while the request's
+    // aborted token is alive — the client is still connected; the
+    // client-closed status would mislabel the provenance.
+    var handler = new GlobalExceptionHandler();
+    using var requestCts = new CancellationTokenSource();
+    using var deadlineCts = new CancellationTokenSource();
+    await deadlineCts.CancelAsync();
+    var ctx = new FakePostProcessorContext(
+        new OperationCanceledException("deadline fired", deadlineCts.Token),
+        requestCts.Token);
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert — the timeout family (503), not 499.
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
   /// <summary>
   /// Minimal fake of the FastEndpoints post-processor context: an optional
   /// exception plus a real DefaultHttpContext (the handler resolves its
@@ -92,13 +139,19 @@ public class GlobalExceptionHandlerTests
   {
     private readonly Exception? _exception;
 
-    public FakePostProcessorContext(Exception? exception)
+    public FakePostProcessorContext(Exception? exception, CancellationToken requestAborted = default)
     {
       _exception = exception;
       var services = new ServiceCollection()
         .AddLogging()
         .BuildServiceProvider();
-      HttpContext = new DefaultHttpContext { RequestServices = services };
+      var httpContext = new CancellableHttpContext(services);
+      if (requestAborted.IsCancellationRequested)
+      {
+        httpContext.Abort();
+      }
+
+      HttpContext = httpContext;
       EnsureUnitTestResolver(services, HttpContext);
     }
 
@@ -147,5 +200,50 @@ public class GlobalExceptionHandlerTests
     public bool Handled { get; private set; }
 
     public void MarkExceptionAsHandled() => Handled = true;
+  }
+
+  /// <summary>
+  /// A delegating HttpContext with a cancellable aborted token (round-5 §1):
+  /// the global handler classifies escaping cancellations by their
+  /// attribution against the request's aborted token, so the test context
+  /// must be able to carry one. DefaultHttpContext is sealed, so the
+  /// cancellation seam is a delegation wrapper over a real context (the
+  /// response writes and the service resolution are the real thing).
+  /// </summary>
+  private sealed class CancellableHttpContext : HttpContext
+  {
+    private readonly DefaultHttpContext _inner = new();
+    private CancellationTokenSource _aborted = new();
+    private CancellationToken? _explicitToken;
+
+    public CancellableHttpContext(IServiceProvider services) => _inner.RequestServices = services;
+
+    public override CancellationToken RequestAborted
+    {
+      get => _explicitToken ?? _aborted.Token;
+      set => _explicitToken = value;
+    }
+
+    public override void Abort() => _aborted.Cancel();
+
+    public override HttpRequest Request => _inner.Request;
+
+    public override HttpResponse Response => _inner.Response;
+
+    public override ConnectionInfo Connection => _inner.Connection;
+
+    public override ClaimsPrincipal User { get => _inner.User; set => _inner.User = value; }
+
+    public override IDictionary<object, object?> Items { get => _inner.Items; set => _inner.Items = value; }
+
+    public override IFeatureCollection Features => _inner.Features;
+
+    public override IServiceProvider RequestServices { get => _inner.RequestServices; set => _inner.RequestServices = value; }
+
+    public override ISession Session { get => _inner.Session!; set => _inner.Session = value; }
+
+    public override string TraceIdentifier { get => _inner.TraceIdentifier; set => _inner.TraceIdentifier = value; }
+
+    public override WebSocketManager WebSockets => _inner.WebSockets;
   }
 }

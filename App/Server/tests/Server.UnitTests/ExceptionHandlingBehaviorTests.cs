@@ -105,6 +105,68 @@ public class ExceptionHandlingBehaviorTests
     result.Status.ShouldBe(ResultStatus.Canceled);
   }
 
+  [Fact]
+  public async Task Handle_WithRequestTokenCancelledOce_ShouldReturnCanceledResult()
+  {
+    // Arrange — round-5 §1 provenance: the OCE is attributed to the REQUEST
+    // token and the request token has fired — the client cancelled. The
+    // type alone never decided; the attribution does.
+    var command = new TestCommand();
+    using var cts = new CancellationTokenSource();
+    await cts.CancelAsync();
+    var cancellation = new OperationCanceledException("client disconnected", cts.Token);
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => throw cancellation, cts.Token);
+
+    // Assert
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Canceled);
+  }
+
+  [Fact]
+  public async Task Handle_WithInternalTokenCancelledOce_ShouldReturnUnavailableResult()
+  {
+    // Arrange — round-5 §1 provenance: the OCE is attributed to a NON-request
+    // token (an internal deadline or bound) while the request token is still
+    // alive — the client is connected; the client-closed status (499) would
+    // mislabel the provenance.
+    var command = new TestCommand();
+    using var requestCts = new CancellationTokenSource();
+    using var deadlineCts = new CancellationTokenSource();
+    await deadlineCts.CancelAsync();
+    var cancellation = new OperationCanceledException("deadline fired", deadlineCts.Token);
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => throw cancellation, requestCts.Token);
+
+    // Assert — the timeout family (503), not 499.
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Unavailable);
+    result.ErrorDetails.ShouldContain(e => e.Identifier == "cancellationProvenance");
+  }
+
+  [Fact]
+  public async Task Handle_WithRequestCancelledAndInternalTokenOce_ShouldPreferClientProvenance()
+  {
+    // Arrange — both tokens fired, the exception attributed to the internal
+    // one: the request token's firing dominates — the response goes to a
+    // disconnected client regardless of which token fired last.
+    var command = new TestCommand();
+    using var requestCts = new CancellationTokenSource();
+    using var deadlineCts = new CancellationTokenSource();
+    await requestCts.CancelAsync();
+    await deadlineCts.CancelAsync();
+    var cancellation = new OperationCanceledException("deadline fired", deadlineCts.Token);
+
+    // Act
+    var result = await _behavior.Handle(command, (ct) => throw cancellation, requestCts.Token);
+
+    // Assert
+    result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.Canceled);
+  }
+
   // Test command class
   private record TestCommand : ICommand<string>;
 }
