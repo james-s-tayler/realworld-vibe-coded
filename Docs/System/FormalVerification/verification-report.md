@@ -1529,7 +1529,13 @@ round-1 final sweep; final = this round-2 sweep against the committed state.
 | `TestTlaPlusAcceptance` | PASS (round-1, agent-origin) | **BLOCKED** — `WF015 … missing current accepted review` (pending human approval) | ~2:00 | `evidence/tlaplus-dev/<scenario>/acceptance.json` |
 
 The five E2e sub-target counts (24 + 34 + 11 + 10 + 5) partition the 84 full
-suite tests. No target disabled, removed, skipped to pass, or waived; no exit
+suite tests. Invocation for every target is `./build.sh <Target> --agent`; the
+sole environment prerequisite is the liquid report tool, which
+`InstallDotnetToolLiquidReports` installs and the shell must expose via
+`PATH="$HOME/.dotnet/tools:$PATH"`. Exit codes are 0 for the fourteen
+executable targets; `TestTlaPlusAcceptance`'s non-zero exit is the reported
+blocked state (WF015), not a suppressed failure. Failed and skipped counts are
+0 throughout. No target disabled, removed, skipped to pass, or waived; no exit
 code suppressed. **Repository-wide acceptance gate: satisfied for the 14
 executable targets; `TestTlaPlusAcceptance` is blocked on human approval** —
 the single outstanding item. One tooling correction landed this phase: the
