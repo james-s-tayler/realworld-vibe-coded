@@ -1,4 +1,5 @@
 ﻿using Audit.Core;
+using Microsoft.EntityFrameworkCore.Storage;
 using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
 
@@ -53,6 +54,24 @@ public class UnitOfWork : IUnitOfWork
   /// A fresh bounded token source for a cleanup operation: the bound
   /// measures the cleanup's own duration from this point (D-X). Tests shrink
   /// <see cref="CleanupTimeout"/> to drive the expired-bound path.
+  ///
+  /// Round-6 §4 — what the bound actually guarantees (the guarantee
+  /// narrowed): the token is COOPERATIVE. The bound requests cancellation
+  /// after the elapsed time; whether the cleanup's provider operation
+  /// terminates depends on the operation's own cancellation-observation
+  /// points — a provider that never observes the bound runs past it. The
+  /// residual availability risk is recorded, not manufactured away (no
+  /// abandoned tasks, no fire-and-forget waits): the attempt's outcome
+  /// settles regardless — the cleanup's own failure is contained and leaves
+  /// the record unclassified (the uncertain outcome) — while the request
+  /// lifecycle terminates at the provider's observation points, not at the
+  /// token's deadline. Provider observation points (SA1 Q4): the SQL command
+  /// path observes cancellation at command granularity (the provider's own
+  /// command timeout — the provider-level policy for commands); Audit.NET's
+  /// disposal-time persistence is token-unbounded (DisposeAsync -> EndAsync
+  /// -> SaveEventAsync(CancellationToken.None), verified against 31.3.1) and
+  /// its FileLog save path has no timeout/policy knob — the record write's
+  /// bound is the storage's own.
   /// </summary>
   private CancellationTokenSource NewCleanupCts() => new(CleanupTimeout);
 
@@ -88,6 +107,17 @@ public class UnitOfWork : IUnitOfWork
       // with a cancelled token still enters the protocol — the attempt's
       // owned state must settle — and the handler observes the token.
       var transaction = await _dbContext.Database.BeginTransactionAsync(CancellationToken.None);
+
+      // Round-6 §2 — the commit-phase flag. The commit is the attempt's
+      // outcome-bearing operation: once it has been ISSUED and did not
+      // confirm, the cleanup's outcome does not establish the commit's
+      // outcome (the provider's rollback-after-commit can silently no-op on
+      // an already-completed transaction — SA1 Q1's three provider outcomes,
+      // and SqlClient's own internal TransactionState.Unknown), so the
+      // catch branch keeps the classification ABSENT instead of fabricating
+      // a definitive RolledBack. Per-attempt declaration: a retry starts
+      // from clean state (the model's RetryIsolation).
+      bool commitIssued = false;
 
       /*
        * NOTE: The following AuditScope logic is designed to mitigate the following problem.
@@ -156,8 +186,12 @@ public class UnitOfWork : IUnitOfWork
         // Check if the result is successful
         if (result.IsSuccess)
         {
-          // Commit transaction on success
-          await transaction.CommitAsync(cancellationToken);
+          // Commit transaction on success. Round-6 §2: from this point the
+          // attempt's outcome is only CONFIRMED if the commit returns — an
+          // issued-but-unconfirmed commit leaves the classification absent
+          // (the catch branch below), never a fabricated definitive one.
+          commitIssued = true;
+          await CommitOwnedTransactionAsync(transaction, cancellationToken);
           scope.SetCustomField("TransactionStatus", "Committed");
           scope.SetCustomField("ResultStatus", result.Status.ToString());
           _logger.LogInformation("Transaction committed successfully with status: {Status}", result.Status);
@@ -208,17 +242,48 @@ public class UnitOfWork : IUnitOfWork
         // (explicitly distinguishable from Committed and RolledBack) and
         // with the exception (D-E — the honest record instead of the
         // previous Discard).
+        //
+        // Round-6 §2 — the uncertain-commit rule: when the COMMIT was
+        // issued but did not confirm, the cleanup's outcome does not
+        // establish the commit's outcome. The provider's rollback after a
+        // failed commit has three outcomes (SA1 Q1): a real wire rollback
+        // (the transaction was still active — the commit did not land), a
+        // silent no-op on a completed transaction (the commit LANDED, the
+        // acknowledgement was lost), or a throw (zombie probe on a dead
+        // connection). The caller cannot tell the first two apart, so a
+        // confirmed cleanup must NOT be read as "definitely rolled back":
+        // the classification stays ABSENT and the record carries the
+        // commit-issuance fact. Only a pre-commit failure (the handler's
+        // exception, no commit issued) lets a confirmed cleanup establish
+        // RolledBack — the transaction was open and the rollback settled
+        // it.
         using var cleanupCts = NewCleanupCts();
+        bool cleanupConfirmed;
         try
         {
           await transaction.RollbackAsync(cleanupCts.Token);
-          scope.SetCustomField("TransactionStatus", "RolledBack");
+          cleanupConfirmed = true;
         }
         catch (Exception cleanupEx)
         {
+          cleanupConfirmed = false;
           _logger.LogWarning(
               cleanupEx,
               "Transaction cleanup rollback failed — the outcome is uncertain and is recorded without a classification");
+        }
+
+        if (commitIssued)
+        {
+          // The commit was issued and did not confirm: the outcome is not
+          // established — preserve the uncertainty (no definitive
+          // classification) and record the attempt.
+          scope.SetCustomField("CommitIssued", "true");
+        }
+        else if (cleanupConfirmed)
+        {
+          // No commit was issued and the cleanup settled the open
+          // transaction: RolledBack is established, not inferred.
+          scope.SetCustomField("TransactionStatus", "RolledBack");
         }
 
         scope.SetCustomField("Exception", ex.Message);
@@ -246,12 +311,34 @@ public class UnitOfWork : IUnitOfWork
   }
 
   /// <summary>
+  /// The commit phase (round-6 §2) — the single statement that issues the
+  /// commit. The correspondence captures (CommitIssued / CommitConfirmed /
+  /// CommitFailsBeforeCommit) bind to THIS statement. The method is a seam,
+  /// not a policy: the default is the bare commit. Fault-injection tests and
+  /// workloads override it to make the commit statement itself fault after
+  /// the server applied it (the lost-acknowledgement world) — the capture
+  /// points must stay on the committing statement, which is why the seam
+  /// lives here rather than around the call site.
+  /// </summary>
+  /// <param name="transaction">The attempt's owned transaction.</param>
+  /// <param name="cancellationToken">The request's token — the commit's
+  /// cancellation surface (the provider observes it pre-send; a mid-commit
+  /// firing is invisible to the provider, SA1 Q2).</param>
+  protected virtual async Task CommitOwnedTransactionAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+  {
+    await transaction.CommitAsync(cancellationToken);
+  }
+
+  /// <summary>
   /// Disposes a secondary resource (audit scope, transaction) whose failure
   /// must not override the attempt's outcome (round-5 §3): the disposal's
   /// exception is logged — the database outcome, the application Result and
   /// the original failure provenance stand. The record's absence stays the
   /// honest forensic fact: an un-written audit record is observed, not
-  /// papered over.
+  /// papered over. Round-6 §4: containment of a persistence failure is NOT
+  /// proof of audit completeness — a missing record is the architecture's
+  /// legitimate outcome under storage failure (the known limitation), and
+  /// the containment says only that the failure did not travel further.
   /// </summary>
   private async Task DisposeSecondaryAsync(IAsyncDisposable disposable, string what)
   {

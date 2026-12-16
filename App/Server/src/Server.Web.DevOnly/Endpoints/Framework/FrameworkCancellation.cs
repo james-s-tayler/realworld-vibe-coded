@@ -3,8 +3,14 @@
 namespace Server.Web.DevOnly.Endpoints.Framework;
 
 /// <summary>
-/// Framework verification scenario: a command cancelled mid-handler — the
-/// exception must classify as cancellation (HTTP 499), not a critical error.
+/// Framework verification scenario: a command that throws a TOKENLESS
+/// OperationCanceledException mid-handler while the request's aborted token
+/// is alive — the end's provenance is UNATTRIBUTED (no cancelled token
+/// produced it). Round-6 §3: the unattributed end joins the non-client
+/// family (503 with the cancellationProvenance detail), NOT the
+/// client-disconnection 499 — 499 asserts disconnection, and there is no
+/// evidence of it here. The confirmed client cancellation lives in the
+/// client-cancellation scenario.
 /// </summary>
 public class FrameworkCancellation(IMediator mediator) : Endpoint<FrameworkMarkerRequest>
 {

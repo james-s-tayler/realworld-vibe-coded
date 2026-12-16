@@ -75,6 +75,57 @@ public class ResultContractTests
         $"{propertyName}'s setter is factory-only — the construction surface stays mechanically consistent");
   }
 
+  [Fact]
+  public void SubclassConstruction_ShouldNotReachAContradictoryState()
+  {
+    // Round-6 §5's construction probe: round 5 restricted the setters and
+    // justified the safety claim partly by observing that no subclasses
+    // exist — but absence does not establish that a problematic subclass is
+    // impossible. A subclass's construction surface is exactly the
+    // protected/protected-internal constructors: every property setter is
+    // class-private, unreachable from a derived type (including via object
+    // initializers). This probe exercises each subclass path and pins what
+    // a subclass CAN build:
+    //   - the value constructor: success + value;
+    //   - the value+message constructor: success + value + message;
+    //   - the status constructor: the passed status paired with the DEFAULT
+    //     value — for a success status, the same shape Success(default)
+    //     produces (null/0 is the value surface; not a contradiction);
+    //   - the parameterless constructor: Ok + default — the same shape.
+    // No path can produce failure-with-meaningful-value: the contradiction
+    // stays unrepresentable through ordinary C# usage, subclasses included.
+    var valueProbe = new ProbeResult("the-value");
+    valueProbe.Status.ShouldBe(ResultStatus.Ok);
+    valueProbe.Value.ShouldBe("the-value");
+    valueProbe.IsSuccess.ShouldBeTrue();
+    string implicitFromProbe = valueProbe; // the conversion works through a subclass
+    implicitFromProbe.ShouldBe("the-value");
+
+    var messageProbe = new ProbeResult("the-value", "the-message");
+    messageProbe.Status.ShouldBe(ResultStatus.Ok);
+    messageProbe.Value.ShouldBe("the-value");
+    messageProbe.SuccessMessage.ShouldBe("the-message");
+
+    var statuses = Enum.GetValues<ResultStatus>();
+    statuses.ShouldNotBeEmpty();
+    foreach (var status in statuses)
+    {
+      var statusProbe = new ProbeResult(status);
+      statusProbe.Status.ShouldBe(status);
+      statusProbe.Value.ShouldBe(
+          default(string),
+          $"the status constructor pairs {status} with the default value — the value surface carries no failure information");
+      if (!statusProbe.IsSuccess)
+      {
+        statusProbe.ErrorDetails.ShouldBeEmpty($"a bare status construction carries no error details ({status})");
+      }
+    }
+
+    var parameterlessProbe = new ProbeResult();
+    parameterlessProbe.Status.ShouldBe(ResultStatus.Ok);
+    parameterlessProbe.Value.ShouldBe(default(string));
+  }
+
   // ---------------------------------------------------------------------
   // Exhaustive status classification
   // ---------------------------------------------------------------------
@@ -187,6 +238,34 @@ public class ResultContractTests
         });
 
     return (Result<string>)constructor.Invoke([status]);
+  }
+
+  /// <summary>
+  /// Round-6 §5's construction probe: a subclass exercising every
+  /// protected/protected-internal construction path — the subclass's entire
+  /// construction surface (the property setters are class-private).
+  /// </summary>
+  private sealed class ProbeResult : Result<string>
+  {
+    public ProbeResult(string value)
+      : base(value)
+    {
+    }
+
+    public ProbeResult(string value, string successMessage)
+      : base(value, successMessage)
+    {
+    }
+
+    public ProbeResult(ResultStatus status)
+      : base(status)
+    {
+    }
+
+    public ProbeResult()
+      : base()
+    {
+    }
   }
 
   /// <summary>

@@ -21,6 +21,16 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
   private const int DuplicateKeyViolation = 2601;
   private const int UniqueConstraintViolation = 2627;
 
+  /// <summary>
+  /// SQL Server's command-timeout error number (Microsoft.Data.SqlClient
+  /// surfaces a command timeout as SqlException Number -2, NOT as
+  /// TimeoutException). Round-6 §3: the command timeout is the same timeout
+  /// contract TimeoutException carries — it joins the timeout family
+  /// (Unavailable / 503) instead of the generic critical-error mapping,
+  /// while unrelated database exceptions keep their existing classifications.
+  /// </summary>
+  private const int CommandTimeoutErrorNumber = -2;
+
   private readonly ILogger<ExceptionHandlingBehavior<TRequest, T>> _logger;
 
   public ExceptionHandlingBehavior(ILogger<ExceptionHandlingBehavior<TRequest, T>> logger)
@@ -50,6 +60,16 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
       _logger.LogWarning(ex, "Duplicate key conflict occurred while processing {RequestName}", typeof(TRequest).Name);
       return Result<T>.Conflict(ex);
     }
+    catch (SqlException ex) when (ex.Number == CommandTimeoutErrorNumber)
+    {
+      // Round-6 §3: the command timeout IS the timeout contract — the same
+      // family TimeoutException maps to (Unavailable / 503). Before this
+      // catch it fell through to the generic handler and classified as
+      // CriticalError (500), mislabelling a timeout as an internal failure.
+      _logger.LogWarning(ex, "SQL command timeout occurred while processing {RequestName}", typeof(TRequest).Name);
+
+      return Result<T>.Unavailable(new ErrorDetail(ex.GetType().Name, ex.Message));
+    }
     catch (TimeoutException ex)
     {
       _logger.LogWarning(ex, "Timeout occurred while processing {RequestName}", typeof(TRequest).Name);
@@ -59,31 +79,47 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
     catch (OperationCanceledException ex)
     {
       // D-H: cancellation is an environmental, expected end — not an
-      // internal application failure. Round-5 §1: the exception TYPE alone
-      // does not establish that the CLIENT cancelled — the attributed token
-      // decides. Client-request cancellation (and handler-originated
-      // signalling — the handler declared the operation's end) classifies
-      // as Canceled (499); a cancellation attributed to a NON-request token
-      // (an internal deadline or bound — the client is still connected)
-      // joins the timeout family (Unavailable, 503), not the client-closed
-      // status. The same classifier serves the global exception handler,
-      // so both classification points agree.
+      // internal application failure. Round-6 §3: classification is
+      // CAUSAL — the attributed token decides, not the firing state of the
+      // request token at observation time. Confirmed client cancellation
+      // (the request token fired and produced the exception) classifies as
+      // Canceled (499 — the client-disconnection assertion carries its
+      // evidence); an internal cancellation (a non-request token fired) and
+      // an unattributed cancellation (no cancelled token — handler
+      // signalling, provenance unestablished) both join the non-client
+      // family (Unavailable / 503), distinguished by an explicit
+      // provenance error detail. The client's disconnection during error
+      // propagation is a delivery fact, never a reattribution: the round-5
+      // dominance rule is gone. The same classifier serves the global
+      // exception handler, so both classification points agree.
       var provenance = CancellationProvenanceClassifier.Of(ex, cancellationToken);
-      if (provenance == CancellationProvenance.InternalCancellation)
+      if (provenance == CancellationProvenance.ClientRequest)
       {
-        _logger.LogInformation(
-            ex,
-            "Internal cancellation (deadline or bound) while processing {RequestName}",
-            typeof(TRequest).Name);
+        _logger.LogInformation(ex, "Request cancelled while processing {RequestName}", typeof(TRequest).Name);
 
-        return Result<T>.Unavailable(new ErrorDetail(
-            "cancellationProvenance",
-            "an internal cancellation token (deadline or bound) fired — not the request token"));
+        return Result<T>.Canceled(ex);
       }
 
-      _logger.LogInformation(ex, "Request cancelled while processing {RequestName}", typeof(TRequest).Name);
+      var provenanceDetail = provenance == CancellationProvenance.InternalCancellation
+        ? "an internal cancellation token (deadline or bound) fired — not the request token"
+        : "unattributed — no cancelled token is attributed; handler-originated cancellation signalling; client disconnection not established";
 
-      return Result<T>.Canceled(ex);
+      _logger.LogInformation(
+          ex,
+          "Non-client cancellation ({Provenance}) while processing {RequestName}",
+          provenance,
+          typeof(TRequest).Name);
+
+      // The provenance detail leads; the exception's own chain follows so the
+      // handler's cancellation message survives into the response and the
+      // record (the Canceled mapping's UnwrapExceptions contract).
+      var errorDetails = new List<ErrorDetail> { new("cancellationProvenance", provenanceDetail) };
+      for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+      {
+        errorDetails.Add(new ErrorDetail(cur.GetType().Name, cur.Message));
+      }
+
+      return Result<T>.Unavailable([.. errorDetails]);
     }
     catch (Exception ex)
     {

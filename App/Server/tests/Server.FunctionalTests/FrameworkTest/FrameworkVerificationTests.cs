@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Server.Web.DevOnly.Configuration;
@@ -27,6 +28,8 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   private static readonly string CancellationRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/cancellation";
   private static readonly string CommitFailureRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/commit-failure";
   private static readonly string PreCancelledRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/pre-cancelled";
+  private static readonly string ClientCancellationRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/client-cancellation";
+  private static readonly string SqlCommandTimeoutRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/sql-command-timeout";
 
   [Fact]
   public async Task SuccessfulCommand_PersistsTheMutationAndRecordsCommitted()
@@ -124,9 +127,16 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   }
 
   [Fact]
-  public async Task Cancellation_EndToEnd_ClassifiesAsCancellationNotCriticalError()
+  public async Task UnattributedCancellation_EndToEnd_JoinsTheNonClientFamily()
   {
-    // Arrange
+    // Arrange — round-6 §3: the DevOnly handler throws a TOKENLESS
+    // OperationCanceledException while the request's aborted token is alive
+    // (the client never disconnected). There is no evidence of client
+    // cancellation, so the client-closed status (499) must not be used —
+    // the handler-originated end joins the non-client family (503) and the
+    // uncertainty is preserved in the provenance detail. Regression: the
+    // round-5 semantics mapped this world to Canceled/499 via the dominance
+    // rule.
     var marker = NewMarker();
     var correlationId = Guid.NewGuid().ToString();
     var auditDirectory = ResolveAuditDirectory();
@@ -137,21 +147,106 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     // Act
     var (response, content) = await PostScenarioAsync(client, CancellationRoute, marker, correlationId);
 
-    // Assert — D-H: cancellation classifies as 499, not 500; the audit record
-    // carries the Canceled result status.
-    ((int)response.StatusCode).ShouldBe(499, "cancellation must map to the client-closed-request status");
+    // Assert — 503 (the non-client family), not 499: 499 asserts client
+    // disconnection, and here there is no evidence of it.
+    response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
     var problem = DeserializeProblemDetails(content);
     problem.ShouldNotBeNull();
     problem.Errors.ShouldNotBeEmpty();
     problem.Errors.Single(e => e.Name == "operationCanceledException").Reason
       .ShouldBe(FrameworkCancellationHandler.CancellationMessage);
+    problem.Errors.Single(e => e.Name == "cancellationProvenance").Reason
+      .ShouldContain("unattributed");
 
     (await AuthorExistsAsync($"framework-{marker}")).ShouldBeFalse("the cancelled attempt must roll its flushed mutation back");
 
     var record = FindTransactionRecord(auditDirectory, auditFilesBefore, correlationId);
     record.ShouldNotBeNull("the cancelled attempt must still record its outcome");
     GetField(record.Value, "TransactionStatus").ShouldBe("RolledBack");
-    GetField(record.Value, "ResultStatus").ShouldBe("Canceled");
+    GetField(record.Value, "ResultStatus").ShouldBe("Unavailable");
+  }
+
+  [Fact]
+  public async Task ClientCancellation_EndToEnd_ClassifiesAsClientRequest()
+  {
+    // Arrange — round-6 §3's distinction, end to end: this handler BLOCKS on
+    // the request token (Task.Delay on the pipeline's token); the test
+    // aborts the HTTP request, so the request token fires and the surfaced
+    // cancellation is attributed to it — a CONFIRMED client cancellation.
+    // The audit record (the observation that survives the abort: the client
+    // is gone, the response has no reader) must carry the client provenance.
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    var auditDirectory = ResolveAuditDirectory();
+    var auditFilesBefore = Directory.GetFiles(auditDirectory, "audit_*.json").ToHashSet();
+
+    var client = await TenantClientAsync();
+    using var abortCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+    // Act — abort the request mid-handler; the client-side send cancels.
+    using (var request = new HttpRequestMessage(HttpMethod.Post, ClientCancellationRoute)
+    {
+      Content = JsonContent.Create(new FrameworkMarkerRequest(marker)),
+    })
+    {
+      request.Headers.Add("x-correlation-id", correlationId);
+      try
+      {
+        await client.SendAsync(request, abortCts.Token);
+      }
+      catch (OperationCanceledException)
+      {
+        // The client aborted — expected: the request token fires, the
+        // handler's awaited task observes it, and the 499 response has no
+        // reader.
+      }
+    }
+
+    // Assert — bounded wait for the record (the UoW settles after the abort).
+    JsonElement? record = null;
+    for (var attempt = 0; attempt < 50 && record is null; attempt++)
+    {
+      record = FindTransactionRecord(auditDirectory, auditFilesBefore, correlationId);
+      if (record is null)
+      {
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+      }
+    }
+
+    record.ShouldNotBeNull("the cancelled attempt must record its outcome");
+    GetField(record.Value, "TransactionStatus").ShouldBe("RolledBack");
+    GetField(record.Value, "ResultStatus").ShouldBe("Canceled", "the request-token cancellation carries the client provenance (499 family)");
+
+    (await AuthorExistsAsync($"framework-{marker}")).ShouldBeFalse("the cancelled attempt must roll its flushed mutation back");
+  }
+
+  [Fact]
+  public async Task SqlCommandTimeout_EndToEnd_JoinsTheTimeoutFamily()
+  {
+    // Arrange — round-6 §3: SQL Server's command timeout surfaces as
+    // SqlException Number -2 (NOT TimeoutException). The existing timeout
+    // contract (TimeoutException -> Unavailable/503) justifies the same
+    // mapping for the command timeout; before the fix it fell through to
+    // CriticalError (500), mislabelling a timeout as an internal failure.
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    var auditDirectory = ResolveAuditDirectory();
+    var auditFilesBefore = Directory.GetFiles(auditDirectory, "audit_*.json").ToHashSet();
+
+    var client = await TenantClientAsync();
+
+    // Act
+    var (response, content) = await PostScenarioAsync(client, SqlCommandTimeoutRoute, marker, correlationId);
+
+    // Assert — the timeout family (503), the same family TimeoutException maps to.
+    response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+
+    (await AuthorExistsAsync($"framework-{marker}")).ShouldBeFalse("the timed-out attempt must not leave a mutation behind");
+
+    var record = FindTransactionRecord(auditDirectory, auditFilesBefore, correlationId);
+    record.ShouldNotBeNull("the timed-out attempt must record its outcome");
+    GetField(record.Value, "TransactionStatus").ShouldBe("RolledBack");
+    GetField(record.Value, "ResultStatus").ShouldBe("Unavailable");
   }
 
   [Fact]

@@ -11,6 +11,19 @@ public class Result<T>
   /// true. The conversion is intentional, not an oversight: it is the same
   /// surface the success factories populate, and callers branching on the
   /// status never depend on it. Pinned exhaustively by ResultContractTests.
+  ///
+  /// Round-6 §5 — the hazard, stated precisely: the conversion silently
+  /// ERASES failure information (a forgotten IsSuccess branch receives
+  /// <c>default</c>, not a signal that the operation failed). It is a
+  /// documented convention, not a correctness guarantee — the guarantee
+  /// lives in the status surface (<see cref="Status"/> / <see
+  /// cref="IsSuccess"/> / <see cref="ErrorDetails"/>). The production
+  /// call-site audit (round-6 §5) found no conversion-dependent consumer:
+  /// the response senders branch on the status and read <see cref="Value"/>
+  /// explicitly, and handlers return the Result typed — so no framework or
+  /// application behaviour currently depends on the erased-failure default.
+  /// The conversion is kept (removing it would break the pinned contract
+  /// and every implicit value-to-result use without a safety gain).
   /// </summary>
   public static implicit operator T(Result<T> result) => result.Value;
 

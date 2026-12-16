@@ -80,9 +80,28 @@ public class AppDbContext : MultiTenantIdentityDbContext<ApplicationUser, Identi
         var changeCheckProperty = entityType.FindProperty(nameof(EntityBase.ChangeCheck));
         if (changeCheckProperty != null)
         {
-          modelBuilder.Entity(entityType.ClrType)
-            .Property(nameof(EntityBase.ChangeCheck))
-            .IsRowVersion();
+          var changeCheck = modelBuilder.Entity(entityType.ClrType)
+            .Property(nameof(EntityBase.ChangeCheck));
+
+          // Round-6 §2: rowversion is the SQL Server provider's
+          // store-generated concurrency token. SQLite has no rowversion
+          // type — and EntityBase's [Timestamp] attribute makes the
+          // convention store-generated on EVERY provider, where EF's
+          // store-generated exclusion collides with the NOT NULL column
+          // (no default to fall back on: every insert failed, the latent
+          // defect the ack-lost probe exposed). The fluent configuration
+          // overrides the convention per provider: SQLite gets an explicitly
+          // client-provided byte[] (EntityBase's default satisfies NOT
+          // NULL); the production provider keeps the store-generated
+          // semantics.
+          if (Database.IsSqlite())
+          {
+            changeCheck.ValueGeneratedNever();
+          }
+          else
+          {
+            changeCheck.IsRowVersion();
+          }
         }
 
         // Configure audit timestamps

@@ -70,6 +70,13 @@ public class LoggingBehavior<TRequest, T> : IPipelineBehavior<TRequest, Result<T
       return _logger.IsEnabled(LogLevel.Debug) ? LogLevel.Debug : LogLevel.Information;
     }
 
-    return result.Status == ResultStatus.Invalid ? LogLevel.Warning : LogLevel.Error;
+    // Round-6 §3: Invalid is a validation outcome and Canceled is an
+    // environmental end (D-H — the client-closed or handler-declared end,
+    // HTTP 499), not an internal failure: both log at Warning. Error
+    // severity belongs to the failure statuses — logging a 499 at Error
+    // misrepresents the classification in the telemetry.
+    return result.Status is ResultStatus.Invalid or ResultStatus.Canceled
+      ? LogLevel.Warning
+      : LogLevel.Error;
   }
 }

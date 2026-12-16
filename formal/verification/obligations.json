@@ -1,4 +1,4 @@
-{
+﻿{
   "schema_version": 2,
   "kind": "correctness-obligation-inventory",
   "project": "conduit",
@@ -177,22 +177,24 @@
     },
     {
       "id": "destructive-reset-ownership",
-      "title": "Destructive database reset restricted to the tests' OWN resources (§7 gap 2, F3; round-5 §5)",
+      "title": "Destructive database reset restricted to the tests' OWN resources (§7 gap 2, F3; round-5 §5; round-6 §4 reopened)",
       "class": "infrastructure-defect",
       "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "Resource boundaries (skill principle 12)",
-      "implementation": "Server.FunctionalTests FunctionalTestDatabase.IsAuthorizedDisposableDatabase + IsAuthorizedDisposableServer (loopback boundary) + ResetAsync pair rejection — the ownership declaration is the PAIR (authorized name, authorized server).",
-      "executable_evidence": "FunctionalTestDatabaseTests: predicate accepts only owned databases; refused reset leaves the database surviving; round-5 §5: IsAuthorizedDisposableServer_AcceptsOnlyLoopbackHosts and the negative control ResetAsync_RejectsAnAuthorizedNameOnAnUnauthorizedServer (authorized name on an unauthorized server is insufficient).",
-      "resolution_criteria": "DROP DATABASE can never silently reach a database or a server the tests do not own: the reset requires an authorized disposable database name AND a loopback (own) server.",
-      "notes": "Landed round 3 (F3, name predicate). Round-5 §5 re-opened it: the name predicate is NOT the ownership declaration — an authorized name on a production server would have passed. The server-identity boundary (loopback hosts: localhost/127.0.0.1/::1 — the dev dependency container's published port) completes the declaration; the negative control proves the pair. The sa credential grants access; the authorization boundary is the server's identity. The local default instance (., (local)) is deliberately excluded: the tests' server is the container.",
+      "implementation": "Server.FunctionalTests FunctionalTestDatabase: IsAuthorizedDisposableDatabase (name layer) + IsAuthorizedDisposableEndpoint (the provisioning side's DECLARED endpoint — FUNCTIONAL_TESTS_SQL_ENDPOINT, set by the Nuke TestServer target from the same worktree port offset that builds the connection string) + the PAIR reset gate (ResetAsync verifies the candidate endpoint — host+port identity normalization — against the declaration; missing, stale or mismatched declaration fail-closes).",
+      "executable_evidence": "FunctionalTestDatabaseTests: predicate accepts only owned databases; refused reset leaves the database surviving; round-5 §5: loopback-host boundary controls; round-6 §4: the declared-instance controls — an authorized name on an unauthorized REMOTE server is rejected, an authorized name on an UNRELATED LOOPBACK server (localhost:1433 vs the tests' localhost:14330) is rejected, missing/stale/mismatched declarations are rejected, and the legitimate reset still works (five new regression controls).",
+      "resolution_criteria": "DROP DATABASE can never silently reach a database or a server the tests do not own: the reset requires an authorized disposable database name AND a server whose endpoint matches the provisioning side's declaration. Locality is not identity; the declaration + candidate verification establish the instance.",
+      "notes": "Landed round 3 (F3, name predicate). Round-5 §5 re-opened it: the name predicate is NOT the ownership declaration — an authorized name on a production server would have passed; the loopback boundary completed the declaration's server side. Round-6 §4 re-opened it AGAIN: loopback locality is still not instance identity — the prompt's counterexample (the tests' server on localhost:14330 vs an unrelated server on localhost:1433 holding a database named Conduit) passes the round-5 boundary. Resolution: the provisioning side DECLARES its endpoint (FUNCTIONAL_TESTS_SQL_ENDPOINT — the Nuke TestServer target sets it from the same worktree port offset that builds the connection string, so declaration and candidate derive from one source) and the reset VERIFIES the candidate against the declaration rather than authorizing the candidate alone. An expected host and port alone were not proof of instance identity — the declared endpoint + verification is. The local default instance (., (local)) remains excluded. The connection-string parsing quirk (tcp:localhost,1433) stayed secondary: the predicate was not broadened for syntax before ownership was established.",
       "enforcement": {
         "targets": [
           "TestServer"
         ],
         "artifacts": [
           "App/Server/tests/Server.FunctionalTests/FunctionalTestDatabase.cs",
-          "App/Server/tests/Server.FunctionalTests/FunctionalTestDatabaseTests.cs"
+          "App/Server/tests/Server.FunctionalTests/FunctionalTestDatabaseTests.cs",
+          "Task/Runner/Nuke/Build.Test.cs",
+          "Task/Runner/Nuke/Constants.cs"
         ]
       }
     },
@@ -243,7 +245,7 @@
       "implementation": "ExceptionHandlingBehavior (in-pipeline conversion) vs UnitOfWork/commit exceptions escaping to GlobalExceptionHandler",
       "executable_evidence": "Pipeline controls pin both routings; commit-failure trace mode witnesses the escape",
       "resolution_criteria": "A decision on whether infrastructure exceptions should also convert to Results (provenance unification) — no behaviour change forced this round.",
-      "notes": "Same status code (500), different provenance and logging surface. Kept visible. Round-4 F3: cancellations no longer depend on the phase (GlobalExceptionHandler shares D-H). Round-5 §1: the cancellation facet is now provenance-classified in BOTH classification points (shared classifier; internal-token cancellations join the 503 timeout family). Remaining unresolved facet: whether other infrastructure exceptions should also convert to Results (provenance unification) — recorded, no behaviour change forced. Observation: SqlException timeouts are NOT TimeoutException (they classify CriticalError) — recorded in the report, not corrected.",
+      "notes": "Same status code (500), different provenance and logging surface. Kept visible. Round-4 F3: cancellations no longer depend on the phase (GlobalExceptionHandler shares D-H). Round-5 §1: the cancellation facet is now provenance-classified in BOTH classification points (shared classifier; internal-token cancellations join the 503 timeout family). Remaining unresolved facet: whether other infrastructure exceptions should also convert to Results (provenance unification) — recorded, no behaviour change forced. Round-6 §3 resolved the recorded observation: SqlException command timeouts are NOT TimeoutException — the EF timeout detector excludes SqlException(-2), so the pre-round-6 classification was CriticalError/500 on BOTH points; now SqlException(-2) joins the 503 timeout family at BOTH classification points (phase symmetry): ExceptionHandlingBehavior's SqlException(-2) catch -> Unavailable, and GlobalExceptionHandler's ternary branch -> 503; the negative control pins the unrelated SqlException (1205, deadlock) at CriticalError/500. Still unresolved facet: whether OTHER infrastructure exceptions should also convert to Results (provenance unification) — recorded, no behaviour change forced.",
       "enforcement": {
         "targets": [
           "TestTlaPlus"
@@ -261,7 +263,7 @@
       "decision": null,
       "spec_property": "ResultVocab::IsSuccess (the success rule); ResultExtensions exhaustive status mapping",
       "implementation": "App/Server/src/Server.SharedKernel/Result/Result.cs — Value private init; Status/SuccessMessage/CorrelationId/Location/ErrorDetails private set: the construction surface is exactly the public value constructor, the implicit conversion and the factories, all status/value-consistent. Server.Infrastructure/ResultExtensions.cs (exhaustive switches — a new ResultStatus fails the build until mapped).",
-      "executable_evidence": "Exhaustive-switch compiler guard; ResultContractTests (round-5 §4): construction-surface reflection pins (only the value constructor public; Value's init accessor private; auxiliary setters factory-only), exhaustive IsSuccess theory over every ResultStatus, implicit-conversion convention pinned (success -> value; failure -> default), and the HTTP-mapping theory for every status; DevOnly persist scenario proves the Ok branch carries the value (200 + username).",
+      "executable_evidence": "Exhaustive-switch compiler guard; ResultContractTests (round-5 §4): construction-surface reflection pins (only the value constructor public; Value's init accessor private; auxiliary setters factory-only), exhaustive IsSuccess theory over every ResultStatus, implicit-conversion convention pinned (success -> value; failure -> default), and the HTTP-mapping theory for every status; DevOnly persist scenario proves the Ok branch carries the value (200 + username). Round-6 §5: the subclass construction probe (ResultContractTests SubclassConstruction_ShouldNotReachAContradictoryState — a ProbeResult subclass exercising every protected/protected-internal construction shape: the value constructor, the value+message constructor, the status constructor (status paired with the DEFAULT value), and the parameterless constructor; no path produces failure-with-meaningful-value — the contradiction stays unrepresentable through ordinary C# usage, subclasses included; the implicit conversion works through a subclass). The failure-to-default call-site audit found no production consumer depending on the erased-failure default (ResultExtensions branches on Status and reads Value explicitly; handlers return the Result typed) — the conversion is a documented hazardous convention, not a correctness guarantee (the operator doc says exactly that; removal would break the pinned contract without a safety gain).",
       "resolution_criteria": "Contradictory states are unrepresentable from outside the type (mechanically rejected, not documented); the implicit conversion's failure-to-default convention is documented and pinned; the status mapping is exhaustive.",
       "notes": "Round-4 findings: implicit operator T unwraps unsuccessful Results to default (convention — preserved, documented, pinned); Created null-value branch await fix (both switch methods). Round-5 §4: the constructor-reachable contradiction is closed — Value/Status setters are class-private, so no external caller can produce a failure status with a meaningful value; the remaining conventions (implicit conversion's default-on-failure) are documented and pinned by parameterized tests.",
       "enforcement": {
@@ -289,15 +291,15 @@
     },
     {
       "id": "cancellation-provenance",
-      "title": "Cancellation classification is by attributed token, not exception type (round-5 §1)",
+      "title": "Cancellation classification is by attributed token, not exception type (round-5 §1; round-6 §3 causal rules)",
       "class": "production-defect",
       "status": "corrected-and-enforced",
       "decision": "D-H",
       "spec_property": "ExceptionHandlingBehavior/GlobalExceptionHandler classification parity; CancellationProvenanceClassifier",
-      "implementation": "App/Server/src/Server.SharedKernel/MediatR/CancellationProvenance.cs + CancellationProvenanceClassifier.cs (ClientRequest/InternalCancellation/Unattributed — decoded from the OCE's attributed token vs the request token); ExceptionHandlingBehavior OCE-catch and GlobalExceptionHandler classify via the shared classifier (internal-token cancellation -> Unavailable 503 timeout family; client-request/unattributed -> Canceled 499); TransactionBehavior propagates the request token into the handler (next(ct)) so mid-handler cancellation is observable and attributed to the request token.",
-      "executable_evidence": "Server.UnitTests: CancellationProvenanceTests (attribution semantics: client, internal, unattributed, live-token, dominance, TaskCanceledException subclass) + ExceptionHandlingBehaviorTests provenance tests (request-token OCE -> Canceled; internal-token OCE -> Unavailable with the cancellationProvenance error detail; both-fired dominance -> Canceled) + GlobalExceptionHandlerTests parity tests (499 for request-token attribution, 503 for internal-token attribution) + TransactionBehaviorTests token-propagation pin (the handler observes the request token).",
+      "implementation": "App/Server/src/Server.SharedKernel/MediatR/CancellationProvenance.cs + CancellationProvenanceClassifier.cs — round-6 §3's causal rules replace the ordered rules: (1) the OCE's attributed token IS the request token and has fired -> ClientRequest -> Canceled/499; (2) any OTHER token has fired -> InternalCancellation -> Unavailable/503 (the timeout family); (3) otherwise -> Unattributed -> Unavailable/503 with the cancellationProvenance error detail. The temporal dominance rule is REMOVED: client disconnection after an internal failure no longer reattributes causality to the client — disconnection, original causality and delivery feasibility are different properties. TransactionBehavior propagates the request token into the handler (next(ct)).",
+      "executable_evidence": "Server.UnitTests: CancellationProvenanceTests (attribution semantics: client, internal, unattributed, live-token, dominance, TaskCanceledException subclass) + ExceptionHandlingBehaviorTests provenance tests (request-token OCE -> Canceled; internal-token OCE -> Unavailable with the cancellationProvenance error detail; both-fired dominance -> Canceled) + GlobalExceptionHandlerTests parity tests (499 for request-token attribution, 503 for internal-token attribution) + TransactionBehaviorTests token-propagation pin (the handler observes the request token). Round-6 §6: the dominance truth-table case is inverted (internal failure then client disconnection -> the INTERNAL provenance stands, 503 — CancellationProvenanceTests); the unattributed tokenless OCE joins the 503 family (ExceptionHandlingBehaviorTests + GlobalExceptionHandlerTests parity); the DevOnly client-cancellation scenario end to end (503 + unattributed provenance detail + RolledBack/Unavailable audit record — FrameworkVerificationTests).",
       "resolution_criteria": "The OCE classification is decided by the attributed token, not the exception type; the pipeline and the global handler agree (shared classifier); an internal-cancellation classifies as the timeout family (503), not the client-closed status (499); the request token reaches the handler.",
-      "notes": "The five-class provenance table (prompt §1) maps: client-request -> ClientRequest; server-deadline + app-token -> InternalCancellation/Unattributed (the deadline class is CONDITIONAL — today's only non-request source, the cleanup CTS, is contained inside the unit of work; a future operation-deadline source lands here directly); cleanup-deadline -> contained in UnitOfWork; DB-infra surfaces as SqlException/TimeoutException, not OCE. Observation recorded: SqlException timeouts are not TimeoutException (classify CriticalError) — not corrected this round.",
+      "notes": "The five-class provenance table (prompt §1) maps: client-request -> ClientRequest; server-deadline + app-token -> InternalCancellation/Unattributed (the deadline class is CONDITIONAL — today's only non-request source, the cleanup CTS, is contained inside the unit of work; a future operation-deadline source lands here directly); cleanup-deadline -> contained in UnitOfWork; DB-infra surfaces as SqlException/TimeoutException, not OCE. Observation recorded: SqlException timeouts are not TimeoutException (classify CriticalError) — not corrected this round. Round-6 §3: HTTP 499 no longer asserts client disconnection without evidence of request cancellation — the tokenless OCE with a live request is Unattributed (503), and the dominance rule that reattributed an internal failure to a later client disconnection is removed. Provenance uncertainty is preserved, not fabricated.",
       "enforcement": {
         "targets": [
           "TestServer"
@@ -348,9 +350,9 @@
       "decision": "D-E",
       "spec_property": "TransactionAudit::AuditPersistenceObserved (the escape fact is now observed-logged); lifecycle completeness (skill principle)",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs — explicit transaction + scope-creation try/catch (creation failure disposes the begun transaction and rethrows) + finally with DisposeSecondaryAsync: secondary disposal failures are LOGGED, never propagated over the primary outcome (fixes the masking defect — the original failure survives — and the misleading-outcome defect — a committed attempt answers with its Result); the record's absence is the honest forensic fact.",
-      "executable_evidence": "Server.UnitTests UnitOfWorkTests: masking test (handler failure + throwing audit persistence -> the ORIGINAL failure propagates) and containment test (committed attempt + throwing persistence -> the committed Result is returned); trace stage audit-failure mode asserts the failure did NOT escape (the workload's escaped flag); the audit model's escape flag was unconstrained (observed fact either way).",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests: masking test (handler failure + throwing audit persistence -> the ORIGINAL failure propagates) and containment test (committed attempt + throwing persistence -> the committed Result is returned); trace stage audit-failure mode asserts the failure did NOT escape (the workload's escaped flag); the audit model's escape flag was unconstrained (observed fact either way). Round-6 §4: the AuditScope.CreateAsync failure path is now tested (the OnScopeCreated injection — the creation failure escapes, the operation never runs, the begun transaction settles: a second attempt proves no leaked transaction; the fault phase leaves no record); the secondary-failure-while-recording-a-failure containment is tested (handler failure + cleanup rollback failure + audit-save failure -> the ORIGINAL exception propagates, the record is verifiably missing); the cleanup bound's guarantee is NARROWED in the source (NewCleanupCts: cooperative cancellation — the provider's cancellation-observation points decide termination; Audit.NET's disposal-time persistence is token-unbounded (DisposeAsync -> EndAsync -> SaveEventAsync(CancellationToken.None), verified against 31.3.1) and FileLog has no save-path timeout knob — the residual availability risk is recorded, not manufactured away with abandoned tasks).",
       "resolution_criteria": "A secondary disposal failure is logged and never propagates over the primary outcome: an original failure is never masked, a committed attempt never answers with the audit failure, and every resource path disposes exactly once (scope then transaction — the model's disposal order).",
-      "notes": "No unsafe timeout workaround: the containment is structural (finally + log-and-swallow), not a cancellation bound. Audit.NET's InsertOnEnd persistence is unbounded at disposal — recorded (the workload's root-proof throwing seam); bounding it would need a provider-level policy (recorded, not corrected).",
+      "notes": "No unsafe timeout workaround: the containment is structural (finally + log-and-swallow), not a cancellation bound. Audit.NET's InsertOnEnd persistence is unbounded at disposal — recorded (the workload's root-proof throwing seam); bounding it would need a provider-level policy (recorded, not corrected). Round-6 §4: containment of a persistence failure is NOT proof of audit completeness — the missing record is the architecture's legitimate outcome under storage failure (the known limitation), and the containment says only that the failure did not travel further.",
       "enforcement": {
         "targets": [
           "TestServer",
@@ -361,6 +363,51 @@
           "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
           "formal/TransactionTrace.cs",
           "formal/TransactionAudit.tla"
+        ]
+      }
+    },
+    {
+      "id": "uncertain-commit-classification",
+      "title": "An issued-but-unconfirmed commit is never classified as a known outcome (round-6 §2)",
+      "class": "production-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "TransactionProtocol::CommitAckLost; OutcomeSoundness (Ambiguous => committedOutcome None); CommitFailsBeforeCommit",
+      "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs — the commit seam CommitOwnedTransactionAsync (protected virtual; the statement the correspondence captures bind to) + the commitIssued fact: an issued-but-unconfirmed commit records NO definitive classification (the CommitIssued fact + the Exception field); a confirmed cleanup no longer fabricates RolledBack over an issued commit (the pre-round-6 implementation stamped RolledBack from the cleanup's own outcome — three provider outcomes (SA1 Q1: real wire rollback / silent no-op on the completed transaction / throw) are indistinguishable from the caller's side). Result: the original failure escapes; the record preserves the uncertainty.",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests (round-6 §2): the ack-lost injection (the seam applies then faults — IOException escapes, the committed effect SURVIVES the independent database observation, the record carries CommitIssued + Exception and no TransactionStatus) and the anti-fabrication pin (the commit faults BEFORE applying, the cleanup rollback CONFIRMS, the record must NOT say RolledBack — regression: the old code stamped it). Trace stage transaction-trace-commit-ack-lost (conforms: BeginAttempt1 -> ... -> CommitIssued -> CommitFailsBeforeCommit -> CommandSettled; the workload independently observes the surviving effect and the record's CommitIssued fact). Model: CommitAckLost (the environment's ambiguous commit) + OutcomeSoundness; the control configurations keep rejecting their mutants.",
+      "resolution_criteria": "Where commit has been attempted and its outcome cannot be established, the record preserves the uncertainty (no fabricated classification); the original failure information travels with the transaction-outcome information; the distinction is executable — a defect that fabricates RolledBack fails the anti-fabrication pin.",
+      "notes": "The fault-injection abstraction (the seam override / proxy) makes the lost-acknowledgement world deterministic and independently observable; it stands in for SQL Server's timing-dependent real ack-loss — the evidence establishes the FRAMEWORK's reaction, not the provider's behaviour (the prompt's required distinction). Automatic retries stay disabled; no outbox/idempotency added (the prompt's scope limits).",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs",
+          "formal/TransactionTrace.cs",
+          "formal/TransactionProtocol.tla"
+        ]
+      }
+    },
+    {
+      "id": "audit-configuration-isolation",
+      "title": "Audit.NET global-configuration fault injection must not contaminate later tests (round-6 §6)",
+      "class": "test-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "Test isolation (the global Configuration is process-wide static state)",
+      "implementation": "Server.UnitTests/Infrastructure/AuditConfigurationScope.cs — the isolation fixture: Dispose calls Configuration.Reset() (the full restore — providers, policies AND every custom-action queue, verified against Audit.NET 31.3.1's Reset contract). Mutation attribution (round-6 §6): UnitOfWorkTests is the only test class in the assembly that mutates the global Configuration (sweep-verified); xUnit runs one class's tests sequentially (a class is its own collection) and the sibling test assemblies run in their own processes (parallelizeAssembly) — so the restore is exact for the assembly's execution model; parallel execution needs no wider mechanism and none was disabled.",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests InjectedAuditFailure_ShouldNotPersistIntoSubsequentIndependentScenarios (round-6 §6's focused regression check): phase 1 injects a throwing OnScopeCreated action (every scope creation faults); the fixture's disposal restores the configuration between phases; phase 2 runs a plain success scenario that must succeed AND record — had the injected failure persisted, phase 2 would fault too (deterministic: the restore is the mechanism under test). Every fault-injection test in UnitOfWorkTests now runs inside the fixture.",
+      "resolution_criteria": "A fault-injection configuration cannot persist into an unrelated later test: the injected failure does not survive the fixture's disposal, and the regression check fails if the restore stops clearing the custom-action queue.",
+      "notes": "The round-5 mutation experiments' contamination concern is resolved at the mechanism level (the fixture), not by disabling parallelism. The mutation-attribution note completes the round-5 finding: mutation failures are attributable to the intended mutant because the only mutator is sequential within its class.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/tests/Server.UnitTests/Infrastructure/AuditConfigurationScope.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs"
         ]
       }
     }

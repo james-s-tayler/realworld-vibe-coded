@@ -1,4 +1,5 @@
 ﻿using FluentValidation.Results;
+using Microsoft.Data.SqlClient;
 using Server.SharedKernel.MediatR;
 
 namespace Server.Web.Infrastructure;
@@ -19,6 +20,18 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
   /// </summary>
   private const int StatusClientClosedRequest = 499;
 
+  /// <summary>
+  /// SQL Server's command-timeout error number (SqlException Number -2,
+  /// State 0, Class 11 — SA1 Q3). Round-6 §3's phase symmetry: the timeout
+  /// contract applies at BOTH classification points. The pipeline's
+  /// ExceptionHandling behavior maps a handler-phase -2 to the timeout
+  /// family; a COMMIT-phase -2 (e.g. the commit request timing out — the
+  /// provider aborts the connection, SA1 Q1) escapes the unit of work and
+  /// reaches this last classification point. Same physical event family,
+  /// same family label — 503 — not a phase-dependent 500.
+  /// </summary>
+  private const int CommandTimeoutErrorNumber = -2;
+
   public async Task PostProcessAsync(IPostProcessorContext ctx, CancellationToken ct)
   {
     if (!ctx.HasExceptionOccurred)
@@ -38,21 +51,27 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
     // Mark the exception as handled to prevent automatic re-throwing
     ctx.MarkExceptionAsHandled();
 
-    // D-H: cancellation classifies as 499 (client closed request) even when
-    // it surfaces here — the unit of work rethrows, and the exception
-    // handler is the last classification point. TaskCanceledException is an
-    // OperationCanceledException and shares the classification. Round-5 §1:
-    // the classification is by PROVENANCE, not type alone — a cancellation
-    // attributed to a non-request token (an internal deadline or bound; the
-    // client is still connected) joins the timeout family (503) instead of
-    // the client-closed status. The same classifier serves the pipeline's
-    // exception handling, so both classification points agree.
+    // D-H: cancellation classifies by PROVENANCE even when it surfaces here
+    // — the unit of work rethrows, and the exception handler is the last
+    // classification point. TaskCanceledException is an OperationCanceledException
+    // and shares the classification. Round-6 §3: the classification is
+    // CAUSAL and matches the pipeline's (the shared classifier): only a
+    // CONFIRMED client cancellation — the request token fired and produced
+    // the exception — carries the client-closed status (499); an internal
+    // cancellation (a non-request token fired) and an unattributed
+    // cancellation (no cancelled token — provenance unestablished) both join
+    // the timeout family (503), and the client's disconnection during error
+    // propagation never reattributes an internal failure. The same
+    // classifier serves the pipeline's exception handling, so both
+    // classification points agree.
     var statusCode = exception is OperationCanceledException cancellation
       ? CancellationProvenanceClassifier.Of(cancellation, ctx.HttpContext.RequestAborted)
-            == CancellationProvenance.InternalCancellation
+            == CancellationProvenance.ClientRequest
+        ? StatusClientClosedRequest
+        : StatusCodes.Status503ServiceUnavailable
+      : exception is SqlException sqlEx && sqlEx.Number == CommandTimeoutErrorNumber
         ? StatusCodes.Status503ServiceUnavailable
-        : StatusClientClosedRequest
-      : StatusCodes.Status500InternalServerError;
+        : StatusCodes.Status500InternalServerError;
 
     // Return error in same format as Result.CriticalError
     // This uses FastEndpoints' SendErrorsAsync which formats as problem details

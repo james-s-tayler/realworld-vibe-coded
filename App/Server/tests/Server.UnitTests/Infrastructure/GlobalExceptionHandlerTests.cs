@@ -1,3 +1,4 @@
+using System.Collections;
 ﻿using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Claims;
@@ -5,6 +6,7 @@ using FastEndpoints;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Server.Web.Infrastructure;
 
@@ -15,33 +17,40 @@ namespace Server.UnitTests.Infrastructure;
 /// classification point. Handler-phase cancellations are classified inside
 /// the pipeline (ExceptionHandling behavior); a cancellation that escapes
 /// the unit of work — e.g. the request's token fires during the commit
-/// phase — reaches this handler and must still classify as 499 (client
-/// closed request), not 500, so the response's provenance stays truthful.
+/// phase — reaches this handler. Round-6 §3: the classification here is
+/// CAUSAL and must agree with the pipeline's (the shared classifier): only
+/// a confirmed client cancellation carries 499; internal and unattributed
+/// cancellations join the timeout family (503). The pipeline's token and
+/// this handler's <c>RequestAborted</c> are the same request token in
+/// production (the endpoints send through MediatR with the request's
+/// aborted token) — the shared classifier guarantees the semantics, and
+/// the explicit-token tests below pin the parity rather than assuming it.
 /// </summary>
 public class GlobalExceptionHandlerTests
 {
   [Fact]
-  public async Task PostProcessAsync_WithOperationCanceledException_ShouldReturnClientClosedRequest()
+  public async Task PostProcessAsync_WithTokenlessOperationCanceledException_ShouldReturnServiceUnavailable()
   {
-    // Arrange — the commit-phase cancellation: the unit of work rethrew the
-    // cancellation; the global handler is the last classification point.
+    // Arrange — round-6 §3: a TOKENLESS OCE with a live aborted token is
+    // handler-originated signalling — no evidence of client cancellation,
+    // so 499 must not be used; the unattributed end joins the 503 family.
+    // Regression: the old rule mapped every escaping OCE to 499.
     var handler = new GlobalExceptionHandler();
     var ctx = new FakePostProcessorContext(new OperationCanceledException("client disconnected"));
 
     // Act
     await handler.PostProcessAsync(ctx, CancellationToken.None);
 
-    // Assert — 499, not 500: cancellation is environmental wherever it
-    // surfaces (D-H).
+    // Assert
     ctx.Handled.ShouldBeTrue();
-    ctx.HttpContext.Response.StatusCode.ShouldBe(499);
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
   }
 
   [Fact]
-  public async Task PostProcessAsync_WithTaskCanceledException_ShouldReturnClientClosedRequest()
+  public async Task PostProcessAsync_WithTokenlessTaskCanceledException_ShouldReturnServiceUnavailable()
   {
     // Arrange — TaskCanceledException is an OperationCanceledException and
-    // shares the classification (the token-fired path surfaces as it).
+    // shares the classification: tokenless + live request = unattributed.
     var handler = new GlobalExceptionHandler();
     var ctx = new FakePostProcessorContext(new TaskCanceledException("cancelled"));
 
@@ -50,7 +59,44 @@ public class GlobalExceptionHandlerTests
 
     // Assert
     ctx.Handled.ShouldBeTrue();
-    ctx.HttpContext.Response.StatusCode.ShouldBe(499);
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithSqlCommandTimeout_ShouldReturnServiceUnavailable()
+  {
+    // Arrange — round-6 §3's phase symmetry: a COMMIT-phase command timeout
+    // (SqlException Number -2 — the provider aborts the connection on a
+    // commit timeout, SA1 Q1) escapes the unit of work and reaches this
+    // last classification point. The timeout contract applies at BOTH
+    // classification points: the timeout family (503), not the
+    // phase-dependent 500. Regression: before the fix this escaped as 500.
+    var handler = new GlobalExceptionHandler();
+    var ctx = new FakePostProcessorContext(CreateSqlException(-2, "Execution Timeout Expired"));
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithUnrelatedSqlException_ShouldReturnInternalServerError()
+  {
+    // Negative control: the timeout mapping must not broaden — an unrelated
+    // SqlException (1205, deadlock victim) keeps the 500 classification at
+    // this point.
+    var handler = new GlobalExceptionHandler();
+    var ctx = new FakePostProcessorContext(CreateSqlException(1205, "Deadlock victim"));
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(500);
   }
 
   [Fact]
@@ -87,8 +133,8 @@ public class GlobalExceptionHandlerTests
   [Fact]
   public async Task PostProcessAsync_WithRequestTokenCancellation_ShouldReturnClientClosedRequest()
   {
-    // Arrange — round-5 §1 parity pin: the escaping cancellation is
-    // attributed to the request's aborted token (the commit-phase
+    // Arrange — parity pin: the escaping cancellation is attributed to the
+    // request's aborted token and it has fired (the commit-phase
     // cancellation — the unit of work rethrew it). The SAME classifier
     // serves the pipeline; the global handler must agree.
     var handler = new GlobalExceptionHandler();
@@ -101,7 +147,9 @@ public class GlobalExceptionHandlerTests
     // Act
     await handler.PostProcessAsync(ctx, CancellationToken.None);
 
-    // Assert — 499: the client closed the request.
+    // Assert — 499: the client closed the request, and 499's
+    // client-disconnection assertion carries its evidence (the request
+    // token fired and is the attribution).
     ctx.Handled.ShouldBeTrue();
     ctx.HttpContext.Response.StatusCode.ShouldBe(499);
   }
@@ -109,10 +157,10 @@ public class GlobalExceptionHandlerTests
   [Fact]
   public async Task PostProcessAsync_WithInternalTokenCancellation_ShouldReturnServiceUnavailable()
   {
-    // Arrange — round-5 §1: the escaping cancellation is attributed to a
-    // NON-request token (an internal deadline or bound) while the request's
-    // aborted token is alive — the client is still connected; the
-    // client-closed status would mislabel the provenance.
+    // Arrange — the escaping cancellation is attributed to a NON-request
+    // token (an internal deadline or bound) while the request's aborted
+    // token is alive — the client-closed status would mislabel the
+    // provenance.
     var handler = new GlobalExceptionHandler();
     using var requestCts = new CancellationTokenSource();
     using var deadlineCts = new CancellationTokenSource();
@@ -127,6 +175,110 @@ public class GlobalExceptionHandlerTests
     // Assert — the timeout family (503), not 499.
     ctx.Handled.ShouldBeTrue();
     ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithRequestCancelledAndInternalAttribution_ShouldReturnServiceUnavailable()
+  {
+    // Arrange — round-6 §3 parity: the request's aborted token has fired
+    // (the client disconnected during error propagation) AND an internal
+    // token fired, with the exception attributed to the internal one. The
+    // disconnection is a delivery fact, not the failure's cause — the
+    // provenance stays internal. Regression: the old dominance rule mapped
+    // this to 499 at both classification points.
+    var handler = new GlobalExceptionHandler();
+    using var requestCts = new CancellationTokenSource();
+    using var deadlineCts = new CancellationTokenSource();
+    await requestCts.CancelAsync();
+    await deadlineCts.CancelAsync();
+    var ctx = new FakePostProcessorContext(
+        new OperationCanceledException("deadline fired", deadlineCts.Token),
+        requestCts.Token);
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert — the timeout family (503): disconnection never reattributes.
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithFiredRequestTokenAndTokenlessException_ShouldReturnServiceUnavailable()
+  {
+    // Arrange — round-6 §3: the request's aborted token has fired, but the
+    // escaping OCE is tokenless — the firing alone does not manufacture a
+    // client provenance for an unattributed exception.
+    var handler = new GlobalExceptionHandler();
+    using var requestCts = new CancellationTokenSource();
+    await requestCts.CancelAsync();
+    var ctx = new FakePostProcessorContext(
+        new OperationCanceledException("no attribution"),
+        requestCts.Token);
+
+    // Act
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
+    // Assert — the unattributed end joins 503; 499 requires evidence.
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  /// <summary>
+  /// SqlException's constructors are private and its Number reads from the
+  /// error collection it takes (Errors[0]), so the exception is built
+  /// reflectively: one SqlError carrying the number under test. (Shared
+  /// shape with ExceptionHandlingBehaviorTests' helper — the two test
+  /// classes pin the same provider fact at two classification points.)
+  /// </summary>
+  private static SqlException CreateSqlException(int number, string message)
+  {
+    var exceptionConstructor = typeof(SqlException)
+      .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+      .Single(c =>
+      {
+        var ps = c.GetParameters();
+        return ps.Length == 4
+          && ps[0].ParameterType == typeof(string)
+          && ps[1].ParameterType.Name == "SqlErrorCollection"
+          && ps[2].ParameterType == typeof(Exception)
+          && ps[3].ParameterType == typeof(Guid);
+      });
+
+    var errorConstructor = typeof(SqlError)
+      .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+      .Single(c =>
+      {
+        var ps = c.GetParameters();
+        return ps.Length == 9
+          && ps[0].ParameterType == typeof(int)
+          && ps[7].ParameterType == typeof(int)
+          && ps[8].ParameterType == typeof(Exception);
+      });
+
+    var error = errorConstructor.Invoke(new object?[]
+    {
+      number,        // infoNumber — the number under test
+      (byte)0,       // errorState
+      (byte)0,       // errorClass
+      "test-server", // server
+      message,       // errorMessage
+      "test-procedure",
+      1,             // lineNumber
+      0,             // win32ErrorCode
+      null,          // exception
+    });
+
+    var collectionParameter = exceptionConstructor.GetParameters()[1];
+
+    // SqlErrorCollection's parameterless ctor is internal and it implements
+    // ICollection (not IList) — construction and Add go through reflection.
+    var collection = Activator.CreateInstance(collectionParameter.ParameterType, nonPublic: true)!;
+    var add = collectionParameter.ParameterType
+      .GetMethod("Add", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+    add.Invoke(collection, new object?[] { error });
+
+    return (SqlException)exceptionConstructor.Invoke(new object?[] { message, collection, null, Guid.Empty });
   }
 
   /// <summary>
@@ -146,6 +298,15 @@ public class GlobalExceptionHandlerTests
         .AddLogging()
         .BuildServiceProvider();
       var httpContext = new CancellableHttpContext(services);
+
+      // Round-6 §3 identity parity: in production the escaping cancellation
+      // is attributed to the very token the context reports as
+      // RequestAborted — the pipeline passes one token down. The classifier
+      // compares token identity, so the fake must wire the SAME token;
+      // otherwise the test's token and the context's internal aborted token
+      // differ, and a confirmed client cancellation misclassifies.
+      httpContext.RequestAborted = requestAborted;
+
       if (requestAborted.IsCancellationRequested)
       {
         httpContext.Abort();

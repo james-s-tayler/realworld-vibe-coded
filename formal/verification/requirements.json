@@ -1,4 +1,4 @@
-{
+﻿{
   "schema_version": 4,
   "kind": "acceptance-policy",
   "project": "conduit-tlaplus",
@@ -151,6 +151,13 @@
       "id": "transaction-trace-commit-failure",
       "scenario": "transaction",
       "stage": "transaction-trace-commit-failure",
+      "expected": "passed",
+      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
+    },
+    {
+      "id": "transaction-trace-commit-ack-lost",
+      "scenario": "transaction",
+      "stage": "transaction-trace-commit-ack-lost",
       "expected": "passed",
       "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
     },

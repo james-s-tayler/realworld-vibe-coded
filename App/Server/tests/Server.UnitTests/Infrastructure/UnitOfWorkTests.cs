@@ -1,8 +1,11 @@
 ﻿using Audit.Core;
 using Finbuckle.MultiTenant.Abstractions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 using Microsoft.Extensions.Logging.Abstractions;
+using Server.Core.AuthorAggregate;
 using Server.Infrastructure.Data;
 using Server.SharedKernel.Result;
 
@@ -563,6 +566,246 @@ public class UnitOfWorkTests
     transactionEvents[0].CustomFields["ResultStatus"].ToString().ShouldBe("Error");
   }
 
+  // ---------------------------------------------------------------------
+  // Round-6 §2 — the uncertain commit: fault injection at the commit seam
+  // ---------------------------------------------------------------------
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WhenCommitAcknowledgementIsLost_ShouldKeepTheOutcomeUnclassifiedAndTheEffectAlive()
+  {
+    // Arrange — round-6 §2's controlled fault injection: the commit statement
+    // applies (the effects land) and THEN faults — the lost-acknowledgement
+    // world. The injection rides the seam the correspondence captures bind
+    // to (CommitOwnedTransactionAsync); it stands in for SQL Server's
+    // timing-dependent real ack-loss (SA1 Q1/Q2: the provider's own commit
+    // ack-loss needs a connection break mid-commit — the narrow abstraction
+    // makes the world deterministic and independently observable).
+    using var auditIsolation = new AuditConfigurationScope();
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var (unitOfWork, context) = await CreateTestUnitOfWorkWithContextAsync();
+    unitOfWork.CommitMode = TestUnitOfWork.CommitInjection.ApplyThenFault;
+    var username = $"ack-lost-{Guid.NewGuid()}";
+
+    // Act — the injected fault escapes the unit of work: the ORIGINAL
+    // failure (the cleanup's own outcome never replaces it, D-X).
+    var thrown = await Should.ThrowAsync<IOException>(async () =>
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        async ct =>
+        {
+          context.Authors.Add(new Author(Guid.NewGuid(), username, "ack-lost probe", image: null));
+          await context.SaveChangesAsync(ct); // flush inside the open transaction
+          return Result<string>.Success(username);
+        },
+        CancellationToken.None));
+    thrown.Message.ShouldBe("injected commit failure");
+
+    // Assert — the independent database-state observation: the committed
+    // effect SURVIVED. The server applied the commit; only the
+    // acknowledgement was lost — the misclassification hazard: the cleanup's
+    // outcome must not fabricate "rolled back" over it.
+    (await context.Authors.AnyAsync(a => a.Username == username, TestContext.Current.CancellationToken)).ShouldBeTrue(
+        "the lost-acknowledgement commit's effect must survive");
+
+    // The record: no definitive classification (the cleanup's outcome does
+    // not establish the commit's outcome — SA1 Q1's three provider outcomes
+    // are indistinguishable from the caller's side), the commit-issuance
+    // fact, and the original exception.
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldNotContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["CommitIssued"].ToString().ShouldBe("true");
+    transactionEvents[0].CustomFields["Exception"].ToString().ShouldBe("injected commit failure");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WhenCommitFailsBeforeApplyingAndCleanupConfirms_ShouldNotFabricateARolledBackClassification()
+  {
+    // Arrange — round-6 §2's anti-fabrication pin: the commit faults BEFORE
+    // applying (a pre-commit failure; the transaction stays open) and the
+    // cleanup rollback CONFIRMS (SQLite rolls the open transaction back).
+    // The pre-round-6 implementation read the confirmed cleanup as
+    // "definitely rolled back" and stamped TransactionStatus=RolledBack —
+    // but a confirmed cleanup cannot establish that claim: the caller cannot
+    // distinguish "the commit definitely did not land" from the silent-no-op
+    // world (SA1 Q1: the rollback-after-commit's three provider outcomes are
+    // indistinguishable from the caller's side). Regression: the old code
+    // stamped RolledBack here.
+    using var auditIsolation = new AuditConfigurationScope();
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var (unitOfWork, _) = await CreateTestUnitOfWorkWithContextAsync();
+    unitOfWork.CommitMode = TestUnitOfWork.CommitInjection.FaultBeforeApply;
+
+    // Act — the handler SUCCEEDS (the commit phase is reached); the injected
+    // pre-apply fault escapes.
+    await Should.ThrowAsync<IOException>(async () =>
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        async ct => await Task.FromResult(Result<string>.Success("pre-commit-failure")),
+        CancellationToken.None));
+
+    // Assert — the classification stays ABSENT: the confirmed cleanup
+    // establishes only the cleanup's own fact, not the commit's outcome.
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields.ShouldNotContainKey("TransactionStatus");
+    transactionEvents[0].CustomFields["CommitIssued"].ToString().ShouldBe("true");
+    transactionEvents[0].CustomFields["Exception"].ToString().ShouldBe("injected commit failure");
+  }
+
+  // ---------------------------------------------------------------------
+  // Round-6 §4 — the cleanup lifecycle: creation failure, secondary
+  // containment, and the narrowed bound guarantee
+  // ---------------------------------------------------------------------
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WhenAuditScopeCreationFails_ShouldSettleTheTransactionAndPropagateTheCreationFailure()
+  {
+    // Arrange — round-6 §4: the AuditScope.CreateAsync failure path —
+    // previously untested. The creation fault is injected through the global
+    // Configuration's OnScopeCreated action: Audit.NET surfaces action
+    // throws from CreateAsync (SA1 Q4a — InvokeCustomActionsAsync has no
+    // try/catch; the action bodies are the documented throw surface).
+    using var auditIsolation = new AuditConfigurationScope();
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var failCreation = true;
+    Audit.Core.Configuration.AddCustomAction(ActionType.OnScopeCreated, scope =>
+    {
+      if (failCreation)
+      {
+        throw new InvalidOperationException("injected scope-creation failure");
+      }
+
+      return true;
+    });
+
+    var (unitOfWork, _) = await CreateTestUnitOfWorkWithContextAsync();
+    var handlerRan = false;
+
+    // Act — the creation failure escapes; the operation never runs.
+    var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        async ct =>
+        {
+          handlerRan = true;
+          return Result<string>.Success("creation-failure");
+        },
+        CancellationToken.None));
+    thrown.Message.ShouldBe("injected scope-creation failure");
+    handlerRan.ShouldBeFalse("the operation must not run when the audit scope cannot be created");
+
+    // The begun transaction still settles (round-5 §3: every resource path
+    // disposes; a disposal failure never overrides the creation failure):
+    // the fault phase leaves NO record, and a subsequent attempt proves the
+    // first transaction settled — a leaked transaction would fail the next
+    // BeginTransaction ("a transaction within a transaction").
+    failCreation = false;
+    var result = await unitOfWork.ExecuteInTransactionAsync<string>(
+      async ct => await Task.FromResult(Result<string>.Success("second-attempt")),
+      CancellationToken.None);
+    result.IsSuccess.ShouldBeTrue();
+
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1, "the failed scope wrote no record; only the settled second attempt records");
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("Committed");
+  }
+
+  [Fact]
+  public async Task ExecuteInTransactionAsync_WhenCleanupAndAuditSaveBothFail_ShouldPreserveTheOriginalException()
+  {
+    // Arrange — round-6 §4: a secondary failure — INCLUDING a failure while
+    // recording another failure — must not replace the original. The
+    // handler's exception is the original; the cleanup rollback fails (the
+    // connection is closed — the uncertain-cleanup world); the audit save
+    // path fails (the record write throws — the record goes missing). The
+    // original exception propagates; containment of the persistence failure
+    // is NOT proof of audit completeness (the record's absence is the
+    // honest forensic fact).
+    using var auditIsolation = new AuditConfigurationScope();
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    // A typed local pins the overload: a throw-only lambda is ambiguous
+    // between the bool- and Task<bool>-returning action overloads.
+    Func<AuditScope, bool> injectedSaveFailure = scope => throw new InvalidOperationException("injected save failure");
+    Audit.Core.Configuration.AddCustomAction(ActionType.OnEventSaving, injectedSaveFailure);
+
+    var (unitOfWork, context) = await CreateTestUnitOfWorkWithContextAsync();
+
+    // Act — handler fails; cleanup fails; save fails.
+    var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+      await unitOfWork.ExecuteInTransactionAsync<string>(
+        async ct =>
+        {
+          await context.Database.GetDbConnection().CloseAsync();
+          throw new InvalidOperationException("original failure");
+        },
+        CancellationToken.None));
+
+    // Assert — the ORIGINAL failure survives both secondary failures.
+    thrown.Message.ShouldBe("original failure");
+
+    // The record is missing: the save failed (the containment is not
+    // completeness — the absence is observed on read-back).
+    auditEvents.ShouldNotContain(e => e.EventType == "DatabaseTransactionEvent");
+  }
+
+  // ---------------------------------------------------------------------
+  // Round-6 §6 — the global-configuration isolation regression check
+  // ---------------------------------------------------------------------
+
+  [Fact]
+  public async Task InjectedAuditFailure_ShouldNotPersistIntoSubsequentIndependentScenarios()
+  {
+    // Round-6 §6's focused regression check: a fault-injection configuration
+    // must not contaminate an independent later scenario. Phase 1 injects a
+    // throwing OnScopeCreated action — every scope creation faults. The
+    // isolation fixture's disposal restores the configuration between the
+    // phases. Phase 2 runs a plain success scenario: it must succeed and
+    // record — had the injected failure persisted, phase 2 would fault too.
+    using var auditIsolation = new AuditConfigurationScope();
+    var auditEvents = new List<AuditEvent>();
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var (unitOfWork, _) = await CreateTestUnitOfWorkWithContextAsync();
+
+    // Phase 1 — the fault phase: every scope creation faults.
+    using (var faultPhase = new AuditConfigurationScope())
+    {
+      Func<AuditScope, bool> injectedCreationFailure = scope => throw new InvalidOperationException("injected creation failure");
+      Audit.Core.Configuration.AddCustomAction(ActionType.OnScopeCreated, injectedCreationFailure);
+
+      await Should.ThrowAsync<InvalidOperationException>(async () =>
+        await unitOfWork.ExecuteInTransactionAsync<string>(
+          async ct => await Task.FromResult(Result<string>.Success("phase-1")),
+          CancellationToken.None));
+    }
+
+    // Phase 2 — the independent scenario after the restore. The restore
+    // also reset the data provider, so the capture is re-established for
+    // phase 2 (the fixture's reset is total: providers AND custom actions).
+    Audit.Core.Configuration.Setup()
+      .Use(config => config.OnInsert(ev => auditEvents.Add(AuditEvent.FromJson(ev.ToJson()))));
+
+    var result = await unitOfWork.ExecuteInTransactionAsync<string>(
+      async ct => await Task.FromResult(Result<string>.Success("phase-2")),
+      CancellationToken.None);
+    result.IsSuccess.ShouldBeTrue("the injected failure must not persist into the independent scenario");
+
+    var transactionEvents = auditEvents.Where(e => e.EventType == "DatabaseTransactionEvent").ToList();
+    transactionEvents.Count.ShouldBe(1);
+    transactionEvents[0].CustomFields["TransactionStatus"].ToString().ShouldBe("Committed");
+  }
+
   /// <summary>
   /// Creates a test UnitOfWork with an in-memory SQLite database.
   /// </summary>
@@ -583,7 +826,21 @@ public class UnitOfWorkTests
       .UseSqlite("DataSource=:memory:")
       .Options;
 
-    var multiTenantContextAccessor = new AsyncLocalMultiTenantContextAccessor<TenantInfo>();
+    // Round-6 §2: a tenant context for the entity-writing scenarios — the
+    // Finbuckle tenant resolver needs a tenant for entity persistence (the
+    // ack-lost probe writes an author). The concrete async-local accessor's
+    // MultiTenantContext is read-only, so the accessor is substituted with
+    // a fixed tenant context (the pattern TenantTargetingContextAccessorTests
+    // uses). Read-only scenarios are unaffected by the tenant's presence.
+    var multiTenantContextAccessor = Substitute.For<IMultiTenantContextAccessor<TenantInfo>>();
+    var tenantContext = new MultiTenantContext<TenantInfo>(new TenantInfo("unittest", "unittest", "Unit Test"));
+    multiTenantContextAccessor.MultiTenantContext.Returns(tenantContext);
+
+    // MultiTenantIdentityDbContext reads the NON-generic accessor during
+    // SaveChanges (the tenant interceptor) — stub both surfaces, or the
+    // non-generic read returns null and Finbuckle throws MultiTenantException.
+    ((IMultiTenantContextAccessor)multiTenantContextAccessor).MultiTenantContext.Returns(tenantContext);
+
     var context = new AppDbContext(multiTenantContextAccessor, options, dispatcher: null);
     await context.Database.OpenConnectionAsync();
     await context.Database.EnsureCreatedAsync();
@@ -592,8 +849,11 @@ public class UnitOfWorkTests
     return (new TestUnitOfWork(context, logger), context);
   }
 
-  /// <summary> -
+  /// <summary>
   /// Test wrapper for UnitOfWork that implements IDisposable for cleanup.
+  /// Round-6 §2's fault-injection host: the commit seam
+  /// (CommitOwnedTransactionAsync — the statement the correspondence
+  /// captures bind to) is the injection point for the commit-phase worlds.
   /// </summary>
   private class TestUnitOfWork : UnitOfWork, IDisposable
   {
@@ -605,10 +865,48 @@ public class UnitOfWorkTests
       _context = context;
     }
 
+    /// <summary>
+    /// Round-6 §2's commit-phase fault-injection modes.
+    /// </summary>
+    internal enum CommitInjection
+    {
+      /// <summary>No injection — the bare commit.</summary>
+      None,
+
+      /// <summary>The commit applies, then faults — the lost-acknowledgement
+      /// world (the server committed; the acknowledgement was lost).</summary>
+      ApplyThenFault,
+
+      /// <summary>The commit faults before applying — the pre-commit failure
+      /// (the transaction stays open for the cleanup).</summary>
+      FaultBeforeApply,
+    }
+
+    /// <summary>The active injection mode (tests set it before the act).</summary>
+    internal CommitInjection CommitMode { get; set; } = CommitInjection.None;
+
+    /// <summary>The injected fault's message (the original-failure pin).</summary>
+    internal string CommitFaultMessage { get; set; } = "injected commit failure";
+
     public void Dispose()
     {
       _context.Database.CloseConnection();
       _context.Dispose();
+    }
+
+    protected override async Task CommitOwnedTransactionAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+      if (CommitMode == CommitInjection.FaultBeforeApply)
+      {
+        throw new IOException(CommitFaultMessage);
+      }
+
+      await base.CommitOwnedTransactionAsync(transaction, cancellationToken);
+
+      if (CommitMode == CommitInjection.ApplyThenFault)
+      {
+        throw new IOException(CommitFaultMessage);
+      }
     }
   }
 }

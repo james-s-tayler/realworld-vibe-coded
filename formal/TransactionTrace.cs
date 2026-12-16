@@ -1,4 +1,4 @@
-// TransactionTrace — the TlaLink trace workload for TransactionProtocol.tla.
+﻿// TransactionTrace — the TlaLink trace workload for TransactionProtocol.tla.
 //
 // Drives ONE real Conduit command execution through the real MediatR
 // pipeline (Tracing, Logging, Transaction, ExceptionHandling behaviors over
@@ -25,6 +25,19 @@
 //              rethrows, the exception escapes the pipeline (the
 //              InfraExceptionsEscape routing), and the workload expects the
 //              escape. Expected: trace conforms — a valid failure execution.
+//   commit-ack-lost — lost-acknowledgement conformance (round-6 §2): the
+//              commit statement APPLIES (the real commit lands via the
+//              AckLostTransactionProxy) and then faults — the
+//              acknowledgement is lost. The fault capture
+//              (CommitFailsBeforeCommit) fires at the SAME bound statement
+//              (the capture observes the statement's fault, not whether the
+//              effects landed); the unit of work's catch preserves the
+//              uncertainty — the record carries no TransactionStatus, the
+//              CommitIssued fact and the Exception field. The workload
+//              independently observes the database fact: the committed
+//              effect SURVIVES the lost acknowledgement (the model's
+//              Ambiguous world: effects landed, nothing confirmed).
+//              Expected: trace conforms.
 //   result-failure — unsuccessful-Result conformance: the handler performs
 //              its mutation and flush, then returns an unsuccessful Result.
 //              The unit of work's failure branch rolls back and records the
@@ -60,6 +73,7 @@ using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -82,7 +96,9 @@ public record TestCommand : ICommand<string>;
 /// entity event before the handler's result), then succeeds, so the commit
 /// path (result-recording -> commit) is exercised. In commit-failure mode
 /// it closes the database connection first, so the commit throws and the
-/// fault capture fires.
+/// fault capture fires. In commit-ack-lost mode the handler is UNCHANGED
+/// (the mutation flushes and succeeds); the injected fault rides the unit
+/// of work's commit seam (the AckLostTransactionProxy + TraceUnitOfWork).
 /// </summary>
 public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
 {
@@ -180,6 +196,86 @@ internal sealed class FixedMultiTenantContextAccessor : IMultiTenantContextAcces
   public IMultiTenantContext MultiTenantContext { get; }
 }
 
+/// <summary>
+/// The ack-lost transaction proxy (round-6 §2): wraps the attempt's real
+/// transaction for the commit statement ONLY. CommitAsync applies the real
+/// commit (the effects land) and then loses the acknowledgement (the fault)
+/// — the lost-acknowledgement world, made deterministic at the bound
+/// statement the correspondence captures bind to (the capture observes the
+/// statement's fault, not whether the effects landed — the model's
+/// CommitAckLost world is the environment's ambiguous commit; the bound
+/// fault capture is its honest observable). The proxy is confined to the
+/// seam call: the unit of work's cleanup rollback and disposal still
+/// address the REAL transaction (the UoW's own locals), so the cleanup's
+/// outcome is the provider's real one (SQLite's rollback-after-commit —
+/// throw or silent no-op: SA1 Q1's indistinguishable worlds).
+/// </summary>
+internal sealed class AckLostTransactionProxy : IDbContextTransaction
+{
+  private readonly IDbContextTransaction _inner;
+
+  public AckLostTransactionProxy(IDbContextTransaction inner) => _inner = inner;
+
+  public Guid TransactionId => _inner.TransactionId;
+
+  public bool SupportsSavepoints => _inner.SupportsSavepoints;
+
+  public void Commit() => _inner.Commit();
+
+  public async Task CommitAsync(CancellationToken cancellationToken)
+  {
+    await _inner.CommitAsync(cancellationToken);
+    throw new IOException("commit acknowledgement lost (injected)");
+  }
+
+  public void Rollback() => _inner.Rollback();
+
+  public Task RollbackAsync(CancellationToken cancellationToken) =>
+      _inner.RollbackAsync(cancellationToken);
+
+  public void CreateSavepoint(string name) => _inner.CreateSavepoint(name);
+
+  public Task CreateSavepointAsync(string name, CancellationToken cancellationToken) =>
+      _inner.CreateSavepointAsync(name, cancellationToken);
+
+  public void RollbackToSavepoint(string name) => _inner.RollbackToSavepoint(name);
+
+  public Task RollbackToSavepointAsync(string name, CancellationToken cancellationToken) =>
+      _inner.RollbackToSavepointAsync(name, cancellationToken);
+
+  public void ReleaseSavepoint(string name) => _inner.ReleaseSavepoint(name);
+
+  public Task ReleaseSavepointAsync(string name, CancellationToken cancellationToken) =>
+      _inner.ReleaseSavepointAsync(name, cancellationToken);
+
+  public void Dispose() => _inner.Dispose();
+
+  public ValueTask DisposeAsync() => _inner.DisposeAsync();
+}
+
+/// <summary>
+/// The ack-lost unit of work (round-6 §2): the commit seam wraps the
+/// attempt's transaction in the proxy, so the fault happens INSIDE the
+/// bound statement — the capture points stay on the committing statement,
+/// which is why the seam exists. The base implementation's statement is
+/// what the captures observe; the override only substitutes the
+/// transaction the statement addresses.
+/// </summary>
+internal sealed class TraceUnitOfWork : UnitOfWork
+{
+  public TraceUnitOfWork(AppDbContext dbContext, ILogger<UnitOfWork> logger)
+    : base(dbContext, logger)
+  {
+  }
+
+  protected override async Task CommitOwnedTransactionAsync(
+      IDbContextTransaction transaction, CancellationToken cancellationToken)
+  {
+    await base.CommitOwnedTransactionAsync(
+        new AckLostTransactionProxy(transaction), cancellationToken);
+  }
+}
+
 internal static class Program
 {
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
@@ -191,10 +287,10 @@ internal static class Program
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "result-failure" or "audit-failure" or "query" or "pre-cancelled"))
+    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "commit-ack-lost" or "result-failure" or "audit-failure" or "query" or "pre-cancelled"))
     {
       throw new ArgumentException(
-          "Expected healthy, corrupt, commit-failure, result-failure, audit-failure, query or pre-cancelled workload mode.");
+          "Expected healthy, corrupt, commit-failure, commit-ack-lost, result-failure, audit-failure, query or pre-cancelled workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
@@ -341,7 +437,19 @@ internal static class Program
     }
 
     services.AddLogging(builder => builder.AddProvider(NullLoggerProvider.Instance));
-    services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+    // Round-6 §2 — the ack-lost mode's unit of work: the commit seam wraps
+    // the attempt's transaction in the proxy (the fault happens INSIDE the
+    // bound statement). Every other mode runs the real registration.
+    if (mode == "commit-ack-lost")
+    {
+      services.AddScoped<IUnitOfWork, TraceUnitOfWork>();
+    }
+    else
+    {
+      services.AddScoped<IUnitOfWork, UnitOfWork>();
+    }
+
     services.AddScoped<AppDbContext>(_ => dbContext);
 
     using var serviceProvider = services.BuildServiceProvider();
@@ -502,6 +610,47 @@ internal static class Program
             $"Pre-cancelled mode: expected Canceled, got {preCancelledResult.Status} — " +
             "the admission guard must settle the already-cancelled request as " +
             "cancellation without an attempt.");
+      }
+    }
+    else if (mode == "commit-ack-lost")
+    {
+      // Lost-acknowledgement mode (round-6 §2): the handler mutates and
+      // flushes (the effects land in the open transaction) and succeeds;
+      // the commit statement applies the real commit and then loses the
+      // acknowledgement (the proxy — the fault INSIDE the bound statement).
+      // The unit of work's catch preserves the uncertainty: the record
+      // carries no TransactionStatus, the CommitIssued fact and the
+      // Exception field (verified below); the injected fault escapes the
+      // pipeline (InfraExceptionsEscape routing — the same escape
+      // commit-failure expects).
+      var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+      bool escaped = false;
+      try
+      {
+        await mediator.Send(new TestCommand());
+      }
+      catch (Exception)
+      {
+        escaped = true;
+      }
+
+      if (!escaped)
+      {
+        throw new InvalidOperationException(
+            "Commit-ack-lost mode: the injected acknowledgement loss did not escape the pipeline — " +
+            "expected the unit of work's catch branch to rethrow.");
+      }
+
+      // The database fact: the real commit applied through the proxy — the
+      // committed effect SURVIVES the lost acknowledgement (the model's
+      // Ambiguous world: effects landed, nothing confirmed).
+      var survivingAuthors = await dbContext.Authors.CountAsync();
+      if (survivingAuthors == 0)
+      {
+        throw new InvalidOperationException(
+            "Commit-ack-lost mode: the committed effect did not survive — the " +
+            "proxy's real commit must have applied before the acknowledgement " +
+            "was lost. Author count: " + survivingAuthors + ".");
       }
     }
     else
@@ -673,7 +822,11 @@ internal static class Program
   /// WITHOUT a TransactionStatus and with the Exception field (D-E's honest
   /// uncertain outcome; the pre-round-4 implementation reached the same
   /// observable state by never reaching Discard) — expected status null
-  /// means "present, status absent".
+  /// means "present, status absent". Round-6 §2: the commit-ack-lost path
+  /// ALSO expects null — the commit issued and did not confirm: the record
+  /// claims no classification whatever the cleanup did (the CommitIssued
+  /// fact + the Exception field); the verification below pins the
+  /// CommitIssued fact for both paths.
   /// </summary>
   internal static string? ExpectedAuditStatus(string mode) => mode switch
   {
@@ -681,6 +834,7 @@ internal static class Program
     "result-failure" => "RolledBack",
     "audit-failure" => "Missing",
     "commit-failure" => null,
+    "commit-ack-lost" => null,
     // The query path: the transaction behavior passes through (no unit of
     // work), so no DatabaseTransactionEvent is written — the query opens no
     // transaction and records no outcome.
@@ -759,19 +913,20 @@ internal static class Program
 
     if (expectedStatus is null)
     {
-      // The commit-failure mode: the catch branch's rollback threw on the
-      // closed connection before Discard could run, so the record IS
-      // persisted — without the TransactionStatus stamp (the stamping
-      // statements sit after the failed rollback). Assert exactly that:
-      // one record, no TransactionStatus. (A cleanly-discarded record —
-      // exception path with a successful rollback — is not exercised by
-      // this workload; the closed-connection fixture makes the cleanup
-      // fail first.)
+      // The commit-failure / commit-ack-lost modes: the record IS persisted
+      // WITHOUT the TransactionStatus stamp — the unit of work's
+      // commitIssued branch preserves the uncertainty (round-6 §2: the
+      // commit issued and did not confirm; the cleanup's outcome does not
+      // establish the commit's outcome), and the record carries the
+      // CommitIssued fact + the Exception field. Assert exactly that: one
+      // record, no TransactionStatus, CommitIssued='true'. (The
+      // commit-failure fixture additionally fails the cleanup first — the
+      // closed connection — but the observable record state is the same.)
       if (transactionRecords.Count != 1)
       {
         throw new InvalidOperationException(
             $"Expected one DatabaseTransactionEvent record without TransactionStatus " +
-            $"(cleanup failed before Discard), found {transactionRecords.Count} " +
+            $"(the uncertain-commit paths), found {transactionRecords.Count} " +
             $"among {eventFileCount} audit events.");
       }
 
@@ -779,11 +934,24 @@ internal static class Program
       if (unexpectedStatus is not null)
       {
         throw new InvalidOperationException(
-            $"Expected the record to carry NO TransactionStatus (the catch branch's " +
-            $"cleanup failed before stamping), found '{unexpectedStatus}'.");
+            $"Expected the record to carry NO TransactionStatus (the uncertain-commit " +
+            $"paths preserve the uncertainty), found '{unexpectedStatus}'.");
       }
 
-      return "audit record verified: present without TransactionStatus (cleanup failed before Discard)";
+      // Round-6 §2 — the commit-issuance fact: both null-status paths
+      // (commit-failure, commit-ack-lost) reached the commit phase, so the
+      // record must carry the CommitIssued fact (the unit of work's
+      // commitIssued branch). A record without it would mean the
+      // classification was suppressed by a path the model does not offer.
+      string? commitIssued = FindCustomField(transactionRecords[0], "CommitIssued");
+      if (commitIssued != "true")
+      {
+        throw new InvalidOperationException(
+            $"Expected the record to carry CommitIssued='true' (the commit phase was reached), " +
+            $"found '{commitIssued ?? "<missing>"}'.");
+      }
+
+      return "audit record verified: present without TransactionStatus, CommitIssued=true";
     }
 
     if (transactionRecords.Count != 1)
