@@ -1115,3 +1115,117 @@ rejection (the workload's own contract catches an incomplete production
 registration), and structural binding rejection (the instrumentation catches
 an ambiguous source match). None of the three is a model bug; each is the
 derived-registration mechanism doing its job at a different layer.
+
+## 14. Findings status, decision requests, and the cancellation investigation (phase 7)
+
+Phase 7 establishes the current status of every finding carried by the
+adversarial reviews, fixes the unambiguous ones with regression evidence,
+and surfaces the architectural decisions rather than silently resolving
+them. Each finding is classified as confirmed-and-corrected,
+confirmed-and-unresolved, not-substantiated, ambiguous-intended-contract,
+tooling-limitation, environmental-assumption, or deferred-architectural-
+concern. The status does not assume a defect is corrected merely because a
+model or negative control represents it.
+
+### 14.1 Findings status
+
+| # | Finding | §6 | Status | Basis |
+|---|---|---|---|---|
+| 1 | Functional-test startup-migration conflict | 9 | **Confirmed and corrected** | `ApiFixture.PreSetupAsync` drops the configured database before the host starts; three regression tests; TestServer 328/328 (commit `86a13eff`). |
+| 2 | Vacuous audit assertion (`EventType == "Transaction"` never matched) | 1 | **Confirmed and corrected** | Fixed in place to `DatabaseTransactionEvent`; corrected test + companion exception-path regression test; mutation proof (adding `scope.Discard()` to the failure-Result branch rejects 1 of 163 unit tests). |
+| 3 | Exception-path audit outcome discard | 2 | **Confirmed, unresolved — decision request D-E** | The discard is only as good as the cleanup rollback that precedes it; when the rollback throws (commit-failure's closed connection) `Discard` is never reached and the record persists unfielded. The workload asserts the actual behaviour. |
+| 4 | Cancellation interfering with transaction cleanup | 6 | **Confirmed — investigated (14.3)** | Rollback reuses the (possibly cancelled) token; an already-cancelled token makes the cleanup throw. |
+| 5 | Cleanup exceptions masking original failures | 6 | **Confirmed — investigated (14.3), decision request D-X** | The catch branch rolls back then rethrows; if the rollback itself throws, the original exception is masked. |
+| 6 | Handler cancellation classification | 6 | **Ambiguous intended contract — decision request D-H** | `OperationCanceledException` converts to `CriticalError` → 500 with no cancellation-specific mapping. |
+| 7 | Retry documentation contradicting configuration | 3 | **Confirmed documentation defect + ambiguous contract — decision request D-R** | Docs promise retries; the EF execution strategy is built without `EnableRetryOnFailure` (single attempt). Both worlds are modelled. |
+| 8 | Missing audit attempt identity | 4 | **Confirmed implementation defect — deferred (architectural)** | Retried attempts share the correlation id; entity events cannot be attributed to an attempt. `AuditAttemptIsolation` models the gap. |
+| 9 | Domain event dispatch before commit | 8 | **Environmental assumption + potential future enhancement — decision request D-O** | Domain events dispatch on `SaveChangesAsync` inside the open transaction; a later rollback undoes rows but not published events. No modelled flow emits them today. |
+| 10 | Different exception-handling boundaries (two sources of 500) | 7 | **Ambiguous intended contract / potential future enhancement** | Handler exceptions convert to Results (409/503/500); infrastructure exceptions bypass the pipeline to the global handler — same status, different provenance. |
+| (+) | Ambiguous commit + retry duplicate effects | 5 | **Ambiguous intended contract — decision request D-C** | Lost commit ack + enabled retries re-execute the handler; without a database uniqueness guarantee, side effects duplicate. |
+
+No finding was substantiated away: every reported defect is confirmed, and
+the two corrected ones (1, 2) carry regression evidence, not just a model
+representation.
+
+### 14.2 Decision requests
+
+These are surfaced, not resolved — each requires a substantive architectural
+decision that the model and controls have already made visible:
+
+- **D-R — retry policy.** Enable `EnableRetryOnFailure` (plus logical
+  operation identity, per-attempt identity, idempotency, ambiguous-commit
+  handling, audit attribution, domain-event duplication and external side
+  effects) or correct the documentation to single-attempt? *This iteration
+  enables neither retries nor an outbox*; the suite maintains the
+  single-attempt vs retry-enabled distinction via `MaxAttempts` /
+  `RetryOnTransientFailure` and claims no retry conformance without
+  exercising actual retries.
+- **D-E — exception-path discard.** Strengthen the audit infrastructure
+  (discard-before-rollback, or nested scopes) so the outcome record is
+  discarded even when the cleanup rollback throws, or accept the asserted
+  actual behaviour (record persists unfielded)? The commit-failure workload
+  already asserts the actual behaviour.
+- **D-C — ambiguous commit + retry.** A schema decision (a uniqueness
+  guarantee on the effect) before retries can be enabled safely.
+- **D-X — cancellation cleanup token.** Should resource cleanup use a
+  non-cancelled token so the original failure is preserved? See 14.3.
+- **D-H — cancellation status mapping.** Should `OperationCanceledException`
+  map to a cancellation-specific Result status rather than `CriticalError`
+  → 500?
+- **D-O — domain events / outbox.** No outbox or messaging redesign this
+  iteration; document the existing semantics and the guarantees (atomic
+  publish, per-attempt identity, deduplication) required before external or
+  irreversible side effects can safely join the transaction protocol.
+
+### 14.3 Cancellation investigation
+
+The actual behaviour, from the implementation and the model:
+
+**Cleanup reuses the request token.** `UnitOfWork` rolls back with the same
+`cancellationToken` it was given (`UnitOfWork.cs:88` for the failure Result,
+`:99` in the catch branch). When that token is already cancelled, the
+rollback's `RollbackAsync(cancellationToken)` throws
+`OperationCanceledException` — the cleanup is itself cancelled. The model
+carries this as `CancelDuringCleanupAction` (the token fires while
+`txState = "RollingBack"`); `CancelAbandonsCleanup = TRUE` models the
+abandoned-cleanup hazard, and `CancellationSafety` is the invariant that
+must catch it: an attempt whose cleanup raced the token settles with a
+recorded outcome (`dbOutcome ∈ {Committed, RolledBack, Ambiguous}`), never
+with the outcome silently dropped.
+
+**Cancelling the operation vs cleaning up the resources.** The model splits
+the two: `CancelRequest` fires the token while the operation is still
+running (the request is cancelled; cleanup has not started), while
+`CancelDuringCleanupAction` fires it mid-rollback (the cleanup races the
+token). The implementation does not make this distinction explicit — both
+reduce to "the token is cancelled when rollback runs" — which is exactly why
+the cleanup can throw and mask the original failure.
+
+**Preserving the original failure.** In the catch branch the order is
+rollback → stamp → `Discard` → `throw;`. If the rollback throws (cancelled
+token), the `throw;` is never reached and the rollback's
+`OperationCanceledException` replaces the handler's original exception. This
+is finding 5 (cleanup exceptions masking original failures) and the direct
+ motivation for decision request D-X: cleanup that must run to preserve the
+outcome should arguably not be bounded by the same token that cancelled the
+operation. The commit-failure workload already demonstrates the adjacent
+fact from the other side — a rollback that throws on a closed connection
+leaves the record persisted without a stamp (finding 3 / D-E).
+
+**Unbounded cleanup is an environmental assumption, not a requirement.** The
+`await using` disposals (transaction, audit scope) run at scope exit; whether
+they observe the token is the environment's behaviour, not something the
+protocol guarantees. The investigation records this as an assumption rather
+than making unbounded cleanup implicit: the protocol's contract is that a
+cleanup-raced attempt settles with a recorded outcome, and the environment
+supplies the disposal semantics.
+
+**Workload limitation, stated plainly.** The trace workload has no
+cancellation mode — cancellation is exercised by the model control
+(`transaction-control-cancel` → `CancellationSafety`) and the lie knobs, not
+by a traced execution. The investigation is therefore an implementation-plus-
+model analysis, and the claim is narrowed accordingly: cancellation safety is
+model-established and control-pinned, not implementation-traced. Adding a
+cancellation trace would require orchestrating the token to fire mid-rollback
+in the workload, which the current instrumentation does not support without a
+dedicated fault-injection hook.
