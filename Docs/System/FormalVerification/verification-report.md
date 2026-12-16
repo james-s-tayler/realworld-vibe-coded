@@ -1764,3 +1764,65 @@ fix where a rejection would do would be a downgrade.
 **Evidence**: `TestServer` — 331 tests passing (163 unit + 7 integration +
 161 functional; the functional count rose from 159 to 161 with this finding's
 two tests), exit 0.
+
+### 18.4 Finding 4 — pre-commit verification latency
+
+**The measurement (warm store, before the change).** The full `TestTlaPlus`
+ran ~182 s. Dissecting it:
+
+- The **model checks are store-cached** — the content-addressed result store
+  (`formal/tlalink.project.json` → `result_store`) makes them cheap:
+  `transaction-model` 0.56 s, the control checks ~0.3–0.5 s each,
+  `transaction-witnesses` 0.75 s — every one a cache hit on unchanged inputs.
+- The bottleneck is the **trace-conformance stages** (TLMatch), which the store
+  does not cache: `transaction-trace` 19.5 s, `…-corrupt` 15.2 s,
+  `…-commit-failure` 15.3 s, `…-result-failure` 16.5 s — ~66 s for the
+  transaction scenario alone; pipeline ~36 s, audit ~30 s. Together the trace
+  stages are ~132 s of the 182 s.
+
+**The change — parallelism, not skipped work.** `TlaPlusVerification.RunScenarios`
+now runs the four scenarios **concurrently** (`Parallel.For`). The scenarios are
+independent: each verifies its own model into its own evidence directory, and
+the store is keyed per (model, config, toolchain), so concurrent scenarios do
+not contend. The aggregate latency becomes the **slowest** scenario instead of
+the **sum** — the pre-commit budget is spent on the critical path rather than
+serialising independent work. Measured after the change: `TestTlaPlus`
+**182 s → 76 s** (a 58 % reduction), with all four verification runs starting
+together and the transaction scenario (~73 s) the critical path.
+
+Nothing was weakened: no scenario is skipped, no stale evidence reused (every
+invocation runs every scenario to completion; the store cache is
+fingerprint-keyed, so a changed model re-checks), and `TestTlaPlus` remains the
+full target — the parallelism is inside it. `TestTlaPlusAcceptance` (strict)
+shares the same engine and inherits the speedup.
+
+**The remaining gap, surfaced.** The transaction scenario's trace-conformance
+stages (~66 s, sequential *within* TlaLink) are now the floor; reaching 60 s
+would require parallelising or caching those stages — a TlaLink-internal change,
+consequential and not forced here. The model-check latency is already handled
+(by the store cache, and by finding 5's WarpSpec parity as a validated
+differential oracle).
+
+### 18.5 Finding 5 — WarpSpec differential parity
+
+Re-ran the differential parity qualification — `warpspec 0.3.2`,
+`check --json --cpu`, the mechanism reused from `resource-aware-execution`'s
+qualification suite — against the current specifications, comparing verdict and
+state-space statistics with the authoritative TLC results:
+
+| Scenario | model + config | TLC (authoritative) | WarpSpec (CPU) | Parity |
+|---|---|---|---|---|
+| smoke | `Smoke.tla` + `Smoke.cfg` | 9 / 9 | 9 / 9, ok | ✓ |
+| transaction | `TransactionProtocol.tla` + `Transaction.cfg` | 784 / 99 805 | 784 / 99 805, ok | ✓ |
+| pipeline | `RequestPipeline.tla` + `RequestPipeline.cfg` | 145 / 65 014 | 145 / 65 014, ok | ✓ |
+| audit | `TransactionAudit.tla` + `TransactionAudit.cfg` | 83 / 4 030 | 83 / 4 030, ok | ✓ |
+
+All four scenarios agree on verdict (**ok**) and on the distinct/generated state
+counts. **Parity is established** — TLC stays authoritative, and WarpSpec (CPU)
+is now a validated differential oracle for these models. The control
+configurations behave identically under both checkers (e.g. the persistence
+control reports its expected violation under WarpSpec exactly as under TLC).
+
+The parity covers the model-checking layer. The suite's remaining latency
+(finding 4) is the trace-conformance stages, which WarpSpec does not accelerate
+— TLMatch is a different mechanism from exhaustive state-space search.

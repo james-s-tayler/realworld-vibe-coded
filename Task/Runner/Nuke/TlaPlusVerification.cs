@@ -67,9 +67,34 @@ internal sealed class TlaPlusVerification
     var engine = ResolveEngine(image);
     var evidenceRoot = ResolveEvidenceRoot();
 
-    foreach (var scenario in scenarios)
+    var ordered = scenarios.ToList();
+
+    // Concurrent scenarios. Each scenario verifies its own model into its own
+    // evidence directory, and the content-addressed result store is keyed per
+    // (model, config, toolchain), so concurrent scenarios do not contend — the
+    // trace-conformance stages (the suite's critical path) are per-scenario
+    // work. Running them concurrently makes the aggregate latency the SLOWEST
+    // scenario instead of the sum: the pre-commit budget is spent on the
+    // critical path rather than serialising independent work. Nothing is
+    // skipped or reused stale — every scenario runs to completion on every
+    // invocation; a failure is reported after all have run, in declaration
+    // order (the first failure wins, as before).
+    var errors = new Exception?[ordered.Count];
+    System.Threading.Tasks.Parallel.For(0, ordered.Count, i =>
     {
-      RunScenario(runSh, image, engine, evidenceRoot / scenario, scenario, strict);
+      try
+      {
+        RunScenario(runSh, image, engine, evidenceRoot / ordered[i], ordered[i], strict);
+      }
+      catch (Exception ex)
+      {
+        errors[i] = ex;
+      }
+    });
+
+    foreach (var error in errors)
+    {
+      if (error is not null) throw error;
     }
   }
 
