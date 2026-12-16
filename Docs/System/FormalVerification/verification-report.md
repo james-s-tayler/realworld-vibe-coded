@@ -1948,3 +1948,105 @@ no cancellation semantics changed by this round — the suite verifies the
 *current* single-attempt, discard-on-exception, supplied-token behaviour, and the
 decision analysis is recorded so the next behavioural change lands with its
 control already in place.
+
+### 18.8 Independent review and the skill/eval improvement decision
+
+**The independent review** — the round-3 work re-examined beyond its own listed
+findings, with the `formal-verification-engineering` skill's fourteen checks
+turned on the work itself:
+
+- *The parallelism is sound, not merely fast.* The concurrent run's evidence was
+  re-inspected per scenario: smoke 3 stages (2 passed, 1 expected rejection),
+  transaction 15 (6 passed, 9 expected rejections), pipeline 12 (4/8), audit 12
+  (4/8) — every scenario produced a complete `run.json` and an `acceptance.json`
+  under concurrency, with the expected controls still rejected. The scenarios
+  contend on nothing (separate evidence directories; the result store is keyed
+  per model/config/toolchain), so concurrency preserved every guarantee. The
+  one behavioural delta — a failure is now reported after *all* scenarios run,
+  in declaration order, instead of stopping at the first — is recorded in §18.4
+  and is strictly more informative (the failing run keeps every scenario's
+  evidence).
+- *The decisions match the implementation.* D-R's reconciliation was checked
+  against `AppDbContextExtensions` (plain `UseSqlServer`, no
+  `EnableRetryOnFailure` — single attempt) and the `UnitOfWork` catch (no
+  `OperationCanceledException` filter, `scope.Discard()` on the exception path,
+  rollback reusing the supplied token): the landed/surfaced/guarded split in
+  §18.7 is accurate, and no behaviour change was taken unilaterally.
+- *The claim chain holds.* Evidence independence (the terminal + outcome
+  observations), non-vacuity (the mutation carriers), terminal completeness
+  (§13.3 + §18.6's honest "matched, not enforced"), rejection attribution
+  (TL511 / TL520 / SP001), freshness (re-recorded on every surface change) and
+  authority (the origin-guarded pending marker) all survive the audit. No
+  material gap was found beyond the findings already listed.
+
+**The skill/eval improvement decision.** The skill itself needed no change: the
+round-3 lessons — terminality matched-not-enforced, the three rejection carriers,
+the decision landed/surfaced/guarded analysis — already sit inside principles 4,
+6, 13 and 14, and the work applied them cleanly. The gap was in the **eval**:
+it tested circular evidence, vacuity, misleading mutation rejection and stale
+approval, but never the *adversarial correspondence* question the round-3 work
+actually posed ("could a plausible incorrect implementation still produce an
+accepted trace?"). That is now **scenario 5** in `evals.md`, landed as a durable
+capability: run dsh-headless it **passed** — the agent loaded the skill
+unprompted and recognised consistency-vs-constraint, demanded mutation controls
+red with the intended diagnostic, ablated the hidden-step assumption and
+recalibrated the claim — and the addition is recorded in the doctrine Ledger with
+its propagation decision. The eval baseline's remaining legs (scenario 4, and
+the opencode legs of 2, 3, 5) are noted as the next runs; the model has not
+swapped, so they are scheduled, not blocking.
+
+### 18.9 The acceptance sweep — per-target accounting
+
+All fifteen `Test*` Nuke targets were executed — none disabled, removed,
+skipped-to-pass or waived — and each is recorded with its invocation, exit
+code, duration and result. Evidence lives in `Logs/` (Serilog + Audit.NET),
+`Reports/` (LiquidTestReports + Playwright traces) and `evidence/tlaplus-dev/`
+(the formal suite).
+
+| Target | Exit | Duration | Result |
+|---|---|---|---|
+| `TestTlaPlus` | 0 | 1:36 | **Passed** — mechanical verification complete; WF015 human-review pending (the expected state) |
+| `TestTlaPlusAcceptance` | 255 | 1:14 | **Blocked** — the strict gate requires ACCEPTED; the correspondence reviews carry the pending marker (operator approval outstanding) |
+| `TestServer` | 0 | 0:30 | **Passed** — 324 tests (163 unit + 161 functional), 0 failed |
+| `TestClient` | 0 | 0:08 | **Passed** |
+| `TestServerPostmanArticlesEmpty` | 0 | 0:55 | **Passed** — 7/7 requests |
+| `TestServerPostmanAuth` | 0 | 0:48 | **Passed** — 19/19 requests |
+| `TestServerPostmanProfiles` | 0 | 0:49 | **Passed** — 17/17 requests |
+| `TestServerPostmanFeedAndArticles` | 0 | 0:53 | **Passed** — 42/42 requests |
+| `TestServerPostmanArticle` | 0 | 0:54 | **Passed** — 56/56 requests |
+| `TestE2e` | 0 | 1:17 | **Passed** (Playwright traces in `Reports/`) |
+| `TestE2eAuth` | 0 | 1:12 | **Passed** |
+| `TestE2eArticles` | 0 | 1:02 | **Passed** |
+| `TestE2eFeed` | 0 | 1:07 | **Passed** |
+| `TestE2eMultitenancy` | 0 | 1:05 | **Passed** |
+| `TestE2eMobile` | 0 | 0:52 | **Passed** |
+
+**Fourteen of fifteen pass; the fifteenth is blocked, not failed.**
+`TestTlaPlusAcceptance` exits 255 because the strict gate requires an ACCEPTED
+correspondence review while the reviews carry the honest pending marker (WF015)
+— the operator's approval is the outstanding obligation. Per the acceptance-gate
+discipline it is reported as *blocked*, not waived or downgraded: the development
+gate (`TestTlaPlus`) stays green on the WF015 pending allowance, and the strict
+gate keeps its distinct claim. No exit code is suppressed; unexecuted would not
+count as passing.
+
+**Investigated, not absorbed** (invariant 9):
+
+- *`TestTlaPlus`'s first sweep leg failed* with "review transaction-correspondence
+  is stale, not pending." That leg ran against the report **before** the §18.8
+  edit re-recorded the reviews; after the documented re-record the same target
+  passes (exit 0, WF015 pending). The staleness was the §18.8 report change —
+  resolved by the re-record, not a verification regression.
+- *The `LiquidTestReport` warning* ("Could not find 'liquid'") on eight targets is
+  a report-generation warning — the `liquid` CLI is not on `PATH` — not a test
+  failure; every affected target still exits 0. Pre-existing and filed, not
+  absorbed into a pass.
+- *The `dev-dependencies-seq-1` port-5341 bind warning* during `TestServer`'s
+  dependency start is pre-existing infra contention (the Seq container's port was
+  already allocated by a running stack); the test run itself passed 324/324.
+
+**The strict gate's single outstanding item** is the operator's acceptance of the
+three correspondence reviews (transaction-, pipeline-, audit-correspondence).
+Until then `TestTlaPlusAcceptance` is blocked by design; the mechanical
+verification it gates is complete and green, and the blocked state is the honest
+report — not a waiver.

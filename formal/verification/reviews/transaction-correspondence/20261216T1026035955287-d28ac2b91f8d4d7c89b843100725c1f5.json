@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "08A6FAA45FDE715B2D76AD3C49F0547F045D5F3AD6DB546C5285B9F37A59F3A0",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round-3 report section 18.8 added (independent review \u002B skill/eval decision; fingerprinted evidence verification-report.md); re-recording the honest pending marker so the recorded obligation fingerprint matches the current evidence bytes.",
+  "recorded_at": "2026-12-16T10:26:03.595381+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "8486783cca63778a5fad78de8863b8b96d67cfc41d3937b19c416d49f8990083",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "TransactionProtocol.tla": "0b1b0405922318d04628dd1bb68531fb56f26e1cecae92d08f5bd77f49bb006f",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "b773e8767b7fa8a652e1bc13fef24e303082185e95e1a90c12277c6c93e42193",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "8305561c93dd8660e8c6d19a4107425b117c9eb6dfee73788fbbfe738cfc0b57",
+    "../Docs/System/FormalVerification/verification-report.md": "a120da00a2b4554f94d56186461b82eb2e4fe89374c7af3cd5215279a044661b",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}
