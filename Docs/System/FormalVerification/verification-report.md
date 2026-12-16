@@ -2079,7 +2079,9 @@ negative controls:
 | Result contract — the Created branch never awaited its send | exhaustive-switch compile guard + the mapping tests | both switch methods fixed (newly discovered defect) |
 
 Six unit regression tests plus the functional scenarios below; all failed
-pre-fix for their intended reasons and pass post-fix (TestServer 342/342).
+pre-fix for their intended reasons and pass post-fix (TestServer 342/342 at
+batch-2 closure; 347/347 at the round's final state — batch 3's additions
+are enumerated in §19.7).
 
 ### 19.2 Defects closed — the behaviours that improved
 
@@ -2134,8 +2136,9 @@ assert exactly that — no over-claiming.
    (163 + 161) — the seven integration tests were omitted from one sweep's
    accounting. The reconciliation rule now in force: **every sweep enumerates
    per assembly; no aggregate without the breakdown.** This round: 169 unit +
-   7 integration + 166 functional = 342 (TestServer), each assembly counted
-   in the sweep table below.
+   7 integration + 166 functional = 342 (TestServer) at the sweep, growing to
+   174 unit + 7 integration + 166 functional = 347 after batch 3's five new
+   tests — every count in the sweep table below is per assembly.
 
 ### 19.4 DevOnly counterexample translation (§2)
 
@@ -2180,14 +2183,25 @@ of re-deriving the list.
    defects closed (D-X, D-E, D-H) plus the Result-contract defect, each
    reproduced before its fix and reintroduction-checked after; the framework's
    observable behaviours changed in the ways the adversarial review demanded.
+   Batch 3 (the independent review, §19.8) closed three more: the cleanup
+   bound's clock-start is pinned bidirectionally (F2 — test gap), commit-phase
+   cancellations classify as 499 at the last classification point (F3 —
+   production behaviour), and terminal position is enforced with a drift
+   guard (F4 — infrastructure).
 2. **Which behaviours improved?** Cancellation during/after a handler no
    longer escapes cleanup or masks the original failure; the exception path
    records a truthful outcome instead of discarding; cancellation classifies
    as 499/Canceled instead of 500/CriticalError; the Created branch awaits its
-   send; terminal presence is enforced, not merely matched.
-3. **Executable evidence?** `Reports/Server/Results/*.trx` (342/342),
+   send; terminal presence is enforced, not merely matched. Batch 3: a
+   cancellation classifies as 499 wherever it surfaces (not
+   position-dependently); the cleanup timeout measures the cleanup's own
+   duration (pinned by a semantics test that fails against an attempt-start
+   bound); a trace must end at its terminal — continuation after it is
+   rejected, and the terminal map cannot drift from the workload's bindings.
+3. **Executable evidence?** `Reports/Server/Results/*.trx` (347/347),
    `evidence/tlaplus-dev/<scenario>/{run,acceptance.json}` + traces,
-   `evidence/tlaplus-dev/round4-terminal-negative/`, the audit files
+   `evidence/tlaplus-dev/round4-terminal-negative/`,
+   `evidence/tlaplus-dev/round4-terminal-position/`, the audit files
    (`Logs/Test/Server/Server.Web/Audit.NET/`), the guard repo's 122/122 test
    run, and the obligation inventory.
 4. **Which properties are enforced through real execution?** The five
@@ -2198,7 +2212,10 @@ of re-deriving the list.
    (`ExceptionPathRecordsOutcome=FALSE`, `AuditControlSoundness`,
    `CancelAbandonsCleanup`), the terminal-absent and quoted-echo negative
    controls, the six unit regression tests, the five functional scenarios,
-   and the obligation inventory's resolution criteria.
+   and the obligation inventory's resolution criteria. Batch 3 adds the
+   terminal-position negative control, the cleanup-bound semantics test (a
+   regression in either direction fails it), and the four
+   GlobalExceptionHandler classification tests.
 6. **Which obligations remain unenforced?** From the inventory:
    `retry-preconditions`, `ambiguous-commit-safety`,
    `domain-events-before-commit` (guarded — configured reality, recorded),
