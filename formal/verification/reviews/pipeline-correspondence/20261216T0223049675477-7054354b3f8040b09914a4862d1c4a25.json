@@ -6,7 +6,7 @@
   "disposition": "accepted",
   "reviewer": "dsh-opencode-agent",
   "rationale": "Adversarial spec review (spec-review-notes.md) \u002B pipeline trace evidence. The pipeline trace conforms with the outcome-agnostic HandlerCompleted binding; the skip control names the first reported diagnostic (F1 header aligned); the witness-escape-shape weakness is recorded in report \u00A79. Agent-origin review recorded by the implementing agent; flipping the obligation to origin human re-opens it for human authority.",
-  "recorded_at": "2026-12-16T02:06:29.2125309+00:00",
+  "recorded_at": "2026-12-16T02:23:04.967365+00:00",
   "fingerprints": {
     "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
     "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
@@ -17,7 +17,7 @@
     "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
     "scope.json": "f0604644b0d5862d599e44c9a13ebf55ced22b97029d76d437a8ced40871a04e",
     "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
-    "../Docs/System/FormalVerification/verification-report.md": "9a6af40c9569531e294cf2288bc6a3f8702f1f2b069816b63b4ae8ee617291a2"
+    "../Docs/System/FormalVerification/verification-report.md": "0ce2ab3b108a485818490a9563b69176adb5460548b705b437cee23f2d827cbc"
   },
   "evidence": [
     "../Docs/System/FormalVerification/spec-review-notes.md",

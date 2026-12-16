@@ -302,17 +302,31 @@ discriminates it). Stage `audit-trace` (component-audit.json,
 Classified per the task plan (confirmed implementation defect / formal
 specification defect / missing implementation observation / tooling
 limitation / ambiguous intended contract / unsupported environmental
-assumption / potential future enhancement). Evidence paths; none fixed in
-place — decisions with materially different semantics are left visible.
+assumption / potential future enhancement). Evidence paths. Finding 1 was
+fixed in place (the decision it forced is recorded below); the remaining
+findings carry decisions with materially different semantics and are left
+visible.
 
-1. **Vacuous test assertion — confirmed test defect.**
+1. **Vacuous test assertion — confirmed test defect; FIXED.**
    `UnitOfWorkTests.ExecuteInTransactionAsync_WithErrorResult_ShouldNotInsertAuditEvent`
-   filters audit events by `EventType == "Transaction"`, but the recorded
-   type is `DatabaseTransactionEvent` — the filter never matches, so the
-   assertion passes vacuously. The failure path *does* write a RolledBack
-   record. Fixing the assertion requires choosing what the error path should
-   promise (no event vs. a RolledBack event) — a semantic decision left for
-   human review. (Evidence: App/Server/tests/Server.UnitTests/Infrastructure/
+   filtered audit events by `EventType == "Transaction"`, but the recorded
+   type is `DatabaseTransactionEvent` — the filter never matched, so the
+   assertion passed vacuously. The failure path *does* write a RolledBack
+   record. The forced decision (no event vs. a RolledBack event) resolved
+   to **RolledBack event**: the record's architectural purpose
+   (`UnitOfWork`'s own NOTE comment — reconstruction of what actually
+   happened) demands that a rolled-back attempt be recorded as such, the
+   discard belongs to the *exception* path only, and the sibling tests
+   already assert the success path's `Committed` record the same way. The
+   corrected test (`..._ShouldRecordRolledBackAuditEvent`) asserts exactly
+   one `DatabaseTransactionEvent` with `TransactionStatus=RolledBack` and
+   `ResultStatus=Error`; a companion regression test
+   (`..._WithException_ShouldDiscardAuditEvent`) pins the exception path's
+   discard behaviour so finding 2's fix stays visible when it lands.
+   Mutation proof (phase 5/6.1 protocol): adding `scope.Discard()` to the
+   failure-Result branch makes the corrected test fail (1 of 163 unit tests
+   rejected) while the baseline passes again — the corrected assertion
+   bites. (Evidence: App/Server/tests/Server.UnitTests/Infrastructure/
    UnitOfWorkTests.cs; the model guards the inverse via `NoFalseRollback`.)
 2. **Audit outcome record on the exception path — confirmed implementation
    defect against the audit contract, with a newly observed twist.**
@@ -549,6 +563,25 @@ generated.)
 ./build.sh TestTlaPlusAcceptance                # strict acceptance (no pending-review allowance)
 ```
 
+Full test surface — no aggregate `Test*` target exists, so the local
+procedure runs them sequentially (liquid's PATH and roll-forward are
+needed for the report tooling):
+
+```
+for t in TestServer TestClient TestTlaPlus TestTlaPlusAcceptance \
+         TestE2e TestE2eAuth TestE2eArticles TestE2eFeed TestE2eMultitenancy TestE2eMobile \
+         TestServerPostmanArticlesEmpty TestServerPostmanAuth TestServerPostmanProfiles \
+         TestServerPostmanFeedAndArticles TestServerPostmanArticle; do
+  PATH="$HOME/.dotnet/tools:$PATH" DOTNET_ROLL_FORWARD=Major ./build.sh "$t" --agent
+done
+```
+
+Dev dependencies: the functional tests and Postman targets need the
+dev-deps SQL Server (`Task/LocalDev`: `docker compose -f
+docker-compose.dev-deps.yml up -d sqlserver` — the stack's prometheus
+port 9090 collides with the podman engine's and does not block the
+rest).
+
 Evidence: `evidence/tlaplus-dev/<scenario>/run/` (per-stage `result.json`
 + TLC logs) and `acceptance.json` — data, not source (git-ignored).
 Environment: `TLALINK_CONTAINER_REPO`, `TLALINK_IMAGE`, `TLALINK_ENGINE`,
@@ -576,7 +609,8 @@ WarpSpec parity (per spec, from `formal/`):
 | `114bf435` | TestE2e/TestServerPostman*: drop host port mappings (MLflow/dev-deps collisions) |
 | `c2b191c8` | CI: remove the formal-verification job (local-only acceptance) |
 | `70d380a4` | Spec review notes (subagent deliverable; F-list applied) |
-| *(this commit)* | Report rewrite: final correspondence state, resolved finding 9, updated state counts and limitations |
+| `6ce88ac5` | Report rewrite (final correspondence state, resolved finding 9, state counts, limitations) + correspondence review activation: three `*-correspondence` obligations with agent-origin recorded decisions (WF015 satisfied), human review material, pre-commit surface derived from the components' machine-readable declarations + partially-staged gate, report + harness doc review sections. Vacuous audit test fixed in the same commit (finding 1): corrected `RolledBack` contract assertion + exception-path discard regression; mutation proof (discard-on-failure mutant rejected, 1/163) |
+| *(this commit)* | Report: finding-1 resolution detail, full-sweep reproduction procedure; correspondence review material |
 
 **Follow-ups:** query-path conformance drive (query bypass of the owned
 transaction — workload mode + bindings); implementation-level mutations
