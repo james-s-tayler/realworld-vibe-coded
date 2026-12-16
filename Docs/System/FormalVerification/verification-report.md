@@ -3000,6 +3000,45 @@ fault too (deterministic: the restore is the mechanism under test).
 
 ### 21.8 Final report
 
+#### Findings table (prompt §15)
+
+| Finding | Intended property | Original counterexample | Pre-fix evidence | Correction | Post-fix evidence | Permanent enforcement | Final status |
+|---|---|---|---|---|---|---|---|
+| Destructive reset ownership (P1) | DROP DATABASE reaches only the tests' OWN server + databases | authorized name on an unrelated LOOPBACK server (localhost:1433 holding `Conduit`) passes the round-5 boundary | FunctionalTestDatabaseTests passed with the locality boundary | declared endpoint (FUNCTIONAL_TESTS_SQL_ENDPOINT) + candidate verification, fail-closed | five new controls: remote rejected, unrelated loopback rejected, missing/stale/mismatched rejected, legitimate reset works | the pair gate in ResetAsync + the controls (TestServer) | corrected-and-enforced (ledger reopened + re-resolved) |
+| Ambiguous commit misclassified (P2) | an issued-but-unconfirmed commit claims NO known outcome | confirmed cleanup stamped RolledBack over an issued commit (three provider outcomes indistinguishable) | the pre-round-6 catch branch; the commit-failure workload reached the same state by accident | the commit seam + commitIssued fact; no classification on the uncertain paths | ack-lost injection + anti-fabrication pin (unit); commit-ack-lost trace stage (conforms, effect survives) | UnitOfWorkTests pins + the workload's null-status verification (TestServer, TestTlaPlus) | corrected-and-enforced |
+| SQLite ChangeCheck insert failure (latent, found by P2's probe) | entity inserts succeed on every provider | the ack-lost probe's author insert failed (NOT NULL Authors.ChangeCheck) | the [Timestamp] convention made the property store-generated on SQLite | per-provider configuration (SQLite ValueGeneratedNever; SQL Server IsRowVersion) | the probe's insert succeeds; the full suite green | AppDbContext's model configuration | corrected-and-enforced |
+| Cancellation dominance / unattributed 499 (P3) | 499 only with evidence of request cancellation | tokenless OCE with a live request -> 499; internal failure + later disconnection -> 499 (dominance) | the round-5 classifier's ordered rules + the DevOnly tokenless scenario | causal rules; dominance removed; unattributed -> 503 + provenance detail | classifier truth-table inversion; DevOnly client-cancellation end-to-end (503 + unattributed + RolledBack/Unavailable) | CancellationProvenanceClassifier + the tests | corrected-and-enforced |
+| SqlException(-2) timeout asymmetry (P3) | command timeouts join the 503 family at BOTH classification points | SqlException(-2) classified CriticalError/500 in both points (not TimeoutException; EF detector excludes it) | the recorded observation in two-sources-of-500 | SqlException(-2) catch (EHB) + ternary branch (GEH) -> 503 | EHB + GEH tests (503) with the 1205 negative control (500); DevOnly sql-command-timeout end-to-end (503, Unavailable, RolledBack) | the two classification points + their tests | corrected-and-enforced |
+| Cleanup bound overclaim (P4) | the bound's guarantee states what the provider observes | "30s token guarantees cleanup completes" — the token is cooperative | the round-5 guarantee claim | NewCleanupCts doc narrowed: cooperative bound; provider observation points; residual availability risk recorded; no abandoned tasks | the narrowed doc + the provider-semantics evidence (SA1 Q4: Audit.NET persistence token-unbounded, FileLog no knob) | the source doc (the guarantee's home) | unsupported guarantee narrowed |
+| AuditScope.CreateAsync failure untested (P4) | the creation failure path settles the transaction | no test exercised the path | the untested-path finding | the OnScopeCreated injection test: creation failure escapes, operation never runs, second attempt proves settlement | UnitOfWorkTests creation-failure test | the test (TestServer) | corrected-and-enforced |
+| Failure-while-recording containment untested (P4) | a secondary failure (incl. the record write) never replaces the original | no test combined handler + cleanup + save failures | the untested-path finding | the T6 test: handler failure + rollback failure + save failure -> original propagates, record verifiably missing | UnitOfWorkTests containment test | the test (TestServer) | corrected-and-enforced |
+| Result subclass construction unproven (P5) | failure-with-meaningful-value unrepresentable, subclasses included | "no subclasses exist" justified the round-5 claim — absence is not impossibility | the round-5 justification | the ProbeResult construction probe (every protected shape) | ResultContractTests probe test (all four shapes; no contradiction; conversion works through a subclass) | the probe test (TestServer) | corrected-and-enforced |
+| Failure-to-default conversion | the convention is documented, not a guarantee | the conversion silently erases failure information | the round-5 convention note | operator doc states the hazard + the call-site audit (no production consumer depends on it); conversion kept (removal = breaking without safety gain) | Result.cs operator doc + the audit finding | the doc + the pinned contract | hazardous convention documented (not a defect) |
+| Audit.NET configuration contamination (P6) | injected fault configuration does not persist | the round-5 mutation experiment's contamination | the shared global Configuration | AuditConfigurationScope fixture (Configuration.Reset — total restore) + mutation attribution | the non-persistence regression check (fault phase -> restore -> success phase records) | the fixture + the check (TestServer) | corrected-and-enforced |
+
+#### Defect classification (prompt §15)
+
+- **Production defects corrected:** the ambiguous-commit classification; the cancellation dominance/unattributed
+  mapping; the SqlException(-2) asymmetry; the SQLite ChangeCheck model defect; the destructive-reset ownership
+  boundary (test infrastructure acting on production-shaped configuration).
+- **Test infrastructure defects corrected:** the Audit.NET configuration contamination (fixture); the untested
+  creation-failure and save-failure containment paths (now tested).
+- **Unsupported guarantees narrowed:** the cleanup completion bound (cooperative cancellation, provider observation
+  points, residual availability risk recorded); the failure-to-default conversion (documented hazardous convention,
+  not a guarantee); the ack-lost evidence (framework reaction, not provider behaviour).
+- **Previously suspected defects disproved:** none new this round — the prompt's counterexamples against the round-5
+  conclusions were all confirmed (locality != identity; absence of subclasses != impossibility; the token is not a
+  completion guarantee).
+- **Remaining confirmed defects:** none in scope — the two-sources-of-500 provenance-unification facet remains an
+  open operator decision (recorded, no behaviour change forced).
+- **Remaining conditional hazards:** query read-only enforcement; domain-events-before-commit; retry safety +
+  per-attempt audit identity (retries dormant); cross-request concurrency; distributed exactly-once; guaranteed
+  audit delivery under arbitrary storage failure.
+- **Decisions requiring operator authorization:** the human correspondence acceptance (three reviews pending,
+  human origin — the strict gate's blocked state); the two-sources-of-500 provenance unification.
+
+#### Commits and counts
+
 Commits (branch `tla-plus-integration`):
 
 | Commit | Scope |
