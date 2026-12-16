@@ -79,12 +79,16 @@
      (observation: the acknowledgement arrives) — the environment may lose
      the acknowledgement between them.
    * HandlerCompleted (the operation declaration completes — every
-     outcome) vs the hidden result branch (HandlerSucceeds / HandlerFails /
+     outcome — with the ACTUAL returned Result status captured at that
+     boundary) vs the hidden result branch (HandlerSucceeds / HandlerFails /
      HandlerThrows* / HandlerDuplicateEffect1) vs the commit/rollback
      decision that consumes the result. The branch is not observed at a
-     single C# token (the completion point is shared between outcomes);
-     the recorded commit/rollback path discriminates it — CommitIssued's
-     guard requires IsSuccess, RollbackIssued's requires ~IsSuccess.
+     single C# statement, but it is no longer unconstrained: each branch
+     requires the observed outcome (observedOutcome, mapped from the
+     captured status) to equal its own, so a hidden branch cannot
+     substitute an outcome the observation contradicts. The recorded
+     commit/rollback path then confirms the permitted branch —
+     CommitIssued's guard requires IsSuccess, RollbackIssued's ~IsSuccess.
    * Attempt end vs the strategy's retry decision: RetryIsolation requires
      the next attempt to start from fresh transactional state.
 
@@ -200,16 +204,44 @@ VARIABLES
     effects2Commits,    \* how many attempts durably committed effect 2 (0..MaxAttempts)
     ownedTx,            \* the current attempt still owns a transaction
     auditDiscarded,     \* the current attempt's exception path discarded the audit scope
-    disposed            \* the current attempt's transaction was disposed
+    disposed,           \* the current attempt's transaction was disposed
+    observedOutcome     \* the handler result status OBSERVED at the operation
+                        \* declaration's completion boundary — the actual
+                        \* returned Result's status, mapped through OutcomeOf.
+                        \* "Unobserved" = the current attempt's handler has not
+                        \* completed (or the observation has not been recorded).
 
 vars == <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
          committedAttempts, rolledBackAttempts, cancelled, cancelDuringCleanup,
-         effects1Commits, effects2Commits, ownedTx, auditDiscarded, disposed>>
+         effects1Commits, effects2Commits, ownedTx, auditDiscarded, disposed,
+         observedOutcome>>
 
 TxStates == {"Idle", "Opening", "Open", "Handler", "Deciding", "Committing",
              "RollingBack", "Disposing", "AttemptDone"}
 Outcomes == {"None", "Committed", "RolledBack", "Ambiguous"}
 SettledOutcomes == {"None", "Committed", "RolledBack"}
+
+(* The observed handler-outcome vocabulary. The completion boundary captures
+   the ACTUAL returned Result's status (result.Status.ToString()); OutcomeOf
+   maps it to the handler-outcome abstraction used by the result branches.
+   The mapping is implementation-faithful: Result.IsSuccess holds for Ok,
+   Created and NoContent (Server.SharedKernel/Result/Result.cs), so those
+   map to "Success"; ExceptionHandlingBehavior's conversion targets map to
+   their outcome names; every other status is a plain unsuccessful Result
+   ("Failure"). "Unobserved" means the observation has not happened yet. *)
+ObservedStatuses == {"Ok", "Created", "NoContent", "Error", "NotFound",
+                     "Invalid", "Unauthorized", "Forbidden", "Conflict",
+                     "CriticalError", "Unavailable"}
+ObservedOutcomes == {"Unobserved", "Success", "Failure", "Conflict",
+                     "Unavailable", "Critical"}
+OutcomeOf(status) ==
+    CASE status = "Ok" -> "Success"
+    [] status = "Created" -> "Success"
+    [] status = "NoContent" -> "Success"
+    [] status = "Conflict" -> "Conflict"
+    [] status = "Unavailable" -> "Unavailable"
+    [] status = "CriticalError" -> "Critical"
+    [] OTHER -> "Failure"
 AttemptNums == 1..3
 
 (* The framework's success rule (Result.IsSuccess) and the Results set
@@ -236,6 +268,7 @@ Init ==
        re-pinned FALSE by BeginAttempt1 (the only Idle exit) before any
        invariant's antecedent can observe it. Verified safe either way. *)
     /\ disposed = TRUE
+    /\ observedOutcome = "Unobserved"
 
 (* -----------------------------------------------------------------------
    Request entry + the strategy's retry. TransactionBehavior: commands only
@@ -251,6 +284,7 @@ BeginAttempt1 ==
     /\ txState' = "Opening"
     /\ handlerResult' = "Pending"
     /\ dbOutcome' = "None"
+    /\ observedOutcome' = "Unobserved"
     /\ ownedTx' = FALSE
     /\ auditDiscarded' = FALSE
     /\ disposed' = FALSE
@@ -269,6 +303,7 @@ RetryAttempt(n) ==
     /\ txState' = "Opening"
     /\ handlerResult' = IF RetryCarriesState THEN handlerResult ELSE "Pending"
     /\ dbOutcome' = IF RetryCarriesState THEN dbOutcome ELSE "None"
+    /\ observedOutcome' = "Unobserved"   \* the new attempt's handler has not run
     /\ ownedTx' = FALSE
     /\ auditDiscarded' = FALSE
     /\ disposed' = FALSE
@@ -290,7 +325,8 @@ TransactionCreated ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   auditDiscarded, disposed>>
+                   auditDiscarded, disposed,
+                   observedOutcome>>
 
 TransactionCreationFails ==
     /\ txState = "Opening"
@@ -300,7 +336,8 @@ TransactionCreationFails ==
     /\ disposed' = TRUE                \* nothing was opened; cleanup trivially complete
     /\ UNCHANGED <<attemptNo, handlerResult, committedOutcome, committedAttempts,
                    cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded>>
+                   ownedTx, auditDiscarded,
+                   observedOutcome>>
 
 (* @link {"bind":[{"id":"ConduitTransaction::HandlerRunning","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerRunning","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 HandlerRunning ==
@@ -310,22 +347,45 @@ HandlerRunning ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome, committedAttempts,
                    rolledBackAttempts, cancelled, cancelDuringCleanup,
                    effects1Commits, effects2Commits, ownedTx, auditDiscarded,
-                   disposed>>
+                   disposed,
+                   observedOutcome>>
 
-(* The handler's declaration completes — on EVERY outcome. The bound C#
-   token is the operation declaration's completion point, which fires
-   identically for a successful Result, an unsuccessful Result and an
-   exceptional one; it is evidence of completion, not of success. The
-   outcome branch below is deliberately NOT observed at this token: the
-   commit/rollback path that follows is what discriminates the result
-   (CommitIssued's guard requires IsSuccess; RollbackIssued's requires
-   ~IsSuccess). Declaring the branch success here would re-introduce the
-   unsoundness the split removes. *)
-(* @link {"bind":[{"id":"ConduitTransaction::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerCompleted","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The operation declaration's completion — shared by every outcome; the branch below is hidden and the commit/rollback path discriminates the result."}]} *)
+(* The handler's declaration completes — on EVERY outcome — and the capture
+   records the ACTUAL returned Result's status at that boundary (before the
+   commit/rollback decision). Completion alone is evidence of completion,
+   not of success; the captured status is what independently observes the
+   handler outcome. The hidden result branches below are constrained by the
+   observed outcome (observedOutcome), so the transaction decision can no
+   longer retroactively determine — or the hidden branch substitute — the
+   handler's result: an implementation that commits an unsuccessful Result
+   is rejected because the observed status contradicts the commit branch. *)
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerCompleted","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The operation declaration's completion — shared by every outcome; the actual returned Result status is observed independently by HandlerOutcomeObserved at the statement that follows."}]} *)
 HandlerCompleted ==
     /\ txState = "Handler"
     /\ txState' = "Deciding"
-    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
+    /\ UNCHANGED <<attemptNo, handlerResult, observedOutcome, dbOutcome,
+                   committedOutcome, committedAttempts, rolledBackAttempts,
+                   cancelled, cancelDuringCleanup, effects1Commits,
+                   effects2Commits, ownedTx, auditDiscarded, disposed>>
+
+(* The observed handler outcome: the statement that follows the operation
+   declaration records the ACTUAL returned Result's status in a local
+   (`string observedStatus = result.Status.ToString();`) BEFORE the
+   commit/rollback decision. The captured local is the handler outcome
+   observed independently of the transaction decision — the hidden result
+   branches below require the mapped observed outcome to equal their own,
+   so neither the decision nor a hidden branch can substitute an outcome
+   the observation contradicts. *)
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerOutcomeObserved","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"string observedStatus = result.Status.ToString();"}}],"capture":[{"binding":"ConduitTransaction::HandlerOutcomeObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["observedStatus"],"reason":"The actual returned Result status captured from the local at the completion boundary — before the commit/rollback decision; the observed outcome constrains the hidden result branch."}]} *)
+HandlerOutcomeObserved(status) ==
+    /\ txState = "Deciding"
+    /\ observedOutcome = "Unobserved"   \* once per attempt: the bound C#
+                                         \* statement executes exactly once;
+                                         \* without this guard the observation
+                                         \* could re-fire and overwrite the
+                                         \* outcome, stalling "Deciding"
+    /\ observedOutcome' = OutcomeOf(status)
+    /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
                    ownedTx, auditDiscarded, disposed>>
@@ -333,9 +393,13 @@ HandlerCompleted ==
 (* -----------------------------------------------------------------------
    The result branch — HIDDEN from the trace (scope.json declares these
    hidden): the branch token is shared between outcomes, so no single
-   C# observation discriminates it; the recorded commit/rollback path
-   does. Each branch fires from the completed state (result Pending) and
-   records the handler's Result.
+   C# statement discriminates it. Each branch now requires the OUTCOME
+   OBSERVED at the completion boundary (observedOutcome, captured from
+   the actual returned Result status) to equal its own outcome — a hidden
+   branch can no longer substitute an outcome the observation contradicts,
+   and the recorded commit/rollback path merely confirms what the observed
+   outcome already permits. Each branch fires from the completed state
+   (result Pending) and records the handler's Result.
    ----------------------------------------------------------------------- *)
 
 (* The handler succeeds and writes both effects (pending until commit).
@@ -345,12 +409,14 @@ HandlerCompleted ==
 HandlerSucceeds ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Success"
     /\ (~UniqueConstraintOnEffect1 \/ effects1Commits = 0)
     /\ handlerResult' = "Success"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* A previous attempt committed effect 1 and the database carries the
    guarantee: this attempt's write violates it — a duplicate-key
@@ -358,24 +424,28 @@ HandlerSucceeds ==
 HandlerDuplicateEffect1 ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Conflict"
     /\ UniqueConstraintOnEffect1
     /\ effects1Commits >= 1
     /\ handlerResult' = "Conflict"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The handler returns an unsuccessful Result (the framework's normal
    failure path — no exception, no retry): rollback follows. *)
 HandlerFails ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Failure"
     /\ handlerResult' = "Failure"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* ExceptionHandlingBehavior's classification of a handler exception —
    all three mapped outcomes are UNSUCCESSFUL Results, so the strategy
@@ -385,31 +455,37 @@ HandlerFails ==
 HandlerThrowsConflict ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Conflict"
     /\ handlerResult' = "Conflict"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 HandlerThrowsUnavailable ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Unavailable"
     /\ handlerResult' = "Unavailable"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* Everything else — including OperationCanceledException and transient
    database exceptions — becomes CriticalError. *)
 HandlerThrowsCritical ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
+    /\ observedOutcome = "Critical"
     /\ handlerResult' = "Critical"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* -----------------------------------------------------------------------
    The commit path: decision (CommitIssued) vs observation
@@ -423,7 +499,8 @@ CommitIssued ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The database durably committed; the acknowledgement arrives. The
    attempt's outcome is recorded committed; the audit scope carries
@@ -438,7 +515,8 @@ CommitConfirmed ==
     /\ effects2Commits' = effects2Commits + 1
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, cancelled, cancelDuringCleanup,
-                   rolledBackAttempts, ownedTx, auditDiscarded, disposed>>
+                   rolledBackAttempts, ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The mutant's premature success: the command settles as committed while
    the acknowledgement is still outstanding. *)
@@ -449,7 +527,8 @@ PrematureSuccessSettle ==
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The environment's ambiguous commit: the database durably committed but
    the acknowledgement was lost (CommitAsync threw or timed out). The
@@ -469,7 +548,8 @@ CommitAckLost ==
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
                    rolledBackAttempts, cancelled, cancelDuringCleanup,
-                   ownedTx, disposed>>
+                   ownedTx, disposed,
+                   observedOutcome>>
 
 (* The commit failed before the database committed (a pre-commit failure,
    not an ambiguity): the catch's rollback succeeds; the attempt is
@@ -484,7 +564,8 @@ CommitFailsBeforeCommit ==
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, disposed>>
+                   ownedTx, disposed,
+                   observedOutcome>>
 
 (* -----------------------------------------------------------------------
    The rollback path (the failure-Result decision; the audit scope carries
@@ -497,7 +578,8 @@ RollbackIssued ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The failure-result branch's rollback completed and the outcome was
    recorded. Bound to the branch's completion log: it executes ONLY after
@@ -516,7 +598,8 @@ RollbackConfirmed ==
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* Rollback failure (the exception path's rollback throws — e.g. the
    token was already cancelled, or the transaction completed): the
@@ -530,7 +613,8 @@ RollbackFails ==
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
                    rolledBackAttempts, cancelled, cancelDuringCleanup,
-                   effects1Commits, effects2Commits, ownedTx, disposed>>
+                   effects1Commits, effects2Commits, ownedTx, disposed,
+                   observedOutcome>>
 
 (* Cancellation fires while the rollback is in flight. The implementation
    reuses the (now cancelled) token for the remaining rollback. The knob
@@ -548,10 +632,12 @@ CancelDuringCleanupAction ==
             /\ committedOutcome' = "None"
             /\ ownedTx' = FALSE
             /\ disposed' = TRUE
-       ELSE UNCHANGED <<txState, dbOutcome, committedOutcome, ownedTx, disposed>>
+       ELSE UNCHANGED <<txState, dbOutcome, committedOutcome, ownedTx,
+                       disposed>>
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
                    rolledBackAttempts, effects1Commits,
-                   effects2Commits, auditDiscarded>>
+                   effects2Commits, auditDiscarded,
+                   observedOutcome>>
 
 CancelRequest ==
     /\ ~cancelled
@@ -559,7 +645,8 @@ CancelRequest ==
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome,
                    committedOutcome, committedAttempts, rolledBackAttempts,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* -----------------------------------------------------------------------
    Disposal + attempt settlement. The await-using disposals run at lambda
@@ -575,7 +662,8 @@ DisposeTransaction ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   auditDiscarded>>
+                   auditDiscarded,
+                   observedOutcome>>
 
 DisposeFails ==
     /\ DisposalCanFail
@@ -586,7 +674,8 @@ DisposeFails ==
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   auditDiscarded>>
+                   auditDiscarded,
+                   observedOutcome>>
 
 (* The command settles when the attempt ends and the strategy stops
    retrying: a settled outcome, or the retry bound reached (or retries
@@ -604,7 +693,8 @@ SettleCommand ==
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 (* The retry DECISION moment — a labelled stutter duplicating
    RetryAttempt's guard (no state change). It exists so the fairness set
@@ -619,7 +709,8 @@ StrategyRetries ==
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed>>
+                   ownedTx, auditDiscarded, disposed,
+                   observedOutcome>>
 
 Next ==
     BeginAttempt1
@@ -627,6 +718,7 @@ Next ==
     \/ TransactionCreated \/ TransactionCreationFails
     \/ HandlerRunning
     \/ HandlerCompleted
+    \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
@@ -646,6 +738,7 @@ StrategyProgress ==
     \/ TransactionCreated \/ TransactionCreationFails
     \/ HandlerRunning
     \/ HandlerCompleted
+    \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
@@ -680,6 +773,7 @@ TypeOK ==
     /\ ownedTx \in BOOLEAN
     /\ auditDiscarded \in BOOLEAN
     /\ disposed \in BOOLEAN
+    /\ observedOutcome \in ObservedOutcomes
 
 (* A committed attempt was authorized by a successful handler result. *)
 NoCommitOnFailure ==

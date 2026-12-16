@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "D92E0835FF36EEFF9DCBED7E81D413449A2F5A388CDD2474DA03861569A2EFF7",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round-2 re-record: the shared UnitOfWork completion boundary gained the observedStatus local and scope.json changed (transaction target required_bindings/hidden reasons). Audit model and bindings unchanged; claim, assumptions and inputs unchanged from the round-1 adversarial review.",
+  "recorded_at": "2026-12-16T04:53:33.4769816+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "TransactionTrace.cs": "3e14bfce6f6e2381cc0e88aa22976a24ee7fdf6f1ec987e6539ba2b547e62cc7",
+    "TransactionAudit.tla": "520528489a26b02bed2930879f4f08f5917e1aa19ba2e32e60a2cdf7ab056da2",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "e5236c17ffb5f131fd2b8c8fd16bdaec6f87c68d3fc78b046ff2a35c09dbcd94",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "c19e811b96c4d259078872ee94f35212f5e0c6cf6dae18bdee6e81f6d5471c18"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

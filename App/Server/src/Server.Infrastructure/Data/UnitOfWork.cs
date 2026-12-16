@@ -67,6 +67,12 @@ public class UnitOfWork : IUnitOfWork
         // Execute the operation
         var result = await operation(cancellationToken);
 
+        // The actual returned result status, recorded at the completion
+        // boundary BEFORE the commit/rollback decision so the handler outcome
+        // is observed independently of the transaction decision (formal
+        // correspondence: ConduitTransaction::HandlerOutcomeObserved).
+        string observedStatus = result.Status.ToString();
+
         // Check if the result is successful
         if (result.IsSuccess)
         {

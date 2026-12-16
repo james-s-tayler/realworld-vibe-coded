@@ -12,27 +12,27 @@
       "hidden_actions": [
         {
           "endpoint": "HandlerSucceeds",
-          "reason": "The result branch is shared between outcomes at the bound C# token (the operation declaration's completion point fires identically for every outcome), so no single observation discriminates it. The branch is soundly inferred: the recorded commit/rollback path that follows it does — CommitIssued's guard requires IsSuccess(handlerResult), RollbackIssued's requires ~IsSuccess."
+          "reason": "The result branch is shared between outcomes at the bound C# statement (the operation declaration's completion point fires identically for every outcome), so no single statement discriminates it. The branch is constrained by the OUTCOME OBSERVED at the completion boundary: HandlerCompleted captures the actual returned Result status, and the branch requires the mapped observed outcome to equal its own — a hidden branch cannot substitute an outcome the observation contradicts. The recorded commit/rollback path then confirms the permitted branch (CommitIssued's guard requires IsSuccess, RollbackIssued's ~IsSuccess)."
         },
         {
           "endpoint": "HandlerFails",
-          "reason": "Result branch — hidden for the same reason as HandlerSucceeds; the rollback path discriminates it (RollbackConfirmed is observed after it)."
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds; constrained by the observed outcome (the rollback path confirms it — RollbackConfirmed is observed after it)."
         },
         {
           "endpoint": "HandlerDuplicateEffect1",
-          "reason": "Result branch — hidden for the same reason as HandlerSucceeds (uniqueness-conflict outcome; no trace currently drives it)."
+          "reason": "Result branch — hidden for the same reason as HandlerSucceeds (uniqueness-conflict outcome; constrained by the observed outcome; no trace currently drives it)."
         },
         {
           "endpoint": "HandlerThrowsConflict",
-          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds; constrained by the observed outcome."
         },
         {
           "endpoint": "HandlerThrowsUnavailable",
-          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds; constrained by the observed outcome."
         },
         {
           "endpoint": "HandlerThrowsCritical",
-          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds."
+          "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds; constrained by the observed outcome."
         },
         {
           "endpoint": "RollbackIssued",
@@ -44,6 +44,7 @@
         "ConduitTransaction::TransactionCreated",
         "ConduitTransaction::HandlerRunning",
         "ConduitTransaction::HandlerCompleted",
+        "ConduitTransaction::HandlerOutcomeObserved",
         "ConduitTransaction::CommitIssued",
         "ConduitTransaction::CommitConfirmed",
         "ConduitTransaction::CommitFailsBeforeCommit",
@@ -63,7 +64,7 @@
         },
         {
           "endpoint": "HandlerDone",
-          "reason": "Handler completion coincides with the result-recording moment (the operation declaration's complete point, bound as HandlerCompleted); no separate capturable statement \u2014 hidden."
+          "reason": "Handler completion coincides with the result-recording moment (the operation declaration's complete point, bound as HandlerCompleted); no separate capturable statement — hidden."
         },
         {
           "endpoint": "HandlerSucceeds",
@@ -87,11 +88,11 @@
         },
         {
           "endpoint": "ExitExceptionHandling",
-          "reason": "The result's exit through ExceptionHandlingBehavior is the return-await-next statement's completion; return statements support the invoke point only (bound as InvokeHandler) \u2014 hidden."
+          "reason": "The result's exit through ExceptionHandlingBehavior is the return-await-next statement's completion; return statements support the invoke point only (bound as InvokeHandler) — hidden."
         },
         {
           "endpoint": "ExitTracing",
-          "reason": "TracingBehavior's null-activity path exits via return-await-next (invoke-only); the tracing exit has no completion point \u2014 hidden. The trace ends at ExitLogging."
+          "reason": "TracingBehavior's null-activity path exits via return-await-next (invoke-only); the tracing exit has no completion point — hidden. The trace ends at ExitLogging."
         }
       ],
       "required_bindings": [
