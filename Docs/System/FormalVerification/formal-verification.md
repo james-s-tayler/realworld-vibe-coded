@@ -139,16 +139,21 @@ Plus `transaction-realistic`: today's configured reality (single attempt,
 retries disabled) — the safety properties hold in both worlds; only the
 retry machinery differs.
 
-Plus the **trace conformance** trio: `transaction-trace` (one real command
-execution through the real MediatR pipeline — `TransactionBehavior.cs` +
-`UnitOfWork.cs` instrumented at seven bindings, driven by
+Plus the **trace conformance** quartet: `transaction-trace` (one real
+command execution through the real MediatR pipeline — `TransactionBehavior.cs`
++ `UnitOfWork.cs` instrumented at eight bindings, driven by
 `TransactionTrace.cs` — validated against the model),
+`transaction-trace-result-failure` (the handler returns an unsuccessful
+Result after mutating and saving: the rollback branch runs, the branch's
+post-rollback log is observed as `RollbackConfirmed`, the failure Result
+survives the round trip — a valid failure execution, conforms),
 `transaction-trace-corrupt` (the unit of work driven directly, bypassing
 the pipeline entry: no witness in the model, rejected `TL511`), and
 `transaction-trace-commit-failure` (the handler closes the transaction's
 connection, the commit throws, the fault capture fires and the exception
-escapes the pipeline — a valid failure execution, conforms). Details in the
-verification report §5.
+escapes the pipeline — a valid failure execution, conforms; the fault is
+classified as an unknown database outcome, not a confirmed rollback).
+Details in the verification report §5.
 
 ### `pipeline` — the MediatR composition (`RequestPipeline.tla`)
 
@@ -173,10 +178,11 @@ premature response, routing.
 Plus the **trace conformance** stage `pipeline-trace`: the same real
 pipeline run that drives the transaction trace emits the phase lifecycle
 (eight bindings over the behavior sources — entry/exit anchored at each
-behavior's first/last observable statement) — the recorded execution
-`SendCommandRequest → EnterLogging → EnterTransaction → InvokeHandler →
-HandlerSucceeds → DecideTransaction → ExitFromTransaction → ExitLogging`
-conforms to the model.
+behavior's first/last observable statement; the handler completion is
+bound outcome-agnostic as `HandlerCompleted`, the result branches hidden) —
+the recorded execution `SendCommandRequest → EnterLogging → EnterTransaction
+→ InvokeHandler → HandlerCompleted → DecideTransaction → ExitFromTransaction
+→ ExitLogging` conforms to the model.
 
 ### `audit` — durable effects vs audit records (`TransactionAudit.tla`)
 
@@ -194,11 +200,14 @@ requires, and the controls prove each invariant catches the gap.
 Plus the **trace conformance** stage `audit-trace`: the workload's handler
 performs one repository mutation and auto-saves inside the open transaction
 (PV014-faithful), so the audit lifecycle is exercised for real — the
-recorded execution `BeginAttempt1 → FlushEntityEvents → HandlerSucceeds →
-StartCommit → CommitConfirmed → WriteOutcomeRecord` conforms to the model
-(the outcome record's disposal-time persistence is approximated by the last
-pre-disposal observable — the `await using` scope disposal is not a
-completion point; recorded capability limit).
+recorded execution `BeginAttempt1 → FlushEntityEvents → HandlerCompleted →
+StartCommit → CommitConfirmed → WriteOutcomeRecord` conforms to the model.
+`WriteOutcomeRecord` is bound to the workload's post-execution verification
+of the ACTUAL persisted record (the file provider's JSON, read back after
+the scope disposal — not the pre-disposal stamp the previous binding used):
+the stage fails unless the persisted `DatabaseTransactionEvent` carries the
+mode's expected `TransactionStatus`. Audit.NET's serializer flattens custom
+fields to the event root (probe-verified); the verifier reads that shape.
 
 ## Obligations and reviews
 
@@ -301,21 +310,24 @@ machinery, and anything the §9 assumptions list excludes.
 Measured on this host: the model-checking suite end to end **~25 s**
 (warm result store) / **~45 s** cold (fresh evidence root); the full gate
 including the trace stages and the server build the bound sources compile
-against (`DependsOn(BuildServer)`) **~62 s** with a warm server build
-(a cold machine adds the server build itself). That lands inside the
-reference project's 300 s pre-commit budget — over-budget runs warn, they
-never silently skip. The
-reference project's operator decision for its own suite (full suite in
-pre-commit, 300 s budget, warn-only) is the house pattern: the pre-commit
-hook (`.husky/pre-commit`) runs `TestTlaPlus` on staged `formal/` and
+against (`DependsOn(BuildServer)`) **~110 s** with a warm server build (the
+trace stages grew with the result-failure/commit-failure modes and the
+audit-record verification; a cold machine adds the server build itself).
+That lands inside the reference project's 300 s pre-commit budget —
+over-budget runs warn, they never silently skip. The reference project's
+operator decision for its own suite (full suite in pre-commit, 300 s
+budget, warn-only) is the house pattern: the pre-commit hook
+(`.husky/pre-commit`) runs `TestTlaPlus` on staged `formal/` and
 verification-engine changes; a missing container toolchain fails the commit
-(fail-closed, never a silent skip). CI mirrors the local target exactly
-(`.github/workflows/ci.yml`, job `formal-verification`): it checks out the
-sibling `tlalink-container` repo, builds the pinned image once, builds the
-server (trace stages compile against the built assemblies) and invokes
-`./build.sh TestTlaPlus`, uploading the evidence as an artifact. Prerequisite
-(same as the reference project's): `tlalink-container` pushed under the same
-GitHub owner.
+(fail-closed, never a silent skip).
+
+**Local-only acceptance.** The CI job that mirrored this target was removed
+with the local-only decision: the pinned `tlalink-container` image is a
+local/pre-commit concern, and CI keeps the test matrix (TestServer,
+TestClient, E2E, Postman) without the formal-surface prerequisite. The
+prerequisite that remains is local: the sibling `tlalink-container` repo
+with its pinned image (`tlalink-container:local`, engine podman on this
+host).
 
 ## Running it
 

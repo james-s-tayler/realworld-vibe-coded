@@ -24,7 +24,7 @@ What was introduced, and how it integrates:
   acceptance policy (`verification/requirements.json`) and review directory
   (`verification/reviews/`).
 - **`Task/Runner/Nuke/Build.TlaPlus.cs` + `TlaPlusVerification.cs`** — the
-  canonical `TestTlaPlus` aggregate (house style: everything CI runs is a
+  canonical `TestTlaPlus` aggregate (house style: everything verified is a
   `Test*` NUKE target): per scenario it sequences preflight (`doctor`), the
   verification `run` and the acceptance policy (`accept`) by driving the
   tlalink-container runner from C#; `TestTlaPlusAcceptance` is the strict
@@ -32,9 +32,11 @@ What was introduced, and how it integrates:
 - **`.husky/pre-commit`** — `TestTlaPlus` runs on staged formal-surface
   changes; fail-closed (missing toolchain fails the commit). Measured suite:
   ~25 s warm / ~45 s cold.
-- **`.github/workflows/ci.yml`** — `formal` path filter + the
-  `formal-verification` job: sibling `tlalink-container` checkout, pinned
-  image build, `./build.sh TestTlaPlus`, evidence artifact.
+- **`.github/workflows/ci.yml`** — the test matrix only (TestServer,
+  TestClient, E2E, Postman). The `formal-verification` job and the formal
+  path filter were removed with the local-only acceptance decision: the
+  tlalink container toolchain is a local/pre-commit concern, not a CI
+  runner prerequisite.
 - **Docs + agent rules** — `Docs/System/FormalVerification/` (this report +
   the harness document), `.claude/rules/formal-verification.md`, CLAUDE.md
   index entries.
@@ -63,10 +65,11 @@ What was introduced, and how it integrates:
 - **WarpSpec 0.3.2** (`~/.local/bin/warpspec`, the same pin the reference
   project qualified): differential parity qualification on the CPU backend —
   see §8. The reference's full GPU/Berth/result-store integration is a
-  bonus-round infrastructure of its own; Conduit's suite (max 370 states,
-  ~45 s) leaves no room for acceleration to pay off, so the canonical path
-  stays TLC-on-CPU and the parity evidence records compatibility. Porting
-  the qualification harness is a follow-up (§11).
+  bonus-round infrastructure of its own; Conduit's suite (max 439 states,
+  ~110 s including the trace stages) leaves no room for acceleration to pay
+  off, so the canonical path stays TLC-on-CPU and the parity evidence
+  records compatibility. Porting the qualification harness is a follow-up
+  (§11).
 
 ## 3. Formal specifications
 
@@ -97,7 +100,7 @@ mechanism** (verified outside TLA+), **assumed** (audited but not proven),
 | `TypeOK` | state shape (bounded domains, pinned booleans) | model-checked |
 | `NoCommitOnFailure` | a commit is issued only on a successful Result | model-checked + control |
 | `SuccessRequiresCommit` | no success response before the commit outcome | model-checked + control |
-| `SingleTerminalOutcome` | exactly one terminal outcome per attempt | model-checked |
+| `SingleTerminalOutcome` | exactly one terminal outcome per attempt | model-checked (structural — no decoupling knob exists) |
 | `TransactionCleanup` | the transaction is disposed on every path | model-checked + control |
 | `CancellationSafety` | cancellation cannot corrupt the outcome record | model-checked + control |
 | `RetryIsolation` | a retry starts from clean state | model-checked + control |
@@ -119,10 +122,10 @@ in both worlds); `transaction-no-progress` witness control.
 | `QueryDoesNotOpenOwnedTransaction` | queries bypass the owned transaction | model-checked + control |
 | `QueryDoesNotWrite` | queries write nothing | model-checked + control — **assumption audit**: the framework gives queries no read-only guarantee |
 | `ExceptionMappingCorrectness` | handler exceptions map to the right Result class | model-checked + control |
-| `HandlerExceptionsConverted` | handler exceptions never escape as infra exceptions | model-checked |
+| `HandlerExceptionsConverted` | handler exceptions never escape as infra exceptions | model-checked (structural — no decoupling knob exists) |
 | `InfraExceptionsEscape` | infrastructure exceptions bypass the conversion | model-checked + control (routing) |
 | `ResultPropagation` | the handler's Result reaches the response unchanged | model-checked + control (drift) |
-| `ResponseConsistency` | response class matches the Result | model-checked |
+| `ResponseConsistency` | response class matches the Result | model-checked (structural — no decoupling knob exists) |
 | `NoPrematureSuccessResponse` | no success response before settle | model-checked + control |
 
 Plus `SettlesPipeline` and 4 witnesses. Result→HTTP status mapping is
@@ -161,40 +164,60 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   container's shared-runtime AspNetCore assemblies — framework-provided
   packages are absent from `bin/`), with `formal/ImplicitUsings.cs`
   restating the build's global usings (TlaLink compiles without MSBuild).
-- **Bindings (seven, tool-emitted symbol ids):** `BeginAttempt1` ← the
+- **Bindings (eight, tool-emitted symbol ids):** `BeginAttempt1` ← the
   command-path entry log in `TransactionBehavior.Handle` (invoke);
   `TransactionCreated` ← the `Transaction started` log in
   `UnitOfWork.ExecuteInTransactionAsync` (invoke — after transaction and
   audit-scope creation); `HandlerRunning` ← the operation invocation
-  (invoke); `HandlerSucceeds` ← the operation declaration (complete — the
-  result-recording moment); `CommitIssued` / `CommitConfirmed` /
-  `CommitFailsBeforeCommit` ← the `transaction.CommitAsync` statement
-  (invoke / commit / fault — the fault capture is what discriminates the
-  failure execution). Three placements deviate from the ideal token because
-  of documented TlaLink capability limits (lambda-carrying statements are
-  not capture sites; `await using` declarations are not completion points;
-  `if` statements are not capturable) — each deviation lands on the
-  semantically equivalent moment, and the limits are recorded here rather
-  than worked around.
+  (invoke); `HandlerCompleted` ← the operation declaration (complete —
+  outcome-agnostic: it fires identically on success and failure runs);
+  `CommitIssued` / `CommitConfirmed` / `CommitFailsBeforeCommit` ← the
+  `transaction.CommitAsync` statement (invoke / commit / fault — the fault
+  capture is what discriminates the commit-failure execution);
+  `RollbackConfirmed` ← the failure branch's post-rollback log
+  (`Transaction rolled back due to operation failure.` — the branch's
+  distinct observable, unique in the bound sources). The result branches
+  (`HandlerSucceeds`/`HandlerFails`/`HandlerDuplicateEffect1`/
+  `HandlerThrows*`) are **hidden actions**: the bound token is shared
+  between outcomes, so no single C# observation discriminates the result at
+  the completion point — the recorded commit/rollback path does
+  (`scope.json`'s `hidden_actions` carry the reasons; the model's branch
+  guards require the recorded result). Three placements deviate from the
+  ideal token because of documented TlaLink capability limits (lambda-
+  carrying statements are not capture sites; `await using` declarations are
+  not completion points; `if` statements are not capturable) — each
+  deviation lands on the semantically equivalent moment, and the limits are
+  recorded here rather than worked around.
 - **Workload (`formal/TransactionTrace.cs`):** real MediatR DI registration
   (handlers from the workload assembly, the four behaviors closed-generic
   in `MediatrConfigs` order), real `UnitOfWork` + `AppDbContext` on
   in-memory SQLite (the `UnitOfWorkTests` recipe), Audit.NET file provider
-  with `InsertOnEnd`. `healthy` mode sends `TestCommand` through `IMediator`
-  — the full pipeline runs; `corrupt` mode drives `IUnitOfWork` directly,
-  bypassing `TransactionBehavior`; `commit-failure` mode closes the
+  with `InsertOnEnd`. Four modes: `healthy` sends `TestCommand` through
+  `IMediator` — the full pipeline runs; `corrupt` drives `IUnitOfWork`
+  directly, bypassing `TransactionBehavior`; `commit-failure` closes the
   transaction's connection in the handler so the commit throws and the
-  failure captures fire.
+  failure captures fire; `result-failure` makes the handler return an
+  unsuccessful Result after mutating and saving, so the rollback branch
+  runs. Every mode additionally verifies the persisted audit record after
+  execution (see the audit paragraph below) — the workload fails if the
+  file provider's output does not match the mode's expected outcome.
 - **Outcomes:** `transaction-trace` — six events recorded in causal order
-  (BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerSucceeds →
-  CommitIssued → CommitConfirmed), TLC validated the execution against the
-  model (15 states generated / 7 distinct; witness found): **conforms**.
-  `transaction-trace-corrupt` — five events (no BeginAttempt1); from Init
-  (`txState = "Idle"`) no emitted event can match (the only exit from Idle
-  is the unemitted BeginAttempt1): **rejected, TL511**, pinned text *"The
-  complete recorded execution has no witness in the selected model and
-  hidden-step assumptions."* — the task plan's "remove a required
-  implementation observation" mutation, detected at the conformance layer.
+  (BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerCompleted
+  → CommitIssued → CommitConfirmed; the hidden result branch fires between
+  HandlerCompleted and CommitIssued), TLC validated the execution against
+  the model: **conforms**. `transaction-trace-result-failure` — five events
+  (BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerCompleted
+  → RollbackConfirmed): the unsuccessful command's rollback is observed at
+  the branch's post-rollback log, the failure Result survives the round
+  trip, and the handler's flushed mutation is discarded — the rollback
+  conformance the previous report could only carry by controls
+  (execution-strategy items 7-8). `transaction-trace-corrupt` — five
+  events (no BeginAttempt1); from Init (`txState = "Idle"`) no emitted
+  event can match (the only exit from Idle is the unemitted BeginAttempt1):
+  **rejected, TL511**, pinned text *"The complete recorded execution has no
+  witness in the selected model and hidden-step assumptions."* — the task
+  plan's "remove a required implementation observation" mutation, detected
+  at the conformance layer.
 - The generated capture build: 0 errors; the CS0436 type-conflict warnings
   (instrumented sources vs. the same types in the referenced server
   assemblies) are inherent to instrumenting types that live in a referenced
@@ -208,29 +231,38 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   → fault) instead of the complete capture. The unit of work's catch branch
   rethrows and the exception escapes the pipeline (the InfraExceptionsEscape
   routing); the workload expects the escape. Recorded trace:
-  BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerSucceeds →
+  BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerCompleted →
   CommitIssued → CommitFailsBeforeCommit (fault) — a valid model execution,
-  **conforms**. Success and failure paths are both exercised at the
-  conformance layer (plus the corrupt control for removed observations).
-- **A fourth capability limit, recorded not worked around:** the
-  Result-failure record (handler returns an unsuccessful Result → rollback
-  branch) has no bindable capture site. The record moment is the
-  `if (result.IsSuccess)` check — an IfStatement, not capturable — and the
-  only pre-decision token (the operation declaration's complete point) is
-  shared between outcomes, so it fires identically on success and failure
-  runs. Branch-discriminating record capture would need statement-level
-  branch selection, which TlaLink's capture grammar does not offer; the
-  failure worlds are therefore carried by the model controls (rollback
-  invariants) and the commit-failure trace above, which the fault point
-  discriminates honestly.
+  **conforms**. The fault is classified honestly: the model's
+  `CommitFailsBeforeCommit` asserts the database outcome is still unknown at
+  the fault (no confirmed commit, no confirmed rollback) — the generic
+  commit-fault observation implies no stronger knowledge than the
+  application possesses (§3.4 of the task plan). Success, Result-failure and
+  commit-failure paths are all exercised at the conformance layer, plus the
+  corrupt control for removed observations.
+- **The fourth capability limit, now resolved — not recorded around:** the
+  previous report carried the Result-failure record as unbindable (the
+  record moment is the `if (result.IsSuccess)` check — an IfStatement, not
+  capturable — and the operation declaration's complete point fires
+  identically on both outcomes). The rework dissolves the limit instead:
+  the completion point is bound as the outcome-agnostic `HandlerCompleted`,
+  the result branches become declared hidden actions (the shared token
+  cannot discriminate them — the model's branch guards carry the
+  distinction), and the branch's own observable — the failure branch's
+  post-rollback log, unique in the bound sources — is bound as
+  `RollbackConfirmed`. The rollback is now observed, not inferred, and the
+  `result-failure` trace stage proves an unsuccessful command conforms
+  end-to-end.
 
 **Pipeline composition** (`RequestPipeline.tla`, target `ConduitPipeline`,
 eight bindings): the same real pipeline run emits the phase lifecycle —
 recorded trace `SendCommandRequest → EnterLogging → EnterTransaction →
-InvokeHandler → HandlerSucceeds → DecideTransaction → ExitFromTransaction →
+InvokeHandler → HandlerCompleted → DecideTransaction → ExitFromTransaction →
 ExitLogging` (behavior entry/exit anchored at each behavior's first/last
 observable statement, e.g. `EnterLogging` at `Stopwatch.StartNew()` in
-`LoggingBehavior.Handle`). Stage `pipeline-trace` (component-pipeline.json,
+`LoggingBehavior.Handle`; the handler completion is bound outcome-agnostic
+as `HandlerCompleted`, the result branches hidden — the same split as the
+transaction target). Stage `pipeline-trace` (component-pipeline.json,
 `depends_on` pipeline-model): **conforms**; the pipeline scenario is
 `accepted`.
 
@@ -238,14 +270,32 @@ observable statement, e.g. `EnterLogging` at `Stopwatch.StartNew()` in
 six bindings): the workload's handler performs one repository mutation and
 auto-saves inside the open transaction (PV014-faithful — the analyzer's
 command contract), so the audit lifecycle is exercised for real: recorded
-trace `BeginAttempt1 → FlushEntityEvents → HandlerSucceeds → StartCommit →
-CommitConfirmed → WriteOutcomeRecord`. Stage `audit-trace`
-(component-audit.json, `depends_on` audit-model): **conforms**; the audit
-scenario is `accepted`. The audit scope's disposal-time persistence is
-approximated by the last pre-disposal observable (`WriteOutcomeRecord` at
-the commit confirmation) — the scope disposal itself is a `await using`
-declaration, not a completion point (the recorded capability limit); the
-approximation is recorded in the spec's binding comment.
+trace `BeginAttempt1 → FlushEntityEvents → HandlerCompleted → StartCommit →
+CommitConfirmed → WriteOutcomeRecord` (the hidden result branch fires
+between HandlerCompleted and StartCommit; the recorded commit path
+discriminates it). Stage `audit-trace` (component-audit.json,
+`depends_on` audit-model): **conforms**; the audit scenario is `accepted`.
+- **Audit persistence — observed, not stamped.** The previous report bound
+  `WriteOutcomeRecord` at the `scope.SetCustomField("TransactionStatus",
+  …)` stamp and recorded the disposal-time persistence as an approximation
+  (the `await using` disposal is not a completion point). The rework binds
+  the workload's **post-execution verification of the actual persisted
+  record**: after the pipeline returns (the AuditScope disposed — the
+  `InsertOnEnd` policy wrote the record then), the workload reads every
+  `audit_*.json` the file provider wrote, locates the `DatabaseTransactionEvent`
+  and asserts its `TransactionStatus` matches the mode: `Committed` for the
+  success paths, `RolledBack` for the failure-Result path, and — on the
+  commit-failure path — *present without a TransactionStatus*, because the
+  catch branch's cleanup fails before `Discard` could run (the rollback
+  throws on the closed connection; verified with Microsoft.Data.Sqlite
+  probes). A stamp without persistence no longer passes as a written
+  record; two honest findings came out of the verification: (a) Audit.NET's
+  file-provider serializer **flattens custom fields to the event root**
+  (no `CustomFields` wrapper — probe-verified on 31.3.1; the verifier reads
+  that shape with a wrapper fallback); (b) the exception path's discard is
+  defeated when the cleanup rollback itself fails — the record is written
+  unfielded, and the verifier now asserts exactly that instead of the
+  intended-but-unrealized discard.
 
 ## 6. Discovered defects
 
@@ -264,15 +314,24 @@ place — decisions with materially different semantics are left visible.
    promise (no event vs. a RolledBack event) — a semantic decision left for
    human review. (Evidence: App/Server/tests/Server.UnitTests/Infrastructure/
    UnitOfWorkTests.cs; the model guards the inverse via `NoFalseRollback`.)
-2. **Audit outcome record discarded on the exception path — confirmed
-   implementation defect against the audit contract.**
-   `UnitOfWork`'s catch path discards the `DatabaseTransactionEvent` while
-   entity-level `EntityFrameworkEvent`s persist (AuditScopes do not nest;
-   Audit.EntityFramework owns those scopes). A rolled-back or ambiguous
-   mutation can leave a trail of entity events with no outcome context.
-   Modelled both ways: the positive scenario requires the stronger audit
-   infrastructure; `audit-control-persistence`/`audit-control-soundness`
-   prove the invariants catch the current gap.
+2. **Audit outcome record on the exception path — confirmed implementation
+   defect against the audit contract, with a newly observed twist.**
+   `UnitOfWork`'s catch path intends to discard the
+   `DatabaseTransactionEvent` while entity-level `EntityFrameworkEvent`s
+   persist (AuditScopes do not nest; Audit.EntityFramework owns those
+   scopes). A rolled-back or ambiguous mutation can leave a trail of entity
+   events with no outcome context. Modelled both ways: the positive scenario
+   requires the stronger audit infrastructure;
+   `audit-control-persistence`/`audit-control-soundness` prove the invariants
+   catch the current gap. The twist the rework's persistence verification
+   surfaced: the discard is only as good as the cleanup rollback that
+   precedes it — when the rollback itself throws (the commit-failure
+   workload's closed connection), `Discard` is never reached and the record
+   is persisted *without* a TransactionStatus. The workload now asserts
+   exactly that actual behaviour (present, unfielded) rather than the
+   intended-but-unrealized discard. (The failure-Result path is healthy by
+   comparison: it records `RolledBack` with the result status and persists
+   it — observed by the `result-failure` trace stage.)
 3. **Retry promise vs configured reality — confirmed documentation defect +
    ambiguous contract.** `IUnitOfWork`/`UnitOfWork` doc comments promise
    automatic retries for transient failures; the EF execution strategy is
@@ -306,43 +365,52 @@ place — decisions with materially different semantics are left visible.
    rollback undoes rows but not published events. No entity in the modelled
    flows emits domain events today — recorded as an assumption.
 
-9. **Functional-test fixture: startup-migration conflict on a fresh
-   database — newly discovered defect (framework/environment), pre-existing
-   to this branch.** Evidence: `TestServer` runs Server.UnitTests 162/162
-   and Server.IntegrationTests 7/7 green, while Server.FunctionalTests
-   fails 156/156 at `ApiFixture` initialisation —
-   *"There is already an object named 'Tags' in the database"* thrown from
-   `AppDbContext.Database.MigrateAsync()` (`MiddlewareConfig.cs:113`) during
-   the app's startup migration. Reproduced with a fresh empty `Conduit`
-   database and with no database at all; the database stays at 0 tables
-   after the run; the failure window is ~150 ms. Mechanism (evidence-
-   backed hypothesis): two contexts (`AppDbContext`, `TenantStoreDbContext`)
-   share one assembly (`Server.Infrastructure`) with migrations split across
-   two namespaces; `TenantStoreDbContext` falls back to `DefaultConnection`
-   when `TenantStoreConnection` is unset
-   (`InfrastructureServiceExtensions.cs:27`) — both contexts' `MigrateAsync`
-   run against the same database at startup
-   (`MiddlewareConfig.cs:110-113`, tenant store first); and
-   `TenantStoreDbContextModelSnapshot` exists in two locations (root
-   `Migrations/` and `Data/TenantStoreMigrations/`), so snapshot/lineage
-   resolution is ambiguous. The official migration flow
-   (`Test/Migrations/run-apply-migrations.sh`) applies AppDbContext *first*
-   and the tenant store second — ordering is load-bearing, and the
-   startup order plus assembly-wide migration application produces the
-   `CREATE TABLE Tags` conflict. Pre-existing to this branch: the branch's
-   diff over `App/Server/` is zero lines (`git diff <base>..HEAD --
-   App/Server/`). Fix options (startup order, a dedicated tenant-store
-   database, snapshot de-duplication) are materially different semantics —
-   left visible for human review, per the task plan's handling rules.
-   Environment notes for running `TestServer` on this host: docker-socket
-   access via the rootless podman socket (`DOCKER_HOST=unix:///run/user/1000/podman/podman.sock`),
-   `~/.dotnet/tools` on PATH (liquid), and a .NET 9 runtime for the liquid
-   report tool (the host has 10 — report generation exits 150; the test
-   results themselves are in the trx logs).
+9. **Functional-test fixture: startup-migration conflict — confirmed
+   environment/infrastructure defect; resolved.** Evidence: `TestServer`
+   ran Server.UnitTests 162/162 and Server.IntegrationTests 7/7 green while
+   Server.FunctionalTests failed 156/156 at `ApiFixture` initialisation —
+   *"There is already an object named 'Tags'/'AspNetRoles' in the database"*
+   thrown from the app's startup `MigrateAsync()` against the persistent dev
+   Conduit database. Root cause (evidence-backed; it corrected two earlier
+   hypotheses): migration discovery is **not** assembly-wide — EF Core 10
+   scopes each context's migration set by the `[DbContext]` attribute on the
+   migration designer (verified in-process: TenantStoreDbContext discovers
+   1 migration, AppDbContext 19), and startup ordering is not load-bearing
+   (both orders pass on a clean database). The actual mechanism: the shared
+   dev database accumulates `__EFMigrationsHistory` rows and schema from
+   earlier runs of branches carrying *divergent migration sets* (different
+   IDs for the same logical changes), so this branch's pending migrations
+   re-create objects that already exist. CI passes only because its SQL
+   Server container is fresh per job; the Postman targets reset the dev DB
+   (`DbResetForce`) while TestServer did not — the missing wire.
+   Resolution (commit `86a13eff`): `ApiFixture.PreSetupAsync` drops the
+   configured database before the host starts (`FunctionalTestDatabase`
+   resolves the app's connection string — env var + appsettings fallback),
+   making the CI/Postman precondition mechanical; three regression tests
+   cover the foreign-state drop, the no-op on a missing database, and a
+   fixture-init assertion that every migration of both contexts is applied.
+   The duplicate tenant-store snapshot was de-duplicated (the orphan root
+   `Migrations/TenantStoreDbContextModelSnapshot.cs` deleted; the stale
+   `IsRequired` on the nullable `TenantInfo.Name` dropped from the canonical
+   snapshot — Finbuckle 10.0.1's base declares it nullable). Final
+   TestServer: 328/328 (162 + 7 + 159, the 159 including the 3 new
+   regression tests). Environment notes: liquid needs `~/.dotnet/tools` on
+   PATH plus `DOTNET_ROLL_FORWARD=Major` (the host has .NET 10, the tool
+   wants 9); the dev-deps prometheus port 9090 collides with the podman
+   engine-prometheus (pre-existing; SQL Server still comes up healthy).
 
-No formal specification defect was found: every control rejects for the
-reason the property predicts, and no invariant had to be weakened to make a
-world pass.
+No formal specification defect was found in the sense that matters: every
+control rejects, and every pinned diagnostic names the invariant its world
+actually violates first — with one naming nuance kept visible rather than
+papered over: the skip control's world violates both
+`RequiredBehaviorsCannotBeBypassed` and `PipelineOrdering`, and the pinned
+diagnostic is `PipelineOrdering` because TLC reports the shortest
+counterexample (the 4-state prefix enters Transaction before Logging,
+before Handler is entered, so RBCB's antecedent is still false there).
+RBCB is violated in the mutant's deeper state space but has no pinned
+control of its own — its teeth rest on the control rejecting at all. No
+invariant had to be weakened to make a world pass. (Spec review notes F1:
+Docs/System/FormalVerification/spec-review-notes.md.)
 
 ## 7. Mutation testing
 
@@ -364,9 +432,12 @@ observation ✓ (corrupt trace). All 26 reject with their pinned diagnostics.
 **Implementation level.** The corrupt trace stage drives a deliberately
 invalid execution (pipeline entry bypassed — the bound begin-attempt event
 never fires) and the suite must reject it with `TL511` (no witness in the
-model). Valid executions are accepted by the healthy trace stage (§5).
-No mutated production code remains in the working tree: every defect lives
-in a `.cfg` knob or the trace workload's mode switch.
+model). Valid executions are accepted by the healthy, result-failure and
+commit-failure trace stages (§5). No mutated production code remains in the
+working tree: every defect lives in a `.cfg` knob or the trace workload's
+mode switch. (Phase 5 of the task plan — mutating the implementation itself,
+e.g. a commit-on-failure mutant rejected by the trace — is the documented
+next step; the mode switch carries the same discrimination today.)
 
 **Where TlaLink alone cannot test** (Result→HTTP mapping, endpoint
 composition): existing mechanisms — `ErrorHandlingTests`, functional tests,
@@ -377,30 +448,40 @@ registration tests — carry those properties (noted per-property in §4).
 | Scenario | Max distinct states (TLC) | TLC generated | Suite stage |
 |---|---|---|---|
 | smoke | 9 | 9 | model |
-| transaction | 370 | 2,041 | model |
-| pipeline | 112 | 122 | model |
-| audit | 83 | 462 | model |
+| transaction | 439 | 2,425 | model |
+| pipeline | 112 | 134 | model |
+| audit | 83 | 510 | model |
+
+(State counts grew with the correspondence rework: the transaction model's
+`Deciding` state and result branches became reachable — `HandlerCompleted`
+was missing from `Next` until the rework fixed it — and the audit model
+gained the exception-path retry guard's state space. The transaction
+realistic world (today's single-attempt configuration): 111 distinct / 738
+generated.)
 
 - **Backend:** TLC on CPU (the canonical path; every model is small enough
   for exhaustive exploration — no symmetry reduction, no bounds beyond the
   declared domains).
 - **WarpSpec differential parity (0.3.2, CPU backend, `--cpu --json`):**
-  verdict + state counts match TLC exactly on all four models — smoke 9/9,
-  transaction 370/2,041, pipeline 112/122, audit 83/462, all `result: ok`
-  (= TLC no-error). The reference project's GPU/Berth result-store
-  integration is not wired into Conduit's canonical path: the suite's
-  largest model is 370 states (~1 s of model checking), so acceleration has
-  no headroom to pay off; CPU remains available and authoritative (task
-  criterion). The parity evidence is the compatibility qualification;
-  porting the reference's qualification harness is a follow-up.
+  verdict + state counts matched TLC exactly on all four models at the
+  pre-rework state spaces (smoke 9/9, transaction 370/2,041, pipeline
+  112/122, audit 83/462, all `result: ok` = TLC no-error). The parity run
+  predates the rework's state-space growth; re-running it against the
+  current models is a documented follow-up. The reference project's
+  GPU/Berth result-store integration is not wired into Conduit's canonical
+  path: the suite's largest model is 439 states (~1 s of model checking),
+  so acceleration has no headroom to pay off; CPU remains available and
+  authoritative (task criterion).
 - **Suite runtime:** ~25 s warm (result store caches stage outcomes by
   model+config fingerprint), ~45 s cold; the full gate including the trace
-  stages and the server build ~62 s (warm server build). Pre-commit runs
-  the full suite inside the 300 s budget; CI runs the same target.
+  stages and the server build ~110 s (warm server build; the trace stages
+  grew with the new workload modes and the audit-record verification).
+  Pre-commit runs the full suite inside the 300 s budget.
 - **Conformance coverage:** all three protocol specs are bound to real
-  C# — the transaction lifecycle (healthy + corrupt + commit-failure
-  traces), the pipeline composition (healthy trace) and the audit
-  infrastructure (healthy trace) (§5).
+  C# — the transaction lifecycle (healthy + corrupt + result-failure +
+  commit-failure traces), the pipeline composition (healthy trace) and the
+  audit infrastructure (healthy trace with verified record persistence)
+  (§5).
 
 ## 9. Limitations and assumptions
 
@@ -414,19 +495,33 @@ registration tests — carry those properties (noted per-property in §4).
   (fingerprinted against the bound sources; a bound-source change re-opens
   the review — WF015) is available and recording the reviews is the
   documented next step (§11).
-- Query-path and failure-path conformance drives (query bypass, rollback,
-  ambiguous commit, exception-path audit discard) are not yet bound — the
-  healthy commit path is; each needs its own workload mode + bindings.
+- The `ExitFromTransaction` binding is anchored at the commit branch's log
+  ("Transaction committed…") only; the rollback branch's distinct log is
+  unbound (the transaction target's `RollbackConfirmed` covers the
+  failure branch — the pipeline model's exit action is shared). Recorded
+  alongside the other capability limits, not worked around.
+- Query-path conformance (query bypass of the owned transaction) is not
+  bound — the command path is; it needs its own workload mode. The
+  failure paths are now covered: Result-failure (rollback observed at the
+  branch's post-rollback log) and commit-failure (fault at the commit,
+  honestly classified as unknown outcome).
+- Pipeline witness weakness: all four pipeline witnesses are escape-shaped
+  and pass on query-free runs — the stage proves starvation-freedom, not
+  reachability of the committed path; the query-path conformance drive
+  above is the real carrier for that claim.
 - The audit framework is abstracted to event records (type, status,
   correlation, uniqueness); Audit.NET's internal scope machinery is not
-  modelled, and the audit trace's `WriteOutcomeRecord` is the
-  last-pre-disposal observable (the disposal itself is not a completion
-  point — recorded capability limit).
+  modelled. The trace's `WriteOutcomeRecord` is no longer the
+  last-pre-disposal approximation — it is bound to the post-execution
+  verification of the persisted record (§5) — but the model still abstracts
+  the provider's write mechanics (one file per event, flatten-to-root
+  serialisation) to the record's observable content.
 - Cross-request interleaving (shared DbContext pools, connection contention)
   is out of scope — the models are per-request.
-- CI prerequisite: `tlalink-container` must be pushed under the same GitHub
-  owner (same prerequisite the reference documents); until then the
-  `formal-verification` CI job fails at the sibling checkout.
+- Local-only acceptance: formal verification runs through the pinned
+  `tlalink-container` image (podman) locally and via the pre-commit hook;
+  the CI job was removed with the local-only decision (the container
+  toolchain is not a CI runner prerequisite any more).
 - WarpSpec GPU/Berth integration not wired (see §8) — parity-qualified,
   CPU canonical.
 
@@ -469,12 +564,19 @@ WarpSpec parity (per spec, from `formal/`):
 | `b2ca08e2` | Trace conformance (bindings, scope, workload, corrupt control), formal-verification docs, `DependsOn(BuildServer)`, pre-commit budget |
 | `eda8d45e` | Failure-path conformance: commit-failure trace stage (fault capture), failure-path record limit recorded |
 | `51288217` | Report: functional-test startup-migration conflict (finding 9) |
-| *(this commit)* | Pipeline + audit trace conformance (items 7-8): `pipeline-trace` + `audit-trace` stages, bindings, workload mutation, doc updates |
+| `be438994` | Pipeline + audit trace conformance (items 7-8): `pipeline-trace` + `audit-trace` stages, bindings, workload mutation, doc updates |
+| `86a13eff` | Functional-test startup migration: drop the shared dev DB before the host starts; snapshot de-duplication; 3 regression tests (finding 9 resolved; TestServer 328/328) |
+| `d719aa4b` | Correspondence rework: HandlerCompleted split (three models), hidden result branches, RollbackConfirmed binding, result-failure trace stage, observed audit persistence, audit retry guard, F1/F2/D5/C5/C6 doc items |
+| `114bf435` | TestE2e/TestServerPostman*: drop host port mappings (MLflow/dev-deps collisions) |
+| `c2b191c8` | CI: remove the formal-verification job (local-only acceptance) |
+| `70d380a4` | Spec review notes (subagent deliverable; F-list applied) |
+| *(this commit)* | Report rewrite: final correspondence state, resolved finding 9, updated state counts and limitations |
 
-**Follow-ups:** query-path and failure-path conformance drives (query
-bypass, rollback, ambiguous commit, exception-path audit discard — each
-needs a workload mode + bindings); correspondence reviews
-(`tlalink record-review` + human approval); the §6 implementation fixes
-(each has a model knob that turns the gap into a rejected world); push
-`tlalink-container` under the repo owner to activate CI; port the
+**Follow-ups:** query-path conformance drive (query bypass of the owned
+transaction — workload mode + bindings); implementation-level mutations
+(phase 5 — e.g. a commit-on-failure mutant the trace must reject);
+correspondence reviews (`tlalink record-review` + human approval — WF015
+strict acceptance); the §6 implementation fixes still open (each has a
+model knob that turns the gap into a rejected world); re-run the WarpSpec
+parity qualification against the post-rework state spaces; port the
 reference's WarpSpec qualification harness if the suite grows.
