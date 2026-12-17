@@ -281,14 +281,18 @@ the marker refresh). What the review attests to on the current bytes:
 
 - **transaction-correspondence**: the commit statement is now the seam
   `CommitOwnedTransactionAsync` — the three commit captures (CommitIssued /
-  CommitConfirmed / CommitFailsBeforeCommit) bind to it. An issued-but-
+  CommitConfirmed / CommitFaultObserved) bind to it. An issued-but-
   unconfirmed commit claims NO classification (the CommitIssued fact + the
   Exception field); the new commit-ack-lost trace stage conforms
-  (BeginAttempt1 -> ... -> CommitIssued -> CommitFailsBeforeCommit ->
+  (BeginAttempt1 -> ... -> CommitIssued -> CommitFaultObserved ->
   CommandSettled) with the workload independently observing the surviving
   committed effect. The fault-injection abstraction establishes the
   framework's reaction, not the provider's behaviour (the claim's new
-  assumption). The admission boundary, the lifecycle containment and the
+  assumption). The fault capture's action was renamed
+  `CommitFailsBeforeCommit` -> `CommitFaultObserved` post-review (name-only:
+  the capture observes the statement's fault, not the database fact — the
+  old name asserted the database fact, which the ack-lost emission
+  contradicts). The admission boundary, the lifecycle containment and the
   result-branch discrimination are unchanged from the round-5 addendum.
 - **pipeline-correspondence / audit-correspondence**: unchanged inputs —
   the round-5 addendum's readings still hold on the current bytes (no

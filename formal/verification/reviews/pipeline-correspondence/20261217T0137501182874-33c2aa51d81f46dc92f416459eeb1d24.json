@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "1A2C7619553146000B2D274C645AD93A7BAAD9077E1EAD74CAFB0428D3F8B333",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-6 targeted semantic closure \u2014 final bytes (the commit statement moved to the seam CommitOwnedTransactionAsync; RequestPipeline.tla\u0027s DecideTransaction binding re-pointed to it; the fault capture renamed CommitFaultObserved post-review \u2014 name-only). The correspondence attests: the behavior order is derived at runtime from the production registration; cancellation classification is by attributed token (causal rules \u2014 request-token 499, internal-token 503, unattributed 503 \u002B provenance detail; SqlException(-2) -\u003E 503 at both points, phase symmetry); the request token reaches the handler; the query pass-through is unaffected. Pending: the human acceptance remains the operator\u0027s.",
+  "recorded_at": "2026-12-17T01:37:50.1182072+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "71bdfa7f74cc98b4f7f3a895ca7da07f241ff7fb8803092bba94552b14294d34",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "f756a26ab8b48a60ccaa331cf291051758c9786438dadc0dd83becad58decbce",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "TransactionTrace.cs": "adc6a5fe85ed9cee06e88fd049e94aad0549d85664c44965064c4fa1ccd739ab",
+    "RequestPipeline.tla": "18ae2320afd1df95a63a2f2412aeef8796f1e8376c0909c4a4a31e6e6ccc406d",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "0b5c62c844c9150d3878d5c8cb0a51a42d1a1260e7dabee899d7e607835e9fff",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "02ab342963bd62b6f5767336e96d8792c314ff91daa09fb61c45a0e194767adb",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "61cb4cc7c282ea1d9c25654390c032a29049350686bf24637f8fce09fa100081",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "a25ee59c0cb8b486e097271a3435cf33f6feb840ba491cfd1bebcc67e95a5e72"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

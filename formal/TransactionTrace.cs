@@ -20,7 +20,7 @@
 //   commit-failure — failure-path conformance: the handler closes the
 //              database connection, so the commit issued on the success
 //              branch throws — the CommitAsync statement's FAULT capture
-//              fires (CommitFailsBeforeCommit) instead of its complete
+//              fires (CommitFaultObserved) instead of its complete
 //              capture (CommitConfirmed). The unit of work's catch branch
 //              rethrows, the exception escapes the pipeline (the
 //              InfraExceptionsEscape routing), and the workload expects the
@@ -29,7 +29,7 @@
 //              commit statement APPLIES (the real commit lands via the
 //              AckLostTransactionProxy) and then faults — the
 //              acknowledgement is lost. The fault capture
-//              (CommitFailsBeforeCommit) fires at the SAME bound statement
+//              (CommitFaultObserved) fires at the SAME bound statement
 //              (the capture observes the statement's fault, not whether the
 //              effects landed); the unit of work's catch preserves the
 //              uncertainty — the record carries no TransactionStatus, the
@@ -123,7 +123,7 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
     {
       // Close the physical connection the transaction was opened on — the
       // commit issued on the success branch throws on the closed connection
-      // (the failure-path capture, CommitFailsBeforeCommit at the CommitAsync
+      // (the failure-path capture, CommitFaultObserved at the CommitAsync
       // fault point, is the one that fires). EF's own CloseConnectionAsync
       // is not enough: the execution strategy may simply reopen the
       // connection, so close the one the transaction holds.
@@ -659,7 +659,7 @@ internal static class Program
       // commit issued on the success branch throws. The unit of work's catch
       // branch rethrows — the exception escapes the pipeline (the
       // InfraExceptionsEscape routing). The escape IS the expected outcome:
-      // the trace ends at CommitFailsBeforeCommit (the CommitAsync fault
+      // the trace ends at CommitFaultObserved (the CommitAsync fault
       // capture), a valid failure execution.
       var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
       bool escaped = false;

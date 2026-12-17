@@ -171,7 +171,7 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   audit-scope creation); `HandlerRunning` ← the operation invocation
   (invoke); `HandlerCompleted` ← the operation declaration (complete —
   outcome-agnostic: it fires identically on success and failure runs);
-  `CommitIssued` / `CommitConfirmed` / `CommitFailsBeforeCommit` ← the
+  `CommitIssued` / `CommitConfirmed` / `CommitFaultObserved` ← the
   `transaction.CommitAsync` statement (invoke / commit / fault — the fault
   capture is what discriminates the commit-failure execution);
   `RollbackConfirmed` ← the failure branch's post-rollback log
@@ -226,15 +226,15 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
 - **Failure-path conformance** (`transaction-trace-commit-failure`, mode
   `commit-failure`): the handler closes the physical connection the
   transaction holds, so the commit issued on the success branch throws —
-  the CommitAsync statement's *fault* capture fires (`CommitFailsBeforeCommit`,
+  the CommitAsync statement's *fault* capture fires (`CommitFaultObserved`,
   bound at the same token as CommitIssued/CommitConfirmed: invoke → complete
   → fault) instead of the complete capture. The unit of work's catch branch
   rethrows and the exception escapes the pipeline (the InfraExceptionsEscape
   routing); the workload expects the escape. Recorded trace:
   BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerCompleted →
-  CommitIssued → CommitFailsBeforeCommit (fault) — a valid model execution,
+  CommitIssued → CommitFaultObserved (fault) — a valid model execution,
   **conforms**. The fault is classified honestly: the model's
-  `CommitFailsBeforeCommit` asserts the database outcome is still unknown at
+  `CommitFaultObserved` asserts the database outcome is still unknown at
   the fault (no confirmed commit, no confirmed rollback) — the generic
   commit-fault observation implies no stronger knowledge than the
   application possesses (§3.4 of the task plan). Success, Result-failure and
@@ -2878,12 +2878,21 @@ say RolledBack — the old code stamped it).
 
 Correspondence: the new `transaction-trace-commit-ack-lost` stage conforms
 (`BeginAttempt1 -> TransactionCreated -> HandlerRunning -> HandlerCompleted
--> HandlerOutcomeObserved -> CommitIssued -> CommitFailsBeforeCommit ->
+-> HandlerOutcomeObserved -> CommitIssued -> CommitFaultObserved ->
 CommandSettled`); the workload independently observes the surviving effect
 and the record's CommitIssued fact. The EF Core 10 `IDbContextTransaction`
 surface (no `Transaction` property; Task-returning Commit/Rollback;
 savepoints; `TransactionId`; IDisposable) was reflection-verified, not
 assumed.
+
+Post-review follow-up (maintainability): the fault capture's action was
+renamed `CommitFailsBeforeCommit` -> `CommitFaultObserved` — the capture
+observes the commit statement's fault, not the database fact; the old name
+asserted the database fact ("did not commit"), which the ack-lost emission
+contradicts (there the effect landed inside the statement before the
+fault). Name-only rename: the action's semantics (the pre-commit-failure
+world) and the bound capture's position are unchanged. The rename's
+rationale lives at the action's comment in TransactionProtocol.tla.
 
 Scope/assumptions: the fault-injection abstraction (the proxy applying the
 real commit inside the bound statement) makes the lost-acknowledgement world

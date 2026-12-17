@@ -56,7 +56,7 @@ invocation (invoke); `HandlerCompleted` ← the operation declaration
 follows it in `UnitOfWork.ExecuteInTransactionAsync`, capturing the actual
 returned `Result` status (`string observedStatus = result.Status.ToString();`)
 *before* the commit/rollback decision; `CommitIssued`/`CommitConfirmed`/
-`CommitFailsBeforeCommit` ← the `transaction.CommitAsync` statement
+`CommitFaultObserved` ← the `transaction.CommitAsync` statement
 (invoke / commit / fault); `RollbackConfirmed` ← the failure branch's
 post-rollback log (invoke); `CommandSettled` ← the persisted outcome record's
 `TransactionStatus` read back after disposal. The result branches are hidden

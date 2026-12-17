@@ -1,4 +1,4 @@
-﻿----------------------------- MODULE TransactionProtocol -----------------------------
+----------------------------- MODULE TransactionProtocol -----------------------------
 (***
  Conduit transaction lifecycle — formal model of the core request execution
  framework: Server.SharedKernel/MediatR/TransactionBehavior.cs,
@@ -636,15 +636,23 @@ CommitAckLost ==
                    ownedTx, disposed,
                    observedOutcome>>
 
-(* The commit failed before the database committed (a pre-commit failure,
-   not an ambiguity): the database fact is rolled back. Round-6 §2: the
-   record claims NO classification — from the caller's side a confirmed
-   cleanup cannot distinguish "the commit definitely did not land" from
-   CommitAckLost's silent-no-op world, so the settled outcome stays the
-   database fact while the record preserves the uncertainty (the record
-   persists — D-E — with the CommitIssued fact and the Exception field). *)
-(* @link {"bind":[{"id":"ConduitTransaction::CommitFailsBeforeCommit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFailsBeforeCommit","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
-CommitFailsBeforeCommit ==
+(* The commit statement faulted. RENAMED round-6 (follow-up finding): the
+   capture observes the commit STATEMENT's fault — not the database fact —
+   so the name says what is observed (CommitFaultObserved); the old name
+   (CommitFailsBeforeCommit) asserted the database fact ("did not commit"),
+   which the ack-lost emission contradicts (there the effect landed inside
+   the statement before the fault). The action itself models the
+   pre-commit-failure world: the database fact is rolled back. The ack-lost
+   world's emission matches this action because the bound capture observes
+   the statement's fault, not the database fact — CommitAckLost +
+   OutcomeSoundness carry the ambiguity world. Round-6 §2: the record claims
+   NO classification — from the caller's side a confirmed cleanup cannot
+   distinguish "the commit definitely did not land" from CommitAckLost's
+   silent-no-op world, so the settled outcome stays the database fact while
+   the record preserves the uncertainty (the record persists — D-E — with
+   the CommitIssued fact and the Exception field). *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommitFaultObserved","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFaultObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
+CommitFaultObserved ==
     /\ txState = "Committing"
     /\ dbOutcome' = "RolledBack"
     /\ committedOutcome' = "RolledBack"
@@ -879,7 +887,7 @@ Next ==
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
-    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
+    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
     \/ PrematureSuccessSettle
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelDuringCleanupAction \/ CancelRequest \/ CancelBeforeEntry
@@ -899,7 +907,7 @@ StrategyProgress ==
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
-    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFailsBeforeCommit
+    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelRequest \/ CancelBeforeEntry \/ CancelDuringCleanupAction
     \/ DisposeTransaction \/ DisposeFails \/ SettleCommand \/ StrategyRetries

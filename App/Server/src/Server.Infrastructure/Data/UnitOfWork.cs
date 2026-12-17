@@ -313,7 +313,7 @@ public class UnitOfWork : IUnitOfWork
   /// <summary>
   /// The commit phase (round-6 §2) — the single statement that issues the
   /// commit. The correspondence captures (CommitIssued / CommitConfirmed /
-  /// CommitFailsBeforeCommit) bind to THIS statement. The method is a seam,
+  /// CommitFaultObserved) bind to THIS statement. The method is a seam,
   /// not a policy: the default is the bare commit. Fault-injection tests and
   /// workloads override it to make the commit statement itself fault after
   /// the server applied it (the lost-acknowledgement world) — the capture

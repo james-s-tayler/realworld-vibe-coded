@@ -287,7 +287,7 @@ shape) below.
 
 No case found where a spec guard *prevents* a failure path the
 implementation has: HandlerFails/Throws*, TransactionCreationFails,
-CommitAckLost, CommitFailsBeforeCommit, RollbackFails, CancelDuringCleanup,
+CommitAckLost, CommitFaultObserved, RollbackFails, CancelDuringCleanup,
 DisposeFails (TP); InfraExceptionAt×3, ResponseTransmissionFails (RP);
 Discard/Lose/RecordMissing (TA) are all guard-reachable.
 
@@ -532,6 +532,12 @@ that might preempt the pinned one, and all hold.
   total restore) + the non-persistence regression check. Mutation
   attribution: UnitOfWorkTests is the assembly's only mutator; class
   collections + separate processes make the restore exact.
+- **Action rename (follow-up).** `CommitFailsBeforeCommit` ->
+  `CommitFaultObserved`: the capture observes the commit statement's fault,
+  not the database fact (the old name asserted the database fact, which the
+  ack-lost emission contradicts). Name-only — the action's semantics and the
+  bound capture's position are unchanged; the rationale lives at the action's
+  comment in TransactionProtocol.tla.
 - **SQLite latent defect (found on the way).** The [Timestamp] convention
   made ChangeCheck store-generated on every provider — on SQLite the
   store-generated exclusion collided with the NOT NULL column (every insert

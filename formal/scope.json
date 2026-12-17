@@ -52,7 +52,7 @@
         "ConduitTransaction::HandlerOutcomeObserved",
         "ConduitTransaction::CommitIssued",
         "ConduitTransaction::CommitConfirmed",
-        "ConduitTransaction::CommitFailsBeforeCommit",
+        "ConduitTransaction::CommitFaultObserved",
         "ConduitTransaction::RollbackConfirmed",
         "ConduitTransaction::CommandSettled"
       ]
