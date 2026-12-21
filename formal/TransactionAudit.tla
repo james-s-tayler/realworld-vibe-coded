@@ -1,4 +1,4 @@
-﻿----------------------------- MODULE TransactionAudit -----------------------------
+----------------------------- MODULE TransactionAudit -----------------------------
 (***
  Conduit transaction auditing — formal model of the relationship between
  durable database effects and audit records, over the audit infrastructure
@@ -108,7 +108,7 @@
             AuditRecordUniqueness       one outcome record per attempt
    PROGRESS SettlesAudit
    WITNESS  WitnessAttemptSettled, WitnessEntityAudit, WitnessOutcomeRecorded,
-            WitnessRolledBackAudited, WitnessRetriedSharedCorrelation
+            WitnessRolledBackAudited, WitnessRetriedAttempt
    CONTROLS (each expected-rejected, diagnostic pinned in
              formal/verification/requirements.json)
             AuditControlSoundness.cfg      ExceptionPathRecordsOutcome FALSE
@@ -141,7 +141,8 @@ CONSTANTS
     MisreadMissingAsSuccess,      \* TRUE: missing evidence read as success.
     AuditFalseCommit,             \* TRUE: rolled-back recorded committed.
     AuditFalseRollback,           \* TRUE: committed recorded rolled back.
-    DuplicateOutcomeRecord        \* TRUE: record written twice.
+    DuplicateOutcomeRecord,       \* TRUE: record written twice.
+    ProtocolEnabled               \* TRUE: attempts enabled; FALSE disables all audit witnesses.
 
 VARIABLES
     attemptNo,            \* 0 = no attempt; 1..MaxAttempts the current attempt
@@ -199,6 +200,7 @@ Init ==
    ----------------------------------------------------------------------- *)
 (* @link {"bind":[{"id":"ConduitAudit::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitAudit::BeginAttempt1","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the attempt starts here; the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 BeginAttempt1 ==
+    /\ ProtocolEnabled
     /\ attemptNo = 0
     /\ attemptNo' = 1
     /\ phase' = "Handler"
@@ -616,13 +618,28 @@ WitnessEntityAudit ==
 NonArrivalRecorded ==
     phase = "Settled" \/ (attemptNo >= MaxAttempts \/ ~RetryEnabled)
 
+(* Negated state invariants for dedicated reachability configurations.
+   Retry reachability is deliberately separate from correlation identity:
+   AuditCorrelationIntegrity and the CorrelationIdDropped control establish
+   the latter; this witness proves only that a second attempt is reachable. *)
+NoAttemptSettledWitness ==
+    ~(phase \in {"Settled", "Died"})
+NoEntityAuditWitness ==
+    ~(entityEventCount > 0)
+NoOutcomeRecordedWitness ==
+    ~(outcomeRecordCount > 0)
+NoRolledBackAuditedWitness ==
+    ~(outcomeStatus = "RolledBack")
+NoRetriedAttemptWitness ==
+    ~(attemptNo >= 2)
+
 WitnessOutcomeRecorded ==
     <>(outcomeRecordCount > 0) \/ <>[]NonArrivalRecorded
 
 WitnessRolledBackAudited ==
     <>(outcomeStatus = "RolledBack") \/ <>[]NonArrivalRecorded
 
-WitnessRetriedSharedCorrelation ==
+WitnessRetriedAttempt ==
     <>(attemptNo >= 2) \/ <>[](attemptNo < 2 \/ ~RetryEnabled \/ attemptNo >= MaxAttempts)
 
 =============================================================================

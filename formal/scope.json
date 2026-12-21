@@ -35,6 +35,18 @@
           "reason": "Result branch (exception-to-Result conversion) — hidden for the same reason as HandlerSucceeds; constrained by the observed outcome."
         },
         {
+          "endpoint": "HandlerTransientFailure",
+          "reason": "TransientRetryException and transient SqlException are rethrown by ExceptionHandlingBehavior; the rethrow and the unit of work's catch share the exception path, so the model action is hidden behind the observed rollback and retry lifecycle."
+        },
+        {
+          "endpoint": "HandlerTransientRollbackConfirmed",
+          "reason": "The transient exception catch's rollback completion is observed through the persisted attempt record and the next attempt's fresh state; it has no independent capturable statement distinct from the ordinary rollback path."
+        },
+        {
+          "endpoint": "RetryAttemptHidden",
+          "reason": "The EF execution strategy's parameterized retry action is hidden through this nullary wrapper because TlaLink hidden unary actions are existentially quantified over actor values, not attempt numbers."
+        },
+        {
           "endpoint": "RollbackIssued",
           "reason": "The rollback statement's token text is shared with the catch branch's rollback (one statement text, two occurrences); binding it would fire in both executions and the commit-failure execution's catch rollback would land on a model state that forbids it. The observed RollbackConfirmed (the branch's post-rollback log) is the sound anchor; the issue stays inferred."
         },
@@ -53,6 +65,8 @@
         "ConduitTransaction::CommitIssued",
         "ConduitTransaction::CommitConfirmed",
         "ConduitTransaction::CommitFaultObserved",
+        "ConduitTransaction::DisposeTransaction",
+        "ConduitTransaction::DurableCommitObserved",
         "ConduitTransaction::RollbackConfirmed",
         "ConduitTransaction::CommandSettled"
       ]

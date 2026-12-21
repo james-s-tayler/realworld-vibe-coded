@@ -62,6 +62,16 @@ internal static class FunctionalTestDatabase
   /// drop (<c>ConduitResetTest*</c>, <c>ConduitResetMissing*</c>).</summary>
   private const string ScratchDatabasePrefix = "ConduitReset";
 
+  // A restrictive grammar makes malformed identifiers unrepresentable before
+  // they reach SQL. The suffix is deliberately limited to the test resource
+  // families used by this fixture; quotes, brackets and other SQL syntax
+  // characters cannot escape their intended identifier context.
+  private static readonly System.Text.RegularExpressions.Regex ScratchDatabaseName =
+    new(
+      @"^ConduitReset(?:Test|Missing)[A-Za-z0-9_]{1,64}$",
+      System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+      System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
   /// <summary>
   /// Whether a database name is an explicitly authorized disposable test database.
   /// The functional tests own exactly two kinds of database: the fixture's own
@@ -79,7 +89,7 @@ internal static class FunctionalTestDatabase
   /// </remarks>
   internal static bool IsAuthorizedDisposableDatabase(string databaseName) =>
     databaseName.Equals(FixtureDatabaseName, StringComparison.OrdinalIgnoreCase) ||
-    databaseName.StartsWith(ScratchDatabasePrefix, StringComparison.OrdinalIgnoreCase);
+    ScratchDatabaseName.IsMatch(databaseName);
 
   /// <summary>
   /// Resolves the provisioning side's ownership declaration: the declared
@@ -261,13 +271,17 @@ internal static class FunctionalTestDatabase
     await connection.OpenAsync();
 
     var command = connection.CreateCommand();
-    command.CommandText = $"""
-      IF DB_ID('{databaseName}') IS NOT NULL
+    command.CommandText = """
+      IF DB_ID(@databaseName) IS NOT NULL
       BEGIN
-        ALTER DATABASE [{databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-        DROP DATABASE [{databaseName}];
+        DECLARE @sql nvarchar(max) =
+          N'ALTER DATABASE ' + QUOTENAME(@databaseName) +
+          N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' +
+          QUOTENAME(@databaseName) + N';';
+        EXEC(@sql);
       END
       """;
+    command.Parameters.AddWithValue("@databaseName", databaseName);
 
     await command.ExecuteNonQueryAsync();
   }

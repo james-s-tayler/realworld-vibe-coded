@@ -33,7 +33,7 @@ public static class InfrastructureServiceExtensions
     // Register TenantStoreDbContext (separate database for tenant information)
     services.AddDbContext<TenantStoreDbContext>(options =>
     {
-      options.UseSqlServer(tenantStoreConnectionString);
+      options.UseResilientSqlServer(tenantStoreConnectionString);
 
       if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
       {
@@ -44,7 +44,7 @@ public static class InfrastructureServiceExtensions
 
     services.AddDbContext<AppDbContext>((serviceProvider, options) =>
     {
-      options.UseSqlServer(connectionString);
+      options.UseResilientSqlServer(connectionString);
       options.AddInterceptors(serviceProvider.GetRequiredService<AuditableEntityInterceptor>());
 
       if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))

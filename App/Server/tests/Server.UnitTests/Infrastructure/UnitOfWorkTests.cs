@@ -3,7 +3,6 @@ using Finbuckle.MultiTenant.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
-using NSubstitute;
 using Microsoft.Extensions.Logging.Abstractions;
 using Server.Core.AuthorAggregate;
 using Server.Infrastructure.Data;
@@ -144,6 +143,23 @@ public class UnitOfWorkTests
 
     // Assert
     cancellationTokenReceived.ShouldBeTrue();
+  }
+
+  [Fact]
+  public void RetryAdmission_WithCancelledRequestToken_RejectsOnlySubsequentAttempts()
+  {
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+
+    // The established direct-caller contract still admits the first attempt.
+    UnitOfWork.ThrowIfRetryCancelled(cts.Token, attempt: 0);
+
+    // Once a retry is being admitted, the cancelled request stops it before
+    // another transaction or handler mutation can begin. Independent cleanup
+    // remains represented by a non-cancelled token.
+    Should.Throw<OperationCanceledException>(() =>
+        UnitOfWork.ThrowIfRetryCancelled(cts.Token, attempt: 1));
+    UnitOfWork.ThrowIfRetryCancelled(CancellationToken.None, attempt: 1);
   }
 
   [Fact]

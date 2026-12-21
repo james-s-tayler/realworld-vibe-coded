@@ -7,13 +7,18 @@ paths:
 
 ## Formal Verification (TLA+ / TlaLink)
 
-The core request execution framework is mechanically verified. Entry point:
+Selected framework properties are mechanically model-checked, with bounded
+implementation correspondence and supplementary executable verification.
+Entry points:
 
 ```
-./build.sh TestTlaPlus                 # all scenarios (smoke, transaction, pipeline, audit)
-./build.sh TestTlaPlus --TlaScenario transaction   # one scenario (or TLALINK_SCENARIO=...)
-./build.sh TestTlaPlusAcceptance       # STRICT: acceptance must be ACCEPTED (no pending-review allowance)
+./build.sh TestTlaPlus                              # FULL aggregate
+./build.sh TestTlaPlusScenario --TlaScenario transaction  # one development scenario
+./build.sh TestTlaPlusAcceptance                    # STRICT FULL aggregate; no pending-review allowance
 ```
+
+`TLALINK_SCENARIO` and `--TlaScenario` are consumed only by
+`TestTlaPlusScenario`; aggregate gates always execute every declared scenario.
 
 ### Layout (`formal/`)
 
@@ -62,13 +67,15 @@ The core request execution framework is mechanically verified. Entry point:
   in the spec as FALSE-world controls, with the finding recorded in
   `Docs/System/FormalVerification/`.
 - Evidence is data, not source: `evidence/tlaplus-dev/<scenario>/`
-  (`run/` + `acceptance.json`) is git-ignored. The pre-commit hook derives
-  the verification surface from the components' machine-readable
-  declarations (bound sources, models, configs, scope, workload, obligation
-  inputs, engine, the hook itself) and runs TestTlaPlus on surface changes —
-  measured budget: ~2 min (4 scenarios, full trace gate). A partially
-  staged surface file (index != worktree) is refused: the hook verifies the
-  working tree, the commit records the index.
+  (`run/` + `acceptance.json`) is git-ignored. The pre-commit hook delegates
+  to `GitPreCommitFormal`, whose C# implementation derives the declared
+  component surface (bound sources, models, configs, scope, workload, obligation
+  inputs, engine, the hook itself) and includes the entire `App/Server/src`
+  production tree and all `Task/Runner/Nuke` infrastructure trees so transitive
+  dependencies and build-input changes cannot escape. It rejects every unstaged
+  or untracked surface input, including ignored declared inputs, before running
+  the FULL TestTlaPlus aggregate on surface changes; discovery failures fail
+  closed. Measured budget: ~2–3 min (4 scenarios, full trace and witness gate).
 
 ### Toolchain
 

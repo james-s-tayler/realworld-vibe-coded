@@ -1,5 +1,6 @@
 ﻿using Nuke;
 using Nuke.Common;
+using Nuke.Common.IO;
 
 public partial class Build
 {
@@ -24,13 +25,24 @@ public partial class Build
   // only on their intended diagnostic; an unsatisfied acceptance whose only
   // cause is a PENDING human review (WF015) is reported as the expected
   // pending state, not a failure.
+  internal Target PathsPrepareTlaPlusEvidenceDirectories => _ => _
+      .Description("Pre-create Docker-mounted formal evidence directories under Nuke ownership")
+      .Executes(() =>
+      {
+        var evidenceRoot = new TlaPlusVerification(RootDirectory).ResolveEvidenceRoot();
+        evidenceRoot.CreateDirectory();
+        foreach (var scenario in ResolveAggregateTlaScenarios())
+          (evidenceRoot / scenario).CreateDirectory();
+      });
+
   internal Target TestTlaPlus => _ => _
-      .Description("Formal verification (TLA+): containerized TlaLink preflight, run and acceptance over the Conduit verification scenarios (smoke; the transaction, pipeline and audit scenarios join as they land)")
+      .Description("Formal verification (TLA+): the FULL containerized TlaLink aggregate; scenario overrides never reduce this gate")
       .DependsOn(BuildServer)
-      .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveTlaScenarios(TlaScenario)));
+      .DependsOn(PathsPrepareTlaPlusEvidenceDirectories)
+      .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveAggregateTlaScenarios()));
 
   // The STRICT acceptance claim (reference project, production-readiness
-  // round): the same suite, but acceptance must be ACCEPTED — the complete
+  // round): the same FULL suite, but acceptance must be ACCEPTED — the complete
   // authorized acceptance. A pending human review, an absent/invalid/stale
   // receipt, a rejected review or incomplete evidence fails the target with
   // its cause named. The development-only WF015 pending-review allowance is
@@ -38,17 +50,67 @@ public partial class Build
   // target reports the honest state: NOT ACCEPTED (pending). It is the
   // promotion gate.
   internal Target TestTlaPlusAcceptance => _ => _
-      .Description("Formal verification (TLA+) — STRICT authorized acceptance: the full suite where acceptance must be ACCEPTED (pending human review, rejected reviews and incomplete evidence all fail)")
+      .Description("Formal verification (TLA+) — STRICT authorized acceptance: the FULL suite where acceptance must be ACCEPTED")
       .DependsOn(BuildServer)
-      .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveTlaScenarios(TlaScenario), strict: true));
+      .DependsOn(PathsPrepareTlaPlusEvidenceDirectories)
+      .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveAggregateTlaScenarios(), strict: true));
 
-  // The single-scenario knob (the reference project's TLALINK_SCENARIO):
-  // the parameter wins, then the environment variable, then every scenario
-  // the project declares must run. An unknown scenario fails explicitly.
-  [Parameter("Optional: verify a single scenario (default: all declared scenarios)")]
+  // Individual scenario execution is a development convenience with its own
+  // target. It cannot silently reduce either aggregate enforcement gate.
+  internal Target TestTlaPlusScenario => _ => _
+      .Description("Formal verification (TLA+): one explicitly selected scenario for development")
+      .DependsOn(BuildServer)
+      .DependsOn(PathsPrepareTlaPlusEvidenceDirectories)
+      .Executes(() => new TlaPlusVerification(RootDirectory).RunScenarios(ResolveTlaScenarios(TlaScenario)));
+
+  // Git pre-commit delegates the complete formal-surface decision to Nuke.
+  // Discovery failures, dirty source identity and verification failures all
+  // abort the commit; an empty discovery result is never a silent skip.
+  internal Target GitPreCommitFormal => _ => _
+      .Description("Git pre-commit formal verification: fail-closed surface discovery and the FULL aggregate when required")
+      .DependsOn(PathsPrepareTlaPlusEvidenceDirectories)
+      .Executes(() =>
+      {
+        var surface = new FormalVerificationSurface(RootDirectory);
+        var decision = surface.Evaluate();
+        if (decision.DirtyFiles.Count > 0)
+          throw new InvalidOperationException(
+              "formal verification surface has unstaged or untracked inputs; " +
+              "stage complete versions or resolve the difference: " +
+              string.Join(", ", decision.DirtyFiles));
+
+        if (!decision.HasStagedChanges) return;
+
+        Serilog.Log.Information("Git pre-commit formal verification: running the FULL TestTlaPlus aggregate");
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        BuildServerCore();
+        surface.CaptureReferenceIdentity();
+        surface.CommitReferenceIdentity();
+        new TlaPlusVerification(RootDirectory).RunScenarios(ResolveAggregateTlaScenarios());
+        surface.RequireReferenceIdentityUnchanged();
+
+        var after = surface.Evaluate();
+        if (after.DirtyFiles.Count > 0)
+          throw new InvalidOperationException(
+              "formal verification surface changed during verification: " +
+              string.Join(", ", after.DirtyFiles));
+        if (!after.StagedFiles.SequenceEqual(decision.StagedFiles, StringComparer.Ordinal))
+          throw new InvalidOperationException("the Git index changed during formal verification");
+        stopwatch.Stop();
+        if (stopwatch.Elapsed > TimeSpan.FromSeconds(300))
+          Serilog.Log.Warning("Git pre-commit formal verification exceeded 300s; the suite ran to completion");
+      });
+
+  // The single-scenario knob is consumed ONLY by TestTlaPlusScenario. Aggregate
+  // targets use ResolveAggregateTlaScenarios, which always returns every
+  // declared scenario, regardless of the parameter or environment variable.
+  [Parameter("Optional: scenario for TestTlaPlusScenario (aggregate targets always run every scenario)")]
   internal readonly string? TlaScenario;
 
-  private static IEnumerable<string> ResolveTlaScenarios(string? parameter)
+  internal static IEnumerable<string> ResolveAggregateTlaScenarios() =>
+      TlaPlusVerification.Scenarios;
+
+  internal static IEnumerable<string> ResolveTlaScenarios(string? parameter)
   {
     var configured = !string.IsNullOrWhiteSpace(parameter)
         ? parameter

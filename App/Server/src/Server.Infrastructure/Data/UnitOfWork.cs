@@ -8,9 +8,10 @@ namespace Server.Infrastructure.Data;
 /// <summary>
 /// Unit of Work implementation using EF Core DbContext.
 /// Leverages the EF Core execution strategy (CreateExecutionStrategy). The
-/// provider is configured with plain UseSqlServer — no EnableRetryOnFailure —
-/// so the strategy is single-attempt today; automatic retries on transient
-/// failures are the documented intent, not the current configuration.
+/// provider is configured with UseResilientSqlServer and EnableRetryOnFailure.
+/// The execution strategy retries the complete attempt on transient provider
+/// failures; each retry begins with a fresh transaction and audit scope, so
+/// per-attempt identity and duplicate-effect accounting remain explicit.
 /// Integrates AuditScope for transaction auditing.
 ///
 /// Transaction cleanup (rollback) runs on an independent, bounded
@@ -73,6 +74,17 @@ public class UnitOfWork : IUnitOfWork
   /// its FileLog save path has no timeout/policy knob — the record write's
   /// bound is the storage's own.
   /// </summary>
+  // EF's optional strategy token would also cancel the first attempt. Keep
+  // that established direct-caller behavior and apply the request token only
+  // when admitting a subsequent attempt.
+  internal static void ThrowIfRetryCancelled(CancellationToken cancellationToken, int attempt)
+  {
+    if (attempt > 0)
+    {
+      cancellationToken.ThrowIfCancellationRequested();
+    }
+  }
+
   private CancellationTokenSource NewCleanupCts() => new(CleanupTimeout);
 
   private readonly AppDbContext _dbContext;
@@ -88,11 +100,22 @@ public class UnitOfWork : IUnitOfWork
     Func<CancellationToken, Task<Result<T>>> operation,
     CancellationToken cancellationToken = default)
   {
-    // Use EF Core execution strategy for retry logic
+    // Use EF Core execution strategy for retry logic. Its optional token is
+    // deliberately not used for the initial attempt: UnitOfWork's public
+    // contract admits an already-cancelled direct caller. The explicit guard
+    // below is the retry-admission boundary and keeps cleanup tokens independent.
     var strategy = _dbContext.Database.CreateExecutionStrategy();
+    var attempt = 0;
 
     return await strategy.ExecuteAsync(async () =>
     {
+      ThrowIfRetryCancelled(cancellationToken, attempt);
+      attempt++;
+
+      // A retry is a new attempt, not a continuation of the failed attempt's
+      // tracked state. Clear stale entities before opening the fresh transaction.
+      _dbContext.ChangeTracker.Clear();
+
       // Begin transaction — resource allocation is NOT governed by the
       // request's cancellation (D-X): an already-cancelled request still
       // opens the transaction so the attempt enters the protocol, the
@@ -166,7 +189,7 @@ public class UnitOfWork : IUnitOfWork
         // Creation failure: no record, no operation — but the begun
         // transaction still settles (round-5 §3: every resource path
         // disposes; a disposal failure never overrides the creation failure).
-        await DisposeSecondaryAsync(transaction, "transaction");
+        await DisposeSecondaryAsync(transaction, "transaction-creation-failure");
         throw;
       }
 

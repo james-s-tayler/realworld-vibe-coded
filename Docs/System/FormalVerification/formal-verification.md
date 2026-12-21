@@ -1,12 +1,12 @@
 # Formal verification (TLA+ / TlaLink)
 
-The core request execution framework — the MediatR pipeline behaviors,
-`TransactionBehavior`, `IUnitOfWork`/`UnitOfWork`, the `Result<T>` contract
-and the audit infrastructure — is mechanically verified. TLA+ model checking
-asks whether the implemented contracts hold under every interleaving; TlaLink
-keeps the models, the C# implementation and the evidence honest together; the
-`TestTlaPlus` Nuke target wires the whole thing into the normal engineering
-workflow.
+Selected framework properties are mechanically model-checked, with bounded
+implementation correspondence and supplementary executable verification.
+TLA+ model checking asks whether the implemented contracts hold under every
+interleaving; TlaLink keeps the models, the C# implementation and the evidence
+honest together; the `TestTlaPlus` Nuke target wires the full aggregate into
+the normal engineering workflow. This is not a claim that the entire framework
+is correct.
 
 This document is the project half of the formal verification: what is
 modelled, how each scenario is structured, how to run the suite, and where
@@ -26,10 +26,13 @@ project's phase structure but drives it from C# (no Conduit-owned bash
 layer).
 
 ```
-./build.sh TestTlaPlus                        # all scenarios (smoke, transaction, pipeline, audit)
-./build.sh TestTlaPlus --TlaScenario audit    # one scenario (or TLALINK_SCENARIO=audit)
-./build.sh TestTlaPlusAcceptance              # STRICT: acceptance must be ACCEPTED
+./build.sh TestTlaPlus                           # FULL aggregate; overrides cannot reduce it
+./build.sh TestTlaPlusScenario --TlaScenario audit  # one development scenario
+./build.sh TestTlaPlusAcceptance                 # STRICT FULL aggregate; acceptance must be ACCEPTED
 ```
+
+`TLALINK_SCENARIO` is consumed only by `TestTlaPlusScenario`; it never reduces
+`TestTlaPlus` or `TestTlaPlusAcceptance`.
 
 Each scenario's phases:
 
@@ -49,8 +52,7 @@ The suite fails closed: a missing container repo, image or engine is an error,
 never a silent skip. Environment overrides (no machine-specific absolute paths
 are committed): `TLALINK_CONTAINER_REPO` (the container checkout),
 `TLALINK_IMAGE` (the image reference; default: the pin from the container
-repo's `pins.env`), `TLALINK_ENGINE` (docker|podman; default: the first engine
-on PATH that can see the image), `TLALINK_EVIDENCE_ROOT` (the host evidence
+repo's `pins.env`), `TLALINK_ENGINE` (optional explicit override; Docker is the default), `TLALINK_EVIDENCE_ROOT` (the host evidence
 root; default `evidence/tlaplus-dev`), `TLALINK_SCENARIO` (one scenario).
 
 ## The evidence layout
@@ -88,7 +90,10 @@ follows the same shape:
   it guards has gone soft.
 - **witnesses** — the liveness/progress check: each declared situation is
   reachable (settle-style escapes: the situation occurs, or the run settles
-  into a regime where it can no longer arise). Expected outcome: `passed`.
+  into a regime where it can no longer arise). The original temporal witnesses
+  are expected to `pass`. Dedicated negated-invariant reachability configurations
+  are expected to **reject** with their named TLC2110 counterexample, while
+  action-disabled controls are expected to `pass`.
 - **trace** (as bound) — trace conformance: the real C# is instrumented at
   `(* @link ... *)` bindings and driven through a scenario; the recorded
   execution is checked against the model. Expected outcome: `passed`, with a
@@ -110,13 +115,19 @@ scenario generalises its shape.
 The core contract: a command opens a transaction, the handler runs inside
 it, `result.IsSuccess` (Ok/Created/NoContent) authorizes the commit, an
 unsuccessful Result authorizes the rollback; the EF Core execution strategy
-wraps the lifecycle. Modelled implementation facts: `ExceptionHandlingBehavior`
-sits inside `TransactionBehavior` (handler exceptions become Results before
-the strategy sees them); the configured strategy is single-attempt (no
-`EnableRetryOnFailure`) against the doc comment's retry promise — both worlds
-are modelled (`MaxAttempts`/`RetryOnTransientFailure`); the audit scope is
-discarded on the exception path; rollback reuses the cancellation token; an
-ambiguous commit (database landed, acknowledgement lost) is its own outcome.
+wraps the lifecycle. Production now uses `AppDbContextExtensions.UseResilientSqlServer`
+with `EnableRetryOnFailure(maxRetryCount: 1)`, so the configured bound is one
+retry after the initial attempt (two total attempts). `ExceptionHandlingBehavior`
+rethrows transient provider failures and `TransientRetryException` so the
+strategy can make the retry decision; deterministic failures still become
+Results. `UnitOfWork` clears EF change tracking at each attempt and applies an
+explicit retry-admission cancellation guard while preserving independent
+cleanup tokens. The audit scope is disposed with contained secondary failures;
+an ambiguous commit (database landed, acknowledgement lost) remains its own
+outcome. The dedicated `RetryProtocol.tla` model additionally checks retry
+eligibility, budget, audit completeness, outcome consistency and identity
+defect controls; it does not by itself prove a production command journal or
+concurrent deduplication.
 
 9 safety invariants — `TypeOK`, `NoCommitOnFailure`, `SuccessRequiresCommit`,
 `SingleTerminalOutcome`, `TransactionCleanup`, `CancellationSafety`,
@@ -227,14 +238,13 @@ The three substantive components carry one correspondence obligation each
 (`transaction-correspondence`, `pipeline-correspondence`,
 `audit-correspondence`) — claim, assumptions and fingerprinted inputs
 (bound sources, model, config, scope) in the component JSON. The recorded
-decisions' origin is **agent**: recorded by the implementing agent on the
-strength of the adversarial spec review
-(`spec-review-notes.md`) and the trace evidence, with the authority level
-disclosed in the decision file (`reviewer`, `origin`, `rationale`). The
-mechanism supports human authority natively: an obligation declares the
-required `origin`, and a review whose origin does not match reads as
-`origin-mismatch` — flipping an obligation to `origin: "human"` re-opens
-the review for a human decision without re-recording anything. The smoke
+decisions use **human origin** with **pending disposition**: the implementing
+agent records an honest pending marker on the strength of the adversarial spec
+review (`spec-review-notes.md`) and the trace evidence. The operator-only
+acceptance path later records the accepted decision and its current
+fingerprints; origin-mismatch, stale or rejected decisions fail closed. The
+authority level remains disclosed in the decision file (`reviewer`, `origin`,
+`rationale`). The smoke
 component carries no obligation: its claim is the wiring proof (the
 miniature protocol generalises into the transaction lifecycle), not a C#
 correspondence.
@@ -319,34 +329,38 @@ machinery, and anything the §9 assumptions list excludes.
 
 ## Execution time and the pre-commit decision
 
-Measured on this host: the model-checking suite end to end **~25 s**
-(warm result store) / **~45 s** cold (fresh evidence root); the full gate
-including the trace stages and the server build the bound sources compile
-against (`DependsOn(BuildServer)`) **~110 s** with a warm server build (the
-trace stages grew with the result-failure/commit-failure modes and the
-audit-record verification; a cold machine adds the server build itself).
+Measured on this host: the full four-scenario aggregate, including trace
+stages and the server build the bound sources compile against
+(`DependsOn(BuildServer)`), takes **~2–3 minutes** with a warm server build;
+a cold machine adds the server build itself. The expanded witness and trace
+controls are included in that measurement.
 That lands inside the reference project's 300 s pre-commit budget —
 over-budget runs warn, they never silently skip. The reference project's
 operator decision for its own suite (full suite in pre-commit, 300 s
 budget, warn-only) is the house pattern: the pre-commit hook
-(`.husky/pre-commit`) runs `TestTlaPlus` on staged `formal/` and
-verification-engine changes; a missing container toolchain fails the commit
-(fail-closed, never a silent skip).
+(`.husky/pre-commit`) delegates to `GitPreCommitFormal`. That Nuke target
+derives the declared component surface from the TlaLink declarations and
+includes the entire `App/Server/src` production tree and all `Task/Runner/Nuke`
+infrastructure trees, so transitive dependencies and build-input changes cannot
+escape. It rejects every unstaged or untracked surface input, including ignored
+declared inputs, and runs the
+FULL `TestTlaPlus` aggregate when required. Missing toolchains and discovery failures fail the commit;
+they are never silent skips.
 
 **Local-only acceptance.** The CI job that mirrored this target was removed
 with the local-only decision: the pinned `tlalink-container` image is a
 local/pre-commit concern, and CI keeps the test matrix (TestServer,
 TestClient, E2E, Postman) without the formal-surface prerequisite. The
 prerequisite that remains is local: the sibling `tlalink-container` repo
-with its pinned image (`tlalink-container:local`, engine podman on this
+with its pinned image (`tlalink-container:local`, engine docker on this
 host).
 
 ## Running it
 
 ```
-./build.sh TestTlaPlus        # all scenarios; fails on any non-green stage
-./build.sh TestTlaPlus --TlaScenario transaction
-./build.sh TestTlaPlusAcceptance   # strict authorized acceptance
+./build.sh TestTlaPlus                         # FULL aggregate
+./build.sh TestTlaPlusScenario --TlaScenario transaction  # development only
+./build.sh TestTlaPlusAcceptance               # strict FULL authorized acceptance
 ```
 
 Evidence per scenario: `evidence/tlaplus-dev/<scenario>/run/` (stage

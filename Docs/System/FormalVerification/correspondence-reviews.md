@@ -25,6 +25,17 @@ not a satisfied requirement. (Whether the origin check is an enforced authority
 boundary or a caller-supplied declaration is investigated under finding 2 —
 report §18.)
 
+**Round-7 update.** The correspondence inputs now include the production retry
+helper and registrations, the SQL Server-backed trace workload, the dedicated
+retry model inputs, and `TlaPlusVerification.cs`. The final aggregate run
+completed all declared stages, and the current agent-recorded `pending`
+decisions produce the development gate's expected WF015 classification while
+its acceptance reports remain `not-accepted`. Strict acceptance still requires
+genuine operator approval. The
+review material also records the unresolved non-idempotent recovery, concurrent
+deduplication, and command/tenant identity obligations rather than implying
+that model checking proves them.
+
 ---
 
 ## 1. `transaction-correspondence`
@@ -45,7 +56,7 @@ framework files — `App/Server/src/Server.SharedKernel/MediatR/TransactionBehav
 and `App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs` — referenced,
 never modified. The workload (`formal/TransactionTrace.cs`) drives them
 through the real MediatR DI registration (the four behaviors closed-generic
-in `MediatrConfigs` order) against a real `AppDbContext` on in-memory SQLite,
+in `MediatrConfigs` order) against a real `AppDbContext` on file-backed SQLite,
 with Audit.NET's file provider (`InsertOnEnd`).
 
 **Observation points (ten bindings).** `BeginAttempt1` ← the command-path
@@ -157,10 +168,9 @@ and `QueryRequestCompleted`, interleaved with the shared `EnterLogging` /
 
 **Assumptions.** Behavior lifecycles are represented by entry and exit
 moments (intermediate statements are not capture sites). The pipeline
-model's exit action covers both commit and rollback exits, but the
-`ExitFromTransaction` binding is anchored at the commit branch's log — the
-failure branch's exit is covered by the transaction target's
-`RollbackConfirmed`, not here (recorded limitation, verification report §9).
+model's exit action covers both commit and rollback exits. `ExitFromTransaction`
+is bound to the actual `return response;` statement, so the exit is observed
+without inferring a database outcome from application-result telemetry.
 One request per execution; prefix-validated trace.
 
 **What the model checker establishes.** 11 safety invariants + progress +

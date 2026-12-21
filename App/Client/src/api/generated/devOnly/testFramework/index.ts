@@ -14,6 +14,8 @@ import { PersistThenFailRequestBuilderRequestsMetadata, type PersistThenFailRequ
 // @ts-ignore
 import { PreCancelledRequestBuilderRequestsMetadata, type PreCancelledRequestBuilder } from './preCancelled/index.js';
 // @ts-ignore
+import { RetryRequestBuilderRequestsMetadata, type RetryRequestBuilder } from './retry/index.js';
+// @ts-ignore
 import { SqlCommandTimeoutRequestBuilderRequestsMetadata, type SqlCommandTimeoutRequestBuilder } from './sqlCommandTimeout/index.js';
 // @ts-ignore
 import { ThrowAfterFlushRequestBuilderRequestsMetadata, type ThrowAfterFlushRequestBuilder } from './throwAfterFlush/index.js';
@@ -49,6 +51,10 @@ export interface TestFrameworkRequestBuilder extends BaseRequestBuilder<TestFram
      */
     get preCancelled(): PreCancelledRequestBuilder;
     /**
+     * The retry property
+     */
+    get retry(): RetryRequestBuilder;
+    /**
      * The sqlCommandTimeout property
      */
     get sqlCommandTimeout(): SqlCommandTimeoutRequestBuilder;
@@ -82,6 +88,9 @@ export const TestFrameworkRequestBuilderNavigationMetadata: Record<Exclude<keyof
     },
     preCancelled: {
         requestsMetadata: PreCancelledRequestBuilderRequestsMetadata,
+    },
+    retry: {
+        requestsMetadata: RetryRequestBuilderRequestsMetadata,
     },
     sqlCommandTimeout: {
         requestsMetadata: SqlCommandTimeoutRequestBuilderRequestsMetadata,

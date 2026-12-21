@@ -303,6 +303,15 @@ export function createFrameworkMarkerRequestFromDiscriminatorValue(parseNode: Pa
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {FrameworkRetryRequest}
+ */
+// @ts-ignore
+export function createFrameworkRetryRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoFrameworkRetryRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {InviteRequest}
  */
 // @ts-ignore
@@ -688,6 +697,18 @@ export function deserializeIntoFrameworkMarkerRequest(frameworkMarkerRequest: Pa
 }
 /**
  * The deserialization information for the current model
+ * @param FrameworkRetryRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoFrameworkRetryRequest(frameworkRetryRequest: Partial<FrameworkRetryRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "marker": n => { frameworkRetryRequest.marker = n.getStringValue(); },
+        "scenario": n => { frameworkRetryRequest.scenario = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param InviteRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -983,6 +1004,19 @@ export interface FrameworkMarkerRequest extends Parsable {
      * A unique token for this scenario run.
      */
     marker?: string | null;
+}
+/**
+ * DevOnly retry scenario input. Scenario is optional so the originaltransient-once scenario remains compatible with the marker-only request.
+ */
+export interface FrameworkRetryRequest extends Parsable {
+    /**
+     * Unique token for this scenario run.
+     */
+    marker?: string | null;
+    /**
+     * Controlled failure class; defaults to transient-once.
+     */
+    scenario?: string | null;
 }
 export interface InviteRequest extends Parsable {
     /**
@@ -1308,6 +1342,18 @@ export function serializeFeatureManagementSection(writer: SerializationWriter, f
 export function serializeFrameworkMarkerRequest(writer: SerializationWriter, frameworkMarkerRequest: Partial<FrameworkMarkerRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!frameworkMarkerRequest || isSerializingDerivedType) { return; }
     writer.writeStringValue("marker", frameworkMarkerRequest.marker);
+}
+/**
+ * Serializes information the current object
+ * @param FrameworkRetryRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeFrameworkRetryRequest(writer: SerializationWriter, frameworkRetryRequest: Partial<FrameworkRetryRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!frameworkRetryRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("marker", frameworkRetryRequest.marker);
+    writer.writeStringValue("scenario", frameworkRetryRequest.scenario);
 }
 /**
  * Serializes information the current object

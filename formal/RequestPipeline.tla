@@ -1,4 +1,4 @@
-﻿----------------------------- MODULE RequestPipeline -----------------------------
+----------------------------- MODULE RequestPipeline -----------------------------
 (***
  Conduit MediatR request pipeline — formal model of the pipeline COMPOSITION:
  Server.Web/Configurations/MediatrConfigs.cs (registration order), the four
@@ -156,7 +156,8 @@ CONSTANTS
     MapExceptionToSuccess,      \* TRUE: handler exceptions map to success.
     ResultDrift,                \* TRUE: a Critical result propagates as Unavailable.
     PrematureResponse,          \* TRUE: success response before commit confirmation.
-    ExceptionHandlingOutermost  \* TRUE: infra exceptions converted, not escaping.
+    ExceptionHandlingOutermost,  \* TRUE: infra exceptions converted, not escaping.
+    WitnessActionsEnabled       \* TRUE: request entry enabled; FALSE disables all request witnesses.
 
 VARIABLES
     reqKind,            \* "None"|"Command"|"Query"
@@ -219,6 +220,7 @@ Init ==
    queries — MediatrConfigs reflects over ICommand<> and IQuery<> alike).
    ----------------------------------------------------------------------- *)
 SendRequest(kind) ==
+    /\ WitnessActionsEnabled
     /\ reqKind = "None"
     /\ reqKind' = kind
     /\ pos' = "Tracing"
@@ -412,7 +414,7 @@ ExitExceptionHandling ==
        \* opened no transaction (the pass-through), so there is no
        \* transaction to exit — the transaction behavior's unwind is
        \* vacuous for queries. Commands take the transaction exit
-       \* (ExitFromTransaction, bound to the commit-branch log). *)
+       \* (ExitFromTransaction, bound to the actual return response statement). *)
     /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
                    converted, escaped, infraFailed, handlerException,
                    txOpened, txOutcome, responseSent, queryWrites>>
@@ -434,7 +436,7 @@ DecideTransaction ==
                    converted, escaped, infraFailed, handlerException,
                    txOpened, responseSent, queryWrites>>
 
-(* @link {"bind":[{"id":"ConduitPipeline::ExitFromTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Transaction committed for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::ExitFromTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitPipeline::ExitFromTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ReturnStatement","tokens":"return response;"}}],"capture":[{"binding":"ConduitPipeline::ExitFromTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The actual behavior exit; no database-outcome claim is inferred from application-result telemetry."}]} *)
 ExitFromTransaction ==
     /\ pos = "RetTransaction"
     /\ (reqKind = "Query" \/ txOutcome # "Pending")
@@ -685,6 +687,18 @@ SettlesPipeline ==
    where it can no longer arise. Responded is terminal, so a settled
    state without the witnessed outcome is absorbing.
    ----------------------------------------------------------------------- *)
+(* Negated state invariants for dedicated reachability configurations. TLC
+   must produce the intended counterexample; the escape-shaped properties
+   above remain starvation/liveness properties, not existential proof. *)
+NoQueryCompletedWitness ==
+    ~(reqKind = "Query" /\ pos = "Responded")
+NoCommittedSuccessResponseWitness ==
+    ~(txOutcome = "Committed" /\ responseSent = "Success")
+NoCommittedWithoutResponseWitness ==
+    ~(txOutcome = "Committed" /\ pos = "Responded" /\ responseSent = "None")
+NoEscapedErrorWitness ==
+    ~(pos = "Responded" /\ responseSent = "Error" /\ escaped)
+
 WitnessQueryCompleted ==
     <>(reqKind = "Query" /\ pos = "Responded") \/ <>[](reqKind # "Query")
 

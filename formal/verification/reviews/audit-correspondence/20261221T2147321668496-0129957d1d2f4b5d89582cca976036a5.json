@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "4D0CA2867F058B52B5834405F299FD3022401D66F30257866648CCD43BFE30A6",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 final SQL Server retry evidence and documentation refresh; operator acceptance remains outstanding.",
+  "recorded_at": "2026-12-21T21:47:32.1667827+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "2945f4df0b8a069a3b9c5382d770d4a16575cf4dd7f900c2d62292b50bb98861",
+    "../Task/Runner/Nuke/TlaPlusVerification.cs": "77715c5de6b930a3a09abd67e2dd19839957801072237af17c164c4eb22f15d5",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "2aa9deb1e69121f3c7587003faf81bb60f1e6080a43d3843e7225715d6d4f7c8",
+    "TransactionTrace.cs": "d5c8547cff05b19832fea452b6968f8e4f1d0d6ee951f41be622f59eea803283",
+    "TransactionAudit.tla": "615bd463f46937b7ec6a1f25c94832086fa5ecf9bcb199810d34d46c3e28c22f",
+    "TransactionAudit.cfg": "e40185a8d9688fab8a7ee0d02fd7f0c5e26ae97c073d90afb08e36211bdd792c",
+    "scope.json": "49c2696d7f5ab1573c5c06ca98acc3fa48a4fa9bf5e5c33ed04a2568d2965d6b",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "9e043c572ce78d00a1f4bc74dbc14caa04459322d5d68995de7cca58c53eaab2",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "1c288ea1e4711e13e80f424ca8b083e968a4221b75e9aa1d55bb8b8065bf581f",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d639ad6818e10bbb00418606b1b500ce50bba53e018ed5d35187af566bfe88b6"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

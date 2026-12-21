@@ -82,6 +82,14 @@ Now you can quickly attach by selecting this configuration from the run menu.
 - Ensure source code is properly mounted as a volume in docker-compose.yml
 - Check container logs: `docker logs localdev-api-1`
 
+## Development dependency ports
+
+`docker-compose.dev-deps.yml` defaults Seq to host port `15341` and Prometheus
+to `19090`, leaving the engine-monitoring stack's `5341` and `9090` ports
+available. Nuke applies the worktree port offset on top of these bases through
+`GetWorktreeEnvVars`, so independent checkouts do not contend for the same
+host ports. Internal container addresses remain unchanged.
+
 ## Additional Resources
 
 - [vsdbg GitHub Repository](https://github.com/microsoft/vsdbg)

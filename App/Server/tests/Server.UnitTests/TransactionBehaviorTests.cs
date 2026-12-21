@@ -297,6 +297,46 @@ public class TransactionBehaviorTests
     observed.ShouldBe(cts.Token);
   }
 
+  [Fact]
+  public async Task Handle_WhenRollbackIsUnconfirmed_LogsApplicationResultInsteadOfDatabaseOutcome()
+  {
+    // The unit of work can preserve an unsuccessful handler Result when its
+    // rollback fails. The outer behavior must not turn that Result into a
+    // claim that the database rollback succeeded.
+    var logger = new ListLogger<TransactionBehavior<TestCommand, string>>();
+    var behavior = new TransactionBehavior<TestCommand, string>(_unitOfWork, logger);
+    var error = Result<string>.Error(new ErrorDetail("Error", "rollback failed"));
+    _unitOfWork.ExecuteInTransactionAsync(
+      Arg.Any<Func<CancellationToken, Task<Result<string>>>>(),
+      Arg.Any<CancellationToken>())
+      .Returns(_ => Task.FromResult(error));
+
+    await behavior.Handle(new TestCommand(), _ => Task.FromResult(error), CancellationToken.None);
+
+    logger.Messages.Any(message =>
+      message.Contains("Transaction rolled back", StringComparison.Ordinal)).ShouldBeFalse();
+    logger.Messages.Any(message =>
+      message.Contains("Transaction application result", StringComparison.Ordinal) &&
+      message.Contains(error.Status.ToString(), StringComparison.Ordinal)).ShouldBeTrue();
+  }
+
+  private sealed class ListLogger<T> : ILogger<T>
+  {
+    public List<string> Messages { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(
+      LogLevel logLevel,
+      EventId eventId,
+      TState state,
+      Exception? exception,
+      Func<TState, Exception?, string> formatter) =>
+      Messages.Add(formatter(state, exception));
+  }
+
   // Test command and query classes
   private record TestCommand : ICommand<string>;
 

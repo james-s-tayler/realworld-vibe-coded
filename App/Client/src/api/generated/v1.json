@@ -4308,6 +4308,104 @@
         }
       }
     },
+    "/dev-only/test-framework/retry": {
+      "post": {
+        "tags": [
+          "Dev-Only"
+        ],
+        "summary": "Framework verification - transient retry",
+        "description": "Retries a transient failure through the real pipeline and commits exactly one mutation.",
+        "operationId": "ServerWebDevOnlyEndpointsFrameworkFrameworkRetry",
+        "requestBody": {
+          "x-name": "FrameworkRetryRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrameworkRetryRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/dev-only/test-framework/sql-command-timeout": {
       "post": {
         "tags": [
@@ -5498,6 +5596,28 @@
             "maxLength": 50,
             "minLength": 0,
             "nullable": false
+          }
+        }
+      },
+      "FrameworkRetryRequest": {
+        "type": "object",
+        "description": "DevOnly retry scenario input. Scenario is optional so the original\ntransient-once scenario remains compatible with the marker-only request.",
+        "additionalProperties": false,
+        "required": [
+          "marker"
+        ],
+        "properties": {
+          "marker": {
+            "type": "string",
+            "description": "Unique token for this scenario run.",
+            "maxLength": 50,
+            "minLength": 0,
+            "nullable": false
+          },
+          "scenario": {
+            "type": "string",
+            "description": "Controlled failure class; defaults to transient-once.",
+            "nullable": true
           }
         }
       },

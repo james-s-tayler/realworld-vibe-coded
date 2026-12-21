@@ -1,9 +1,9 @@
-﻿// TransactionTrace — the TlaLink trace workload for TransactionProtocol.tla.
+// TransactionTrace — the TlaLink trace workload for TransactionProtocol.tla.
 //
 // Drives ONE real Conduit command execution through the real MediatR
 // pipeline (Tracing, Logging, Transaction, ExceptionHandling behaviors over
 // TransactionBehavior -> UnitOfWork.ExecuteInTransactionAsync -> EF Core
-// transaction on an in-memory SQLite AppDbContext) so the @link-instrumented
+// transaction on the Docker SQL Server 2022 AppDbContext) so the @link-instrumented
 // tokens in TransactionBehavior.cs and UnitOfWork.cs emit the model trace:
 //
 //   BeginAttempt1, TransactionCreated, HandlerRunning, HandlerSucceeds,
@@ -38,6 +38,11 @@
 //              effect SURVIVES the lost acknowledgement (the model's
 //              Ambiguous world: effects landed, nothing confirmed).
 //              Expected: trace conforms.
+//   sql-retry — SQL Server transient retry conformance: the first attempt
+//              flushes and throws TransientRetryException; the real SQL Server
+//              execution strategy retries with fresh state and commits once.
+//              Expected: two audit attempts (RolledBack then Committed), one
+//              durable mutation, and a conforming terminal trace.
 //   result-failure — unsuccessful-Result conformance: the handler performs
 //              its mutation and flush, then returns an unsuccessful Result.
 //              The unit of work's failure branch rolls back and records the
@@ -48,6 +53,10 @@
 //              every outcome) followed by the rollback path, never
 //              CommitIssued — a failing handler cannot produce a successful-
 //              path observation. Expected: trace conforms.
+//   result-failure-contradiction — negative control: the rolled-back execution
+//              is followed by an independent committed observation. The model
+//              has no witness for that incompatible hidden execution.
+//              Expected: trace rejected (TL511).
 //   audit-failure — audit-persistence-failure conformance (round-2 phase
 //              5.1): the command mutates, the commit succeeds, and the
 //              audit provider's persistence insert fails (a throwing
@@ -68,6 +77,7 @@
 // (TraceRuntime.Complete); args[1] (optional) is the mode.
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Audit.Core;
 using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
@@ -110,13 +120,10 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
   {
     // PV014: a repository mutation auto-saves inside the open transaction —
     // the mutation plus its save is the audit model's FlushEntityEvents
-    // (one mutation, one entity-event flush). ChangeCheck is the
-    // rowversion concurrency token: SQL Server generates it store-side;
-    // SQLite has no store generation, so the workload seeds it.
+    // (one mutation, one entity-event flush). SQL Server generates the
+    // rowversion concurrency token store-side through the real AppDbContext.
     var author = new Author(Guid.NewGuid(), "trace-author", "traced", null);
-    author.ChangeCheck = new byte[] { 1 };
     _dbContext.Authors.Add(author);
-    _dbContext.Entry(author).Property(nameof(EntityBase.ChangeCheck)).IsModified = true;
     await _dbContext.SaveChangesAsync(cancellationToken);
 
     if (Program.CommitFailureMode)
@@ -135,6 +142,15 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
       // The mutation above flushed inside the open transaction; the
       // unsuccessful Result authorizes the rollback, which discards it.
       return Result<string>.Invalid(new ErrorDetail("trace-failure", "The traced command failed deliberately."));
+    }
+
+    if (Program.RetryMode == "sql-retry" &&
+        Interlocked.Increment(ref Program.RetryAttempts) == 1)
+    {
+      // ExceptionHandlingBehavior deliberately rethrows this transient
+      // exception; the SQL Server execution strategy must replay the whole
+      // attempt with fresh change-tracker state.
+      throw new TransientRetryException("SQL Server trace transient failure");
     }
 
     return Result<string>.Success("trace");
@@ -159,30 +175,6 @@ public sealed class TestQueryHandler : IQueryHandler<TestQuery, string>
     var result = Result<string>.Success("query-result");
     string observedQueryResultStatus = result.Status.ToString();
     return Task.FromResult(result);
-  }
-}
-
-/// <summary>
-/// Trace scaffolding: the workload's SQLite database has no store-side
-/// rowversion generation, so the rowversion concurrency token the real app
-/// gets from SQL Server (ChangeCheck, IsRowVersion in AppDbContext's model)
-/// would insert NULL and violate the NOT NULL column. The derived context
-/// makes the property value-generated-never for the trace (the handler
-/// seeds the value); model, pipeline, transaction and save pipeline are the
-/// real AppDbContext's.
-/// </summary>
-internal sealed class TraceAppDbContext : AppDbContext
-{
-  public TraceAppDbContext(
-    IMultiTenantContextAccessor multiTenantContextAccessor,
-    DbContextOptions<AppDbContext> options,
-    IDomainEventDispatcher? dispatcher)
-    : base(multiTenantContextAccessor, options, dispatcher) { }
-
-  protected override void OnModelCreating(ModelBuilder modelBuilder)
-  {
-    base.OnModelCreating(modelBuilder);
-    modelBuilder.Entity<Author>().Property(a => a.ChangeCheck).ValueGeneratedNever();
   }
 }
 
@@ -284,36 +276,36 @@ internal static class Program
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
   internal static bool ResultFailureMode;
 
+  /// <summary>SQL Server retry mode and its observed attempt count.</summary>
+  internal static string RetryMode = "";
+  internal static int RetryAttempts;
+
   static async Task Main(string[] args)
   {
     string mode = args.Length > 1 ? args[1] : "healthy";
-    if (mode is not ("healthy" or "corrupt" or "commit-failure" or "commit-ack-lost" or "result-failure" or "audit-failure" or "query" or "pre-cancelled"))
+    if (mode is not ("healthy" or "corrupt" or "missing-disposal" or "commit-failure" or "commit-ack-lost"
+                     or "result-failure" or "result-failure-contradiction" or "audit-failure"
+                     or "query" or "pre-cancelled" or "sql-retry"))
     {
       throw new ArgumentException(
-          "Expected healthy, corrupt, commit-failure, commit-ack-lost, result-failure, audit-failure, query or pre-cancelled workload mode.");
+          "Expected healthy, corrupt, missing-disposal, commit-failure, commit-ack-lost, result-failure, result-failure-contradiction, audit-failure, query, pre-cancelled or sql-retry workload mode.");
     }
 
     CommitFailureMode = mode == "commit-failure";
-    ResultFailureMode = mode == "result-failure";
+    ResultFailureMode = mode is "result-failure" or "result-failure-contradiction";
+    RetryMode = mode == "sql-retry" ? mode : "";
+    RetryAttempts = 0;
 
-    // Microsoft.Data.Sqlite resolves its native library from the app
-    // directory; the generated capture project has no NuGet runtime assets,
-    // so stage the shared framework's linux-x64 native next to the workload
-    // before the first SQLite call. (Container-stable workspace path.)
-    const string NativeSource =
-        "/workspace/App/Server/src/Server.Web/bin/Debug/net10.0/runtimes/linux-x64/native/libe_sqlite3.so";
-    if (!File.Exists(NativeSource))
+    // TlaLink's generated capture project references the Windows reference
+    // assembly. Select the Unix runtime implementation before the first SQL
+    // connection, just as the server's own runtime asset selection does.
+    const string SqlClientRuntime =
+        "/workspace/App/Server/src/Server.Web/bin/Debug/net10.0/runtimes/unix/lib/net9.0/Microsoft.Data.SqlClient.dll";
+    if (!File.Exists(SqlClientRuntime))
     {
-      throw new FileNotFoundException(
-          "libe_sqlite3.so not found at " + NativeSource +
-          " — run the server build and keep the workload's native path in sync.", NativeSource);
+      throw new FileNotFoundException("Unix Microsoft.Data.SqlClient runtime is missing", SqlClientRuntime);
     }
-
-    string nativeTarget = Path.Combine(AppContext.BaseDirectory, "libe_sqlite3.so");
-    if (!File.Exists(nativeTarget))
-    {
-      File.Copy(NativeSource, nativeTarget);
-    }
+    File.Copy(SqlClientRuntime, Path.Combine(AppContext.BaseDirectory, "Microsoft.Data.SqlClient.dll"), overwrite: true);
 
     // Audit.NET: minimal file-log provider so UnitOfWork's
     // AuditScope.CreateAsync (EventType "DatabaseTransactionEvent") works.
@@ -357,21 +349,33 @@ internal static class Program
           .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
     }
 
-    // AppDbContext — the proven recipe from
-    // App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs
-    // CreateTestUnitOfWorkAsync: in-memory SQLite, Finbuckle accessor,
-    // null domain-event dispatcher, open connection + EnsureCreated.
-    var options = new DbContextOptionsBuilder<AppDbContext>()
-        .UseSqlite("DataSource=:memory:")
-        .Options;
+    // Every protocol trace uses the Docker SQL Server 2022 container. The
+    // retry mode invokes the production AppDbContextExtensions helper, so a
+    // disabled production retry configuration cannot be hidden by a separate
+    // trace-only strategy. Other modes retain single-attempt controls.
+    var databaseName = $"ConduitTrace{Guid.NewGuid():N}";
+    var connectionString = $"Server=dev-dependencies-sqlserver-1,1433;Database={databaseName};User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true";
+    var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
+    if (mode == "sql-retry")
+    {
+      optionsBuilder.UseResilientSqlServer(connectionString);
+    }
+    else
+    {
+      optionsBuilder.UseSqlServer(connectionString);
+    }
+    var options = optionsBuilder.Options;
+
     // The handler's repository mutation is a multi-tenant entity change:
     // Finbuckle rejects a change without a tenant context. The Finbuckle
     // accessor's context is read-only, so use the repo's fixed-context
     // test pattern (Server.IntegrationTests TestMultiTenantContextAccessor).
+    var tenantId = Guid.NewGuid().ToString();
     var multiTenantContextAccessor = new FixedMultiTenantContextAccessor(
-        new MultiTenantContext<TenantInfo>(new TenantInfo(Guid.NewGuid().ToString(), "trace", "Trace")));
-    var dbContext = new TraceAppDbContext(multiTenantContextAccessor, options, dispatcher: null);
-    await dbContext.Database.OpenConnectionAsync();
+        new MultiTenantContext<TenantInfo>(new TenantInfo(tenantId, "trace", "Trace")));
+    var dbContext = new AppDbContext(multiTenantContextAccessor, options, dispatcher: null);
+    // EnsureCreated creates the disposable SQL Server database and schema;
+    // opening a connection first would fail because the database does not yet exist.
     await dbContext.Database.EnsureCreatedAsync();
 
     var services = new ServiceCollection();
@@ -455,7 +459,7 @@ internal static class Program
     using var serviceProvider = services.BuildServiceProvider();
     using var scope = serviceProvider.CreateScope();
 
-    if (mode == "healthy")
+    if (mode is "healthy" or "missing-disposal" or "sql-retry")
     {
       // The real pipeline: IMediator -> Tracing -> Logging -> Transaction
       // (TransactionBehavior delegates to the unit of work) ->
@@ -490,7 +494,7 @@ internal static class Program
             $"Corrupt control run failed: IsSuccess={result.IsSuccess}, Value={result.Value}.");
       }
     }
-    else if (mode == "result-failure")
+    else if (mode is "result-failure" or "result-failure-contradiction")
     {
       // Unsuccessful-Result mode: the handler's failure Result propagates
       // through the pipeline; the unit of work's failure branch rolls back
@@ -680,6 +684,58 @@ internal static class Program
       }
     }
 
+    // Independent durable-state observation for the commit-fault worlds and
+    // the incompatible hidden-outcome negative control. A second
+    // context/connection reads the file-backed database after the pipeline
+    // has returned; the declaration is the DurableCommitObserved trace
+    // binding's capture point. The caller's record remains unclassified.
+    if (mode is "commit-failure" or "commit-ack-lost" or "result-failure-contradiction")
+    {
+      await using var independentContext = new AppDbContext(
+          new FixedMultiTenantContextAccessor(
+              new MultiTenantContext<TenantInfo>(new TenantInfo(tenantId, "trace", "Trace"))),
+          options, dispatcher: null);
+      if (mode == "result-failure-contradiction")
+      {
+        // The model has already taken RollbackConfirmed. Commit a separate
+        // hidden execution through this independent context, then read the
+        // durable state back through the same context: the contradiction is a
+        // real database observation, not an assigned trace value.
+        var hiddenAuthor = new Author(Guid.NewGuid(), "hidden-trace-author", "hidden", null);
+        independentContext.Authors.Add(hiddenAuthor);
+        await independentContext.SaveChangesAsync(CancellationToken.None);
+      }
+      var durableAuthorCount = await independentContext.Authors.CountAsync();
+      string durableDatabaseOutcome = durableAuthorCount > 0 ? "Committed" : "RolledBack";
+      if (mode == "commit-ack-lost" && durableDatabaseOutcome != "Committed")
+      {
+        throw new InvalidOperationException(
+            "Commit-ack-lost mode: independent observation did not confirm the committed effect.");
+      }
+      if (mode == "commit-failure" && durableDatabaseOutcome != "RolledBack")
+      {
+        throw new InvalidOperationException(
+            "Commit-failure mode: independent observation did not confirm the rollback.");
+      }
+    }
+
+    if (mode == "sql-retry")
+    {
+      // Confirmed commits do not pass through DurableCommitObserved, which
+      // refines an Ambiguous pre-state. Read the durable effect independently
+      // without assigning that binding to this different observation point.
+      await using var independentContext = new AppDbContext(
+          new FixedMultiTenantContextAccessor(
+              new MultiTenantContext<TenantInfo>(new TenantInfo(tenantId, "trace", "Trace"))),
+          options, dispatcher: null);
+      var retryAuthorCount = await independentContext.Authors.CountAsync();
+      if (retryAuthorCount != 1)
+      {
+        throw new InvalidOperationException(
+            $"SQL Server retry mode: expected exactly one durable mutation after retry, found {retryAuthorCount}.");
+      }
+    }
+
     // The outcome record's persistence — verified against the ACTUAL file
     // provider output after the pipeline returned (the AuditScope was
     // disposed at the unit of work's lambda end; InsertOnEnd wrote the
@@ -700,6 +756,7 @@ internal static class Program
     string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);
 
     TraceRuntime.Complete(args[0]);
+    if (mode == "missing-disposal") OmitDisposalEvents(args[0]);
 
     // Terminal presence AND position — the correspondence claim's terminal
     // obligation is MECHANICALLY required, not merely matched (§7 gap 1,
@@ -714,6 +771,35 @@ internal static class Program
     // control: omitting the terminal emission rejects with the named
     // diagnostic (round-4 evidence).
     RequireTerminalObservation(args[0], mode);
+  }
+
+  private static void OmitDisposalEvents(string tracePath)
+  {
+    var trace = JsonNode.Parse(File.ReadAllText(tracePath))?.AsObject()
+        ?? throw new InvalidOperationException("trace is not a JSON object");
+    if (trace["events"] is not JsonArray events)
+      throw new InvalidOperationException("trace has no events array");
+
+    var retained = events
+        .Where(eventNode => eventNode?["step"]?.GetValue<string>() != "ConduitTransaction::DisposeTransaction")
+        .Select(eventNode => eventNode!.AsObject())
+        .ToArray();
+    long next = 0;
+    foreach (var eventObject in retained)
+    {
+      // The workload is single-threaded and linear. Re-number after removing
+      // the disposal event and preserve a contiguous predecessor chain so the
+      // negative control reaches the intended model rejection, not TL510.
+      eventObject["sequence"] = ++next;
+      eventObject["predecessors"] = next == 1
+          ? new JsonArray()
+          : new JsonArray(JsonValue.Create(next - 1));
+      eventObject["causes"] = new JsonArray();
+    }
+    events.Clear();
+    foreach (var eventObject in retained) events.Add(eventObject);
+    trace["event_count"] = events.Count;
+    File.WriteAllText(tracePath, trace.ToJsonString());
   }
 
   /// <summary>
@@ -753,7 +839,9 @@ internal static class Program
     var target = emittedSteps[0].Split("::")[0];
     string[] requiredTerminals = target switch
     {
-      "ConduitTransaction" => ["ConduitTransaction::CommandSettled"],
+      "ConduitTransaction" => (mode == "commit-failure" || mode == "commit-ack-lost")
+          ? ["ConduitTransaction::CommandSettled", "ConduitTransaction::DurableCommitObserved"]
+          : ["ConduitTransaction::CommandSettled"],
       "ConduitPipeline" => mode == "query"
           ? ["ConduitPipeline::QueryRequestCompleted"]
           : ["ConduitPipeline::RequestCompleted"],
@@ -767,6 +855,7 @@ internal static class Program
     // other target closes at its terminal.
     string[] closingBindings = target switch
     {
+      "ConduitTransaction" => ["ConduitTransaction::CommandSettled"],
       "ConduitAudit" => ["ConduitAudit::WriteOutcomeRecord", "ConduitAudit::AuditPersistenceObserved"],
       _ => requiredTerminals,
     };
@@ -830,8 +919,8 @@ internal static class Program
   /// </summary>
   internal static string? ExpectedAuditStatus(string mode) => mode switch
   {
-    "healthy" or "corrupt" => "Committed",
-    "result-failure" => "RolledBack",
+    "healthy" or "corrupt" or "missing-disposal" or "sql-retry" => "Committed",
+    "result-failure" or "result-failure-contradiction" => "RolledBack",
     "audit-failure" => "Missing",
     "commit-failure" => null,
     "commit-ack-lost" => null,
@@ -954,6 +1043,26 @@ internal static class Program
       return "audit record verified: present without TransactionStatus, CommitIssued=true";
     }
 
+    if (Program.RetryMode == "sql-retry")
+    {
+      if (transactionRecords.Count != 2)
+      {
+        throw new InvalidOperationException(
+            $"SQL Server retry mode expected two attempt records, found {transactionRecords.Count}.");
+      }
+
+      var statuses = transactionRecords
+          .Select(record => FindCustomField(record, "TransactionStatus"))
+          .ToArray();
+      if (statuses[0] != "RolledBack" || statuses[1] != "Committed")
+      {
+        throw new InvalidOperationException(
+            $"SQL Server retry mode expected RolledBack then Committed, found {string.Join(",", statuses)}.");
+      }
+
+      return "audit records verified: first attempt rolled back, retry committed";
+    }
+
     if (transactionRecords.Count != 1)
     {
       throw new InvalidOperationException(
@@ -1040,7 +1149,9 @@ internal static class Program
   /// captured value.</summary>
   internal static string ReadPersistedTransactionStatus(string auditDirectory)
   {
-    var files = Directory.GetFiles(auditDirectory, "audit_*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
+    // Retry modes write one record per attempt; the terminal observation is
+    // the last persisted attempt, not the first attempt's rollback.
+    var files = Directory.GetFiles(auditDirectory, "audit_*.json").OrderByDescending(f => f, StringComparer.Ordinal).ToList();
     foreach (var file in files)
     {
       using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file));

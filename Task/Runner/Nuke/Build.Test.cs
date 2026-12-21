@@ -109,10 +109,13 @@ public partial class Build
         var testsFailed = false;
         try
         {
+          // Bound worker count: the host also runs inference engines and other
+          // test suites; default parallelism can time out workers under load.
           NpmRun(s => s
                 .SetProcessWorkingDirectory(ClientDirectory)
                 .SetCommand("test:run")
-                .SetArguments("--coverage"));
+                .SetArguments("--coverage")
+                .SetProcessAdditionalArguments("--maxWorkers=2"));
         }
         catch (ProcessException)
         {

@@ -1,4 +1,4 @@
-﻿{
+{
   "schema_version": 2,
   "kind": "correctness-obligation-inventory",
   "project": "conduit",
@@ -96,27 +96,37 @@
     },
     {
       "id": "retry-preconditions",
-      "title": "Single-attempt semantics retained; retry preconditions recorded (D-C, §4.5)",
+      "title": "Production retry execution is enabled and proved (D-C, §4.5)",
       "class": "guarded-precondition",
-      "status": "conditional-future-hazards",
+      "status": "corrected-and-enforced",
       "decision": "D-C",
       "spec_property": "TransactionProtocol::RetryIsolation, NoDuplicateEffects; MaxAttempts/RetryOnTransientFailure knobs",
-      "implementation": "AppDbContextExtensions (plain UseSqlServer — single attempt); UnitOfWork doc comment reconciled round 3 (D-R)",
-      "executable_evidence": "transaction-control-no-unique and transaction-control-retry-state reject; 1/FALSE cfg world is the configured reality",
-      "resolution_criteria": "Before retries are enabled: idempotency guarantee (effect-1 uniqueness), ambiguous-commit handling, per-attempt identity, duplicate-effect prevention and audit correlation must all be established.",
-      "notes": "No retry enabled this round. Hazards that activate only under retries: duplicate effects (finding 5), attempt identity (finding 4)."
+      "implementation": "AppDbContextExtensions.UseResilientSqlServer centralizes UseSqlServer with EnableRetryOnFailure; both AppDbContext and TenantStoreDbContext registrations use the helper. UnitOfWork executes the complete attempt through the resulting execution strategy with fresh transaction and audit-scope state per retry.",
+      "executable_evidence": "RetryConfigurationTests asserts the production DI strategy's MaxRetryCount == 1 and executes that configured strategy for transient and deterministic failures; plain UseSqlServer is the retry-disabled control. DevOnly scenarios cover raw and wrapped transient/deterministic failures, cancellation after the first failure, and per-marker concurrency. TLA+ transaction stages and the dedicated RetryProtocol stages exercise bounded retry, eligibility, isolation, outcome, identity and negative-control worlds.",
+      "resolution_criteria": "Production registration enables EnableRetryOnFailure; a transient provider failure executes the complete attempt again with fresh state; a deterministic failure is not retried; TLA+ bounded retry worlds and negative controls remain enforced. Broader exactly-once and concurrency milestones remain tracked separately.",
+      "notes": "Production retries are enabled in round 7 with one retry after the initial attempt. The model's MaxAttempts/RetryOnTransientFailure knobs represent the configured bound. The dedicated RetryProtocol model now covers eligibility, retry budget, fresh-attempt isolation, cancellation admission, audit completeness, outcome consistency and identity defect controls; the remaining production architecture gaps are tracked in their own ledger entries and are not claimed as implemented.",
+      "enforcement": {
+        "targets": [
+          "TestServer"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/AppDbContextExtensions.cs",
+          "App/Server/src/Server.Infrastructure/InfrastructureServiceExtensions.cs",
+          "App/Server/tests/Server.UnitTests/Infrastructure/RetryConfigurationTests.cs"
+        ]
+      }
     },
     {
       "id": "audit-attempt-identity",
       "title": "Entity events carry no attempt identity (finding 4/8)",
       "class": "production-defect",
-      "status": "authorized-deferrals",
+      "status": "confirmed-unresolved",
       "decision": null,
-      "spec_property": "TransactionAudit::AuditAttemptIsolation; EntityEventsAttemptTagged knob",
-      "implementation": "Audit scope correlation (retried attempts share the correlation id)",
-      "executable_evidence": "AuditAttemptIsolation control (AuditControlIsolation.cfg / audit-control-isolation) models the gap",
-      "resolution_criteria": "Per-attempt identity on entity events — becomes active only when retries are enabled; blocked behind the retry preconditions.",
-      "notes": "Authorized deferral: the hazard is dormant under single-attempt semantics."
+      "spec_property": "TransactionAudit::AuditAttemptIsolation; EntityEventsAttemptTagged knob; RetryProtocol::AuditAttemptCompleteness",
+      "implementation": "Audit scope correlation (retried attempts share the correlation id); the dedicated retry model checks audit completeness but entity events still lack attempt identity.",
+      "executable_evidence": "AuditAttemptIsolation control (AuditControlIsolation.cfg / audit-control-isolation) models the gap; RetryControlAudit rejects AuditAttemptCompleteness when the audit trail is omitted.",
+      "resolution_criteria": "Per-attempt identity on entity events is implemented and independently observed now that retries are enabled.",
+      "notes": "Round-7 retries are enabled, so the former single-attempt deferral no longer applies. The model's audit-completeness property is not represented as proof of entity-event identity."
     },
     {
       "id": "ambiguous-commit-safety",
@@ -125,10 +135,10 @@
       "status": "conditional-future-hazards",
       "decision": "D-C",
       "spec_property": "TransactionProtocol::NoDuplicateEffects; UniqueConstraintOnEffect1; CommitAckLost",
-      "implementation": "No retry today; the database uniqueness guarantee is the contractual exactly-once for effect 1",
-      "executable_evidence": "transaction-control-no-unique rejects (NoDuplicateEffects violated without the uniqueness knob)",
-      "resolution_criteria": "Schema decision (uniqueness guarantee on the effect) before retries can be enabled safely.",
-      "notes": "Dormant under single-attempt semantics; activates with retries."
+      "implementation": "Production retries are enabled with maxRetryCount: 1; the database uniqueness guarantee remains the contractual exactly-once for effect 1, while the non-idempotent recovery target remains unresolved.",
+      "executable_evidence": "transaction-control-no-unique rejects (NoDuplicateEffects violated without the uniqueness knob); RetryControlBlindReplay and RetryControlUniqueEffect reject NonIdempotentEffectSafety for the intended reason.",
+      "resolution_criteria": "A schema uniqueness guarantee on the effect and a SQL Server non-idempotent lost-acknowledgement/reconciliation workload prove exactly one durable effect.",
+      "notes": "Active now that production retries are enabled; the transaction and dedicated retry negative controls remain enforced."
     },
     {
       "id": "query-read-only-assumption",
@@ -372,11 +382,11 @@
       "class": "production-defect",
       "status": "corrected-and-enforced",
       "decision": null,
-      "spec_property": "TransactionProtocol::CommitAckLost; OutcomeSoundness (Ambiguous => committedOutcome None); CommitFaultObserved",
+      "spec_property": "TransactionProtocol::CommitAckLost; OutcomeSoundness (ambiguous outcome and per-attempt durable identity); CommitFaultObserved; DurableCommitObserved; the result-failure-contradiction trace control",
       "implementation": "App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs — the commit seam CommitOwnedTransactionAsync (protected virtual; the statement the correspondence captures bind to) + the commitIssued fact: an issued-but-unconfirmed commit records NO definitive classification (the CommitIssued fact + the Exception field); a confirmed cleanup no longer fabricates RolledBack over an issued commit (the pre-round-6 implementation stamped RolledBack from the cleanup's own outcome — three provider outcomes (SA1 Q1: real wire rollback / silent no-op on the completed transaction / throw) are indistinguishable from the caller's side). Result: the original failure escapes; the record preserves the uncertainty.",
-      "executable_evidence": "Server.UnitTests UnitOfWorkTests (round-6 §2): the ack-lost injection (the seam applies then faults — IOException escapes, the committed effect SURVIVES the independent database observation, the record carries CommitIssued + Exception and no TransactionStatus) and the anti-fabrication pin (the commit faults BEFORE applying, the cleanup rollback CONFIRMS, the record must NOT say RolledBack — regression: the old code stamped it). Trace stage transaction-trace-commit-ack-lost (conforms: BeginAttempt1 -> ... -> CommitIssued -> CommitFaultObserved -> CommandSettled; the workload independently observes the surviving effect and the record's CommitIssued fact). Model: CommitAckLost (the environment's ambiguous commit) + OutcomeSoundness; the control configurations keep rejecting their mutants.",
+      "executable_evidence": "Server.UnitTests UnitOfWorkTests (round-6 §2): the ack-lost injection (the seam applies then faults — IOException escapes, the committed effect SURVIVES the independent database observation, the record carries CommitIssued + Exception and no TransactionStatus) and the anti-fabrication pin (the commit faults BEFORE applying, the cleanup rollback CONFIRMS, the record must NOT say RolledBack — regression: the old code stamped it). Trace stage transaction-trace-commit-ack-lost (conforms: BeginAttempt1 -> ... -> CommitIssued -> CommitFaultObserved -> DurableCommitObserved -> CommandSettled; the workload independently observes the surviving effect and the record's CommitIssued fact). Model: CommitAckLost (the environment's ambiguous commit) + OutcomeSoundness + DurableCommitObserved; the control configurations keep rejecting their mutants. The transaction-trace-commit-ack-lost trace now closes at CommandSettled after the independent DurableCommitObserved(Committed) observation, and transaction-trace-result-failure-contradiction rejects with TL511 after a separate hidden Author is committed through the independent context and read back as durable state.",
       "resolution_criteria": "Where commit has been attempted and its outcome cannot be established, the record preserves the uncertainty (no fabricated classification); the original failure information travels with the transaction-outcome information; the distinction is executable — a defect that fabricates RolledBack fails the anti-fabrication pin.",
-      "notes": "The fault-injection abstraction (the seam override / proxy) makes the lost-acknowledgement world deterministic and independently observable; it stands in for SQL Server's timing-dependent real ack-loss — the evidence establishes the FRAMEWORK's reaction, not the provider's behaviour (the prompt's required distinction). Automatic retries stay disabled; no outbox/idempotency added (the prompt's scope limits).",
+      "notes": "The fault-injection abstraction (the seam override / proxy) makes the lost-acknowledgement world deterministic and independently observable; it stands in for SQL Server's timing-dependent real ack-loss — the evidence establishes the FRAMEWORK's reaction, not the provider's behaviour (the prompt's required distinction). Automatic retries stay disabled; no outbox/idempotency added (the prompt's scope limits). Round 7 adds the independent durable-observation binding and a genuine incompatible-hidden-execution negative control; the caller's record remains unclassified.",
       "enforcement": {
         "targets": [
           "TestServer",
@@ -408,6 +418,213 @@
         "artifacts": [
           "App/Server/tests/Server.UnitTests/Infrastructure/AuditConfigurationScope.cs",
           "App/Server/tests/Server.UnitTests/Infrastructure/UnitOfWorkTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "formal-precommit-enforcement",
+      "title": "Formal verification inputs are fail-closed at the Git pre-commit boundary (round 7)",
+      "class": "verification-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "GitPreCommitFormal rejects stale, dirty, renamed, untracked and transitive formal inputs before and after verification",
+      "implementation": ".husky/pre-commit delegates to ./build.sh GitPreCommitFormal --agent; Task/Runner/Nuke/FormalVerificationSurface.cs discovers the declared component surface from formal/tlalink.project.json, includes the entire App/Server/src production tree, all Task/Runner/Nuke infrastructure trees and ignored declared inputs, and checks Git index/worktree identity; compiler.references are fingerprinted before and after the aggregate; Build.TlaPlus.cs runs the full verification and revalidates the surface.",
+      "executable_evidence": "LintNukeVerify passes 49 Nuke tests, including dirty-without-staged-hit, rename, untracked, partially staged, transitive-input, malformed-project and Git-failure fixtures; the hook no longer contains a separate Python policy implementation.",
+      "resolution_criteria": "A commit cannot bypass formal verification by changing only the worktree, an untracked file, a rename, or a transitive source input, and a post-run input change makes the target fail closed.",
+      "notes": "The prevention rung is mechanical rejection at the Nuke target, not a prose hook rule. Monitoring and unrelated lint triggers remain enabled.",
+      "enforcement": {
+        "targets": [
+          "GitPreCommitFormal",
+          "LintNukeVerify"
+        ],
+        "artifacts": [
+          ".husky/pre-commit",
+          "Task/Runner/Nuke/FormalVerificationSurface.cs",
+          "Task/Runner/Nuke/Build.TlaPlus.cs",
+          "Task/Runner/Nuke.Tests/FormalVerificationSurfaceTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "formal-acceptance-evidence",
+      "title": "Formal acceptance consumes validated reports and drains concurrent process output (round 7)",
+      "class": "verification-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "Acceptance exit codes require the matching accepted/not-accepted report; scenario inventory drift and verbose-stderr deadlocks are detected",
+      "implementation": "Task/Runner/Nuke/TlaPlusVerification.cs validates the scenario inventory, concurrently drains stdout/stderr, validates acceptance schema/execution/archive/applicability metadata, binds project and run_sha256 to run.json, compares the exact requirement and review-obligation inventories with the declared policy, checks human-origin decisions and current review fingerprints, serializes shared evidence roots with an invocation lock, and classifies acceptance from the preserved report rather than from a bare exit code.",
+      "executable_evidence": "LintNukeVerify passes 49 tests covering inventory drift, acceptance exit/report combinations, malformed reports, wrong run identity, incomplete requirement inventory, non-human review origin, concurrent evidence-root rejection, scenario selection and verbose-stderr deadlock; fresh TestTlaPlus aggregate run receipts completed; acceptance remains pending current correspondence reviews.",
+      "resolution_criteria": "An exit zero cannot be mistaken for acceptance without an accepted report, an exit one cannot hide an unexpected report state, and process diagnostics remain attributable to their scenario and stage.",
+      "notes": "Strict acceptance remains a separate operator-approved gate; pending human correspondence is not represented as accepted.",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus",
+          "TestTlaPlusAcceptance",
+          "LintNukeVerify"
+        ],
+        "artifacts": [
+          "Task/Runner/Nuke/TlaPlusVerification.cs",
+          "Task/Runner/Nuke.Tests/TlaPlusVerificationTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "formal-reachability-nonvacuity",
+      "title": "Escape-shaped witnesses have existential counterexamples and disabled-action controls (round 7)",
+      "class": "verification-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "Negated state invariants in TransactionProtocol, RequestPipeline, TransactionAudit and Smoke prove reachable witnesses; protocol-disabled configurations prove the controls are non-vacuous",
+      "implementation": "Dedicated *Witness*.cfg stages use negated invariants for committed, rolled-back, retried, attempt-settled, entity-audit, ambiguous, query, response and audit states; each scenario also has an action-disabled control expected to pass.",
+      "executable_evidence": "The preserved run evidence contains the intended TLC2110 invariant rejections for every positive witness and passing results for every disabled control; the existing escape-shaped properties remain liveness properties rather than existential proof. FormalScopeTests also pins the durable-observation scope/workload terminal-binding relationship.",
+      "resolution_criteria": "Deleting the governed action makes the disabled control pass while the positive configuration produces the named invariant counterexample, so a vacuous escape cannot masquerade as reachability evidence.",
+      "notes": "The transaction contradiction control additionally uses a real independent durable mutation to reject an incompatible hidden execution with TL511. OutcomeSoundness ties durable outcomes to per-attempt committed/rolled-back identity, and the audit retry witness is explicitly named as retry reachability; correlation identity remains covered by AuditCorrelationIntegrity and its dedicated control.",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "formal/TransactionProtocol.tla",
+          "formal/RequestPipeline.tla",
+          "formal/TransactionAudit.tla",
+          "formal/Smoke.tla",
+          "formal/TransactionWitnessDisabled.cfg",
+          "formal/PipelineWitnessDisabled.cfg",
+          "formal/AuditWitnessDisabled.cfg",
+          "formal/AuditWitnessAttemptSettled.cfg",
+          "formal/AuditWitnessEntityAudit.cfg",
+          "formal/SmokeWitnessDisabled.cfg",
+          "Task/Runner/Nuke.Tests/FormalScopeTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "development-port-isolation",
+      "title": "Development dependencies no longer collide with engine monitoring ports (round 7)",
+      "class": "test-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "Compose and Nuke worktree port bases use independent host-port ranges",
+      "implementation": "Task/LocalDev/docker-compose.dev-deps.yml defaults Seq to 15341 and Prometheus to 19090; Build.Worktree.cs applies the worktree offset to those bases while preserving internal container addresses.",
+      "executable_evidence": "WorktreePortTests pins both compose mappings and both Nuke base addresses; LintNukeVerify passes all 40 tests. The engine monitoring stack was restored and remains available on Grafana 3002 and Prometheus 9090.",
+      "resolution_criteria": "Starting the development dependency stack does not require stopping engine monitoring, and independent worktrees retain distinct host ports.",
+      "notes": "This is an infrastructure correction, not a reduction of monitoring coverage.",
+      "enforcement": {
+        "targets": [
+          "LintNukeVerify"
+        ],
+        "artifacts": [
+          "Task/LocalDev/docker-compose.dev-deps.yml",
+          "Task/LocalDev/README.md",
+          "Task/Runner/Nuke/Build.Worktree.cs",
+          "Task/Runner/Nuke.Tests/WorktreePortTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "client-test-infrastructure",
+      "title": "Client tests install development dependencies and bound worker concurrency (round 7)",
+      "class": "test-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "decision": null,
+      "spec_property": "InstallClient includes dev dependencies under NODE_ENV=production; TestClient bounds Vitest workers without reducing test coverage",
+      "implementation": "Task/Runner/Nuke/Build.Install.cs passes --include=dev to npm ci; Build.Test.cs forwards --maxWorkers=2 through Nuke's process argument channel.",
+      "executable_evidence": "LintNukeVerify passes 49 tests, including the client infrastructure regression pin; the canonical TestClient target completes 239 tests with zero failures. The initial missing-Vitest and worker-timeout failures were reproduced and root-caused before the correction.",
+      "resolution_criteria": "A clean install under a production host environment provides the test runner, and the canonical target completes the full client suite without host-contention timeouts.",
+      "notes": "No frontend source file was changed. CI's test-client job remains path-gated to App/Client; Task/Runner changes trigger the separate build-nuke job.",
+      "enforcement": {
+        "targets": [
+          "TestClient",
+          "LintNukeVerify"
+        ],
+        "artifacts": [
+          "Task/Runner/Nuke/Build.Install.cs",
+          "Task/Runner/Nuke/Build.Test.cs",
+          "Task/Runner/Nuke.Tests/NukeBuildArchitectureTests.cs"
+        ]
+      }
+    },
+    {
+      "id": "non-idempotent-recovery",
+      "title": "SQL Server non-idempotent lost-acknowledgement recovery remains a target obligation",
+      "class": "architectural-gap",
+      "status": "confirmed-unresolved",
+      "spec_property": "RetryProtocol::NonIdempotentEffectSafety; AtMostOnceLogicalCommit; AmbiguousCommitSafety; the round-7 non-idempotent recovery contract",
+      "implementation": "The current trace uses an Author insert and synthetic AckLostTransactionProxy fault injection; it does not increment an existing durable value or perform a genuine provider acknowledgement-loss/reconciliation lifecycle.",
+      "executable_evidence": "RetryControlBlindReplay and RetryControlUniqueEffect reject NonIdempotentEffectSafety for the intended reason; no non-idempotent SQL Server recovery trace is claimed.",
+      "resolution_criteria": "A durable non-idempotent value is incremented, its commit acknowledgement is lost, retry or reconciliation recovers the original outcome, and independent SQL Server observation proves exactly one increment and the recovered outcome.",
+      "notes": "Round-7 independent adversarial finding. Synthetic TransientRetryException and IOException fault injection establish framework behavior only; they are not represented as genuine provider acknowledgement loss.",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus",
+          "TestServer"
+        ],
+        "artifacts": [
+          "formal/RetryProtocol.tla",
+          "formal/TransactionTrace.cs",
+          "App/Server/src/Server.Web.DevOnly/UseCases/Framework/FrameworkRetryHandler.cs"
+        ]
+      }
+    },
+    {
+      "id": "concurrent-deduplication",
+      "title": "Concurrent logical-command deduplication is not yet implemented or claimed",
+      "class": "architectural-gap",
+      "status": "confirmed-unresolved",
+      "spec_property": "RetryProtocol::ConcurrentDeduplication (target property; not presently modeled as a production guarantee)",
+      "implementation": "No concurrent command journal or cross-request idempotency mechanism is present. The DevOnly per-marker fault-state test proves scenario isolation only.",
+      "executable_evidence": "RetryScenarios_AreIsolatedPerLogicalCommand proves independent fault state; it is not evidence of concurrent business-effect deduplication.",
+      "resolution_criteria": "Two concurrent requests carrying the same logical command identity produce one durable business effect and one recovered outcome, with a negative control showing duplicate effects when deduplication is removed.",
+      "notes": "Explicitly deferred rather than hidden by the sequential NonIdempotentEffectSafety invariant.",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/tests/Server.FunctionalTests/FrameworkTest/FrameworkVerificationTests.cs",
+          "formal/RetryProtocol.tla"
+        ]
+      }
+    },
+    {
+      "id": "command-identity-and-tenant-isolation",
+      "title": "Durable command journal and tenant/request identity mapping remain target work",
+      "class": "architectural-gap",
+      "status": "partially-corrected",
+      "spec_property": "RetryProtocol::AttemptIdentityUniqueness; CommandIdentityIntegrity; TenantIsolation; AtomicCommandOutcome",
+      "implementation": "The model has bounded attempt identities and defect controls for payload mismatch and cross-tenant replay. Production still lacks a durable logical-command/outcome journal and explicit tenant/request identity mapping.",
+      "executable_evidence": "Retry model stages check the bounded identities and defect controls; they do not establish a production command journal or tenant-isolation proof.",
+      "resolution_criteria": "A durable command journal binds logical command, payload, tenant, request, attempt and outcome identities; replay and tenant-isolation controls fail when those bindings are removed.",
+      "notes": "The model's boolean defect controls are not represented as production guarantees.",
+      "enforcement": {
+        "targets": [
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "formal/RetryProtocol.tla",
+          "formal/verification/requirements.json"
+        ]
+      }
+    },
+    {
+      "id": "verification-runner-freshness",
+      "title": "Verification runner, image, and network changes invalidate formal evidence",
+      "class": "verification-infrastructure-defect",
+      "status": "corrected-and-enforced",
+      "spec_property": "Run receipts and acceptance must be current for the verification machinery and effective execution configuration",
+      "implementation": "TlaPlusVerification writes runner-context.json with the runner hash, engine, image, image source hash, scenario, and network; ValidateRunnerContext rejects missing, stale, or changed context before acceptance is trusted.",
+      "executable_evidence": "RunnerContextRejectsChangedRunner is a negative control; LintNukeVerify passes 49 tests, and fresh aggregate runs write and validate the context for every scenario.",
+      "resolution_criteria": "Changing NetworkForScenario, runner source, or the image source fingerprint makes acceptance of an older receipt fail as stale rather than current.",
+      "notes": "The context is generated evidence and is not committed; review obligations also fingerprint TlaPlusVerification.cs.",
+      "enforcement": {
+        "targets": [
+          "LintNukeVerify",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "Task/Runner/Nuke/TlaPlusVerification.cs",
+          "Task/Runner/Nuke.Tests/TlaPlusVerificationTests.cs"
         ]
       }
     }

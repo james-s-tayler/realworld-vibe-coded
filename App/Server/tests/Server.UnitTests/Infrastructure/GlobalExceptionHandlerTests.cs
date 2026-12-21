@@ -1,4 +1,3 @@
-using System.Collections;
 ﻿using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Claims;
@@ -78,6 +77,18 @@ public class GlobalExceptionHandlerTests
     await handler.PostProcessAsync(ctx, CancellationToken.None);
 
     // Assert
+    ctx.Handled.ShouldBeTrue();
+    ctx.HttpContext.Response.StatusCode.ShouldBe(503);
+  }
+
+  [Fact]
+  public async Task PostProcessAsync_WithTimeoutException_ShouldReturnServiceUnavailable()
+  {
+    var handler = new GlobalExceptionHandler();
+    var ctx = new FakePostProcessorContext(new TimeoutException("retry exhausted"));
+
+    await handler.PostProcessAsync(ctx, CancellationToken.None);
+
     ctx.Handled.ShouldBeTrue();
     ctx.HttpContext.Response.StatusCode.ShouldBe(503);
   }

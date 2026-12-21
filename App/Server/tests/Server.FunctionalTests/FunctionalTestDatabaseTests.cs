@@ -70,6 +70,33 @@ public class FunctionalTestDatabaseTests : AppTestBase
     FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitProduction").ShouldBeFalse();
     FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitReporting").ShouldBeFalse();
     FunctionalTestDatabase.IsAuthorizedDisposableDatabase("SomeSharedDb").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitResetProduction").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitResetTest' ]; DROP DATABASE Conduit; --").ShouldBeFalse();
+    FunctionalTestDatabase.IsAuthorizedDisposableDatabase("ConduitResetTest]").ShouldBeFalse();
+  }
+
+  [Fact]
+  public async Task ResetAsync_RejectsQuotedScratchNameWithoutDroppingSibling()
+  {
+    // A name with the authorized prefix but an unescaped quote must be refused
+    // before SQL executes. The sibling is a real disposable resource and must
+    // survive the refused reset.
+    var siblingName = $"ConduitResetTest{Guid.NewGuid():N}";
+    var candidateName = $"ConduitResetTest'{Guid.NewGuid():N}";
+    await CreateDatabaseAsync(siblingName);
+    try
+    {
+      var connectionString = BuildConnectionString(candidateName);
+      var declaredEndpoint = new SqlConnectionStringBuilder(connectionString).DataSource;
+      await Should.ThrowAsync<InvalidOperationException>(
+        () => FunctionalTestDatabase.ResetAsync(connectionString, declaredEndpoint));
+
+      (await DatabaseExistsAsync(siblingName)).ShouldBeTrue();
+    }
+    finally
+    {
+      await FunctionalTestDatabase.ResetAsync(BuildConnectionString(siblingName));
+    }
   }
 
   [Fact]

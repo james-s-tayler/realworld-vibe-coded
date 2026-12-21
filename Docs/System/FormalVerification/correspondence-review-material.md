@@ -1,4 +1,4 @@
-﻿# Correspondence review material — operator approval
+# Correspondence review material — operator approval
 
 This document is the review material the operator reads to decide the three
 substantive correspondence obligations, which were promoted to
@@ -175,9 +175,11 @@ attempts would share the correlation id (finding 4, deferred — attempt identit
 correspondence claim under human authority, and decide **D-E** (strengthen the
 audit infrastructure — discard-before-rollback or nested scopes — so the outcome
 record is discarded even when the cleanup rollback throws, or accept the
-asserted actual behaviour?) and **D-R** (retry policy — enable
-`EnableRetryOnFailure` + attempt identity, or correct the documentation to
-single-attempt?).
+asserted actual behaviour?) and **D-R** (retry policy — production now enables
+`EnableRetryOnFailure(maxRetryCount: 1)` with fresh attempt state and an
+explicit cancellation-admission guard; the operator is asked to confirm that
+bounded retry scope and to decide whether the remaining per-attempt entity-event
+identity obligation is accepted as a separate architectural deferral).
 
 ---
 
@@ -188,7 +190,7 @@ The operator records genuine approval with `--origin human` and
 
 ```sh
 # transaction-correspondence
-scripts/run.sh --engine podman --workspace . --evidence evidence/tlaplus-dev \
+scripts/run.sh --engine docker --workspace . --evidence evidence/tlaplus-dev \
   --network none --workspace-rw -- shell -c \
   "cd /workspace && tlalink record-review \
      --project formal/tlalink.project.json \

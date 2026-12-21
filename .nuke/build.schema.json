@@ -37,6 +37,7 @@
         "DbMigrationsVerifyIdempotentScript",
         "DbReset",
         "DbResetForce",
+        "GitPreCommitFormal",
         "InstallClient",
         "InstallDockerNetwork",
         "InstallDotnetToolEf",
@@ -59,6 +60,7 @@
         "LintServerFix",
         "LintServerVerify",
         "PathsCleanDirectories",
+        "PathsPrepareTlaPlusEvidenceDirectories",
         "PathsShowWorktreeInfo",
         "RunLocalClient",
         "RunLocalClientDown",
@@ -86,7 +88,8 @@
         "TestServerPostmanFeedAndArticles",
         "TestServerPostmanProfiles",
         "TestTlaPlus",
-        "TestTlaPlusAcceptance"
+        "TestTlaPlusAcceptance",
+        "TestTlaPlusScenario"
       ]
     },
     "Verbosity": {
@@ -190,7 +193,7 @@
         },
         "TlaScenario": {
           "type": "string",
-          "description": "Optional: verify a single scenario (default: all declared scenarios)"
+          "description": "Optional: scenario for TestTlaPlusScenario (aggregate targets always run every scenario)"
         }
       }
     },

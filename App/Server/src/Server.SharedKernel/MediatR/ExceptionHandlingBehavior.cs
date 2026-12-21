@@ -44,6 +44,15 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
     {
       return await next(cancellationToken);
     }
+    catch (DbUpdateException ex) when (IsTransient(ex))
+    {
+      // EF Core wraps provider failures in DbUpdateException. Rethrow the
+      // wrapper when any inner SqlException is provider-transient so the
+      // execution strategy, rather than the Result mapper, makes the retry
+      // decision. The global handler still performs final mapping after the
+      // retry budget is exhausted.
+      throw;
+    }
     catch (DbUpdateConcurrencyException ex)
     {
       _logger.LogWarning(ex, "Concurrency conflict occurred while processing {RequestName}", typeof(TRequest).Name);
@@ -59,6 +68,16 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
     {
       _logger.LogWarning(ex, "Duplicate key conflict occurred while processing {RequestName}", typeof(TRequest).Name);
       return Result<T>.Conflict(ex);
+    }
+    catch (SqlException ex) when (IsTransient(ex))
+    {
+      // Transient provider failures must reach the execution strategy. The
+      // global exception handler performs the final mapping after retries end.
+      throw;
+    }
+    catch (TransientRetryException)
+    {
+      throw;
     }
     catch (SqlException ex) when (ex.Number == CommandTimeoutErrorNumber)
     {
@@ -127,6 +146,29 @@ public class ExceptionHandlingBehavior<TRequest, T> : IPipelineBehavior<TRequest
 
       return Result<T>.CriticalError(ex);
     }
+  }
+
+  // EF Core's detector is an internal API, so invoke the provider's own
+  // implementation reflectively instead of maintaining a divergent error-number
+  // list. This keeps ExceptionHandlingBehavior aligned with the execution
+  // strategy's actual SQL Server retry eligibility as the provider evolves.
+  private static bool IsTransient(SqlException exception) =>
+      System.Reflection.Assembly.Load("Microsoft.EntityFrameworkCore.SqlServer")
+          .GetType("Microsoft.EntityFrameworkCore.SqlServer.Storage.Internal.SqlServerTransientExceptionDetector")
+          ?.GetMethod("ShouldRetryOn", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?
+          .Invoke(null, new object?[] { exception }) is true;
+
+  private static bool IsTransient(Exception exception)
+  {
+    for (Exception? current = exception; current is not null; current = current.InnerException)
+    {
+      if (current is SqlException sqlException && IsTransient(sqlException))
+      {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private static bool IsDuplicateKey(Exception ex)

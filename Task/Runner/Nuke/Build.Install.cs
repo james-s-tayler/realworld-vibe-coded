@@ -29,7 +29,8 @@ public partial class Build
         {
           Log.Information("Installing/updating client dependencies...");
           NpmCi(s => s
-                .SetProcessWorkingDirectory(ClientDirectory));
+                .SetProcessWorkingDirectory(ClientDirectory)
+                .SetProcessAdditionalArguments("--include=dev"));
         }
         else
         {

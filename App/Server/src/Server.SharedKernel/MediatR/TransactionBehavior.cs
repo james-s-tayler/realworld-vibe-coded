@@ -69,11 +69,17 @@ public class TransactionBehavior<TRequest, T> : IPipelineBehavior<TRequest, Resu
 
     if (response.IsSuccess)
     {
-      _logger.LogInformation("Transaction committed for {RequestName}", typeof(TRequest).Name);
+      _logger.LogInformation(
+        "Transaction application result {ResultStatus} for {RequestName}; database outcome is observed by the unit of work",
+        response.Status,
+        typeof(TRequest).Name);
     }
     else
     {
-      _logger.LogWarning("Transaction rolled back for {RequestName}", typeof(TRequest).Name);
+      _logger.LogWarning(
+        "Transaction application result {ResultStatus} for {RequestName}; database outcome is observed by the unit of work",
+        response.Status,
+        typeof(TRequest).Name);
     }
 
     return response;

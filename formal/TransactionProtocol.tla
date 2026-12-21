@@ -44,21 +44,18 @@
    3. ExceptionHandlingBehavior is registered INSIDE TransactionBehavior
       (MediatRConfigs order: Tracing, Logging, Transaction,
       ExceptionHandling, handler; MediatR reverses DI order so first-
-      registered is outermost). Handler exceptions are converted to
-      Results — DbUpdateConcurrency/duplicate-key -> Conflict,
-      Timeout -> Unavailable, OperationCanceledException -> Canceled
+      registered is outermost). Ordinary handler exceptions are converted
+      to Results — DbUpdateConcurrency/duplicate-key -> Conflict,
+      command timeout -> Unavailable, OperationCanceledException -> Canceled
       (D-H: an environmental, expected end, not an internal failure),
-      everything else (transient SqlExceptions included) ->
-      CriticalError — BEFORE they reach the execution strategy. The
-      strategy therefore observes normal completion for handler exceptions:
-      it can only retry exceptions from transaction creation, commit,
-      rollback or disposal.
-   4. The provider is configured with plain UseSqlServer — NO
-      EnableRetryOnFailure — so CreateExecutionStrategy() is single-attempt
-      today. The MaxAttempts/RetryOnTransientFailure knobs model both
-      worlds: 1/FALSE is the configured reality (what UnitOfWork's doc
-      comment now states — D-R reconciled the documentation), 2/TRUE the
-      documented intent retries will be enabled under.
+      everything else -> CriticalError. TransientRetryException and
+      transient SqlExceptions are deliberately rethrown so the EF Core
+      execution strategy can retry the complete attempt; the global
+      exception handler maps final failure after retries are exhausted.
+   4. The provider is configured with UseSqlServer and
+      EnableRetryOnFailure(maxRetryCount: 1), so CreateExecutionStrategy()
+      retries once: two total attempts. MaxAttempts=2/TRUE is the configured
+      reality; 1/FALSE is the historical single-attempt control.
    5. Handlers flush through the repositories inside the open transaction
       (Ardalis RepositoryBase auto-saves per mutation), so the handler's
       effects are written before any commit decision; a rollback undoes
@@ -138,16 +135,16 @@
  proving the corresponding property catches the defect:
    CommitRequiresSuccess     FALSE = the commit path ignores the handler
                              result (NoCommitOnFailure must catch it).
-   RetryOnTransientFailure   TRUE = the strategy retries retryable attempt
-                             ends (the documented intent). FALSE = today's
-                             configured reality (single attempt).
+   RetryOnTransientFailure   TRUE = the configured SQL Server execution
+                             strategy retries retryable attempt ends. FALSE =
+                             the historical single-attempt control.
    UniqueConstraintOnEffect1 FALSE = effect 1 has no database uniqueness
                              guarantee (NoDuplicateEffects must catch the
                              duplicate). TRUE = the database carries the
                              exactly-once guarantee.
-   MaxAttempts               attempt bound (1..3). The positive scenario
-                             uses 2 (retries live); 1/FALSE is the
-                             realistic control.
+   MaxAttempts               attempt bound (1..3). The configured production
+                             scenario uses 2 (one retry); 1 is the historical
+                             single-attempt control.
    DisposalCanFail           TRUE = the attempt's disposal does not
                              complete (TransactionCleanup must catch it).
    CancelAbandonsCleanup     TRUE = cancellation mid-rollback abandons the
@@ -239,7 +236,7 @@ CONSTANTS
     CommitRequiresSuccess,      \* TRUE: the commit path requires handler success.
     RetryOnTransientFailure,    \* TRUE: the strategy retries retryable attempt ends.
     UniqueConstraintOnEffect1,  \* TRUE: the database carries effect 1's exactly-once guarantee.
-    MaxAttempts,                \* attempt bound: 1 = today's configured single attempt.
+    MaxAttempts,                \* attempt bound: 2 = configured one-retry production bound.
     DisposalCanFail,            \* TRUE: disposal can fail to complete.
     CancelAbandonsCleanup,      \* TRUE: cancellation mid-rollback abandons cleanup.
     PrematureSuccess,           \* TRUE: settle as committed before confirmation.
@@ -258,8 +255,8 @@ VARIABLES
     attemptNo,          \* 0 = no attempt begun; 1..MaxAttempts the current attempt
     txState,            \* "Idle"|"Opening"|"Open"|"Handler"|"Deciding"|"Committing"|"RollingBack"|"Disposing"|"AttemptDone"
     handlerResult,      \* "Pending"|"Success"|"Failure"|"Conflict"|"Unavailable"|"Critical"|"Canceled"
-    dbOutcome,          \* "None"|"Committed"|"RolledBack"|"Ambiguous" (the CURRENT attempt's known outcome)
-    committedOutcome,   \* "None"|"Committed"|"RolledBack" (the command's settled outcome)
+    dbOutcome,          \* actual durable database outcome; "Ambiguous" means no independent observation has established it
+    committedOutcome,   \* caller's settled/known outcome; "None" means no confirmed classification
     committedAttempts,  \* attempts recorded committed (SUBSET of 1..3)
     rolledBackAttempts, \* attempts recorded rolled back (SUBSET of 1..3)
     cancelled,          \* the request's cancellation token has fired
@@ -282,7 +279,7 @@ vars == <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
          observedOutcome>>
 
 TxStates == {"Idle", "Opening", "Open", "Handler", "Deciding", "Committing",
-             "RollingBack", "Disposing", "AttemptDone"}
+             "RollingBack", "TransientRollingBack", "Disposing", "AttemptDone"}
 Outcomes == {"None", "Committed", "RolledBack", "Ambiguous"}
 SettledOutcomes == {"None", "Committed", "RolledBack"}
 
@@ -378,6 +375,11 @@ RetryAttempt(n) ==
     /\ UNCHANGED <<committedOutcome, committedAttempts, rolledBackAttempts,
                    cancelled, cancelDuringCleanup, effects1Commits,
                    effects2Commits>>
+
+(* Nullary wrapper used by the correspondence hidden-action manifest. TlaLink
+   represents a hidden unary action as an existential over actor values; the
+   retry action's argument is an attempt number, not an actor. *)
+RetryAttemptHidden == \E n \in AttemptNums : RetryAttempt(n)
 
 (* -----------------------------------------------------------------------
    Transaction creation. BeginTransactionAsync and AuditScope creation run
@@ -515,11 +517,33 @@ HandlerFails ==
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
-(* ExceptionHandlingBehavior's classification of a handler exception —
-   all three mapped outcomes are UNSUCCESSFUL Results, so the strategy
-   sees normal completion and the attempt rolls back (the documented
-   exception-to-Result conversion; a retryable database exception thrown
-   by the handler is caught here and never reaches the strategy). *)
+(* A transient handler exception that ExceptionHandlingBehavior deliberately
+   rethrows. Unlike an ordinary exception-to-Result conversion, the unit of
+   work's catch rolls back and rethrows to the execution strategy. The
+   distinct rollback state keeps the attempt's persisted RolledBack fact
+   separate from the caller's unsettled outcome, which remains None so the
+   strategy may retry. *)
+HandlerTransientFailure ==
+    /\ txState = "Handler"
+    /\ txState' = "TransientRollingBack"
+    /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
+                   committedAttempts, rolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   ownedTx, auditDiscarded, disposed, observedOutcome>>
+
+HandlerTransientRollbackConfirmed ==
+    /\ txState = "TransientRollingBack"
+    /\ dbOutcome' = "RolledBack"
+    /\ rolledBackAttempts' = rolledBackAttempts \cup {attemptNo}
+    /\ txState' = "Disposing"
+    /\ UNCHANGED <<attemptNo, handlerResult, committedOutcome, committedAttempts,
+                   cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
+                   ownedTx, auditDiscarded, disposed, observedOutcome>>
+
+(* ExceptionHandlingBehavior's classification of an ordinary handler
+   exception — these mapped outcomes are UNSUCCESSFUL Results, so the
+   strategy sees normal completion and the attempt rolls back. Transient
+   exceptions rethrown by the behavior use HandlerTransientFailure instead. *)
 HandlerThrowsConflict ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
@@ -542,10 +566,12 @@ HandlerThrowsUnavailable ==
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
-(* Everything else — transient database exceptions included — becomes
-   CriticalError. OperationCanceledException is NO LONGER among them:
-   D-H classifies it as Canceled (an environmental, expected end), so the
-   HTTP provenance and the audit classification stay truthful. *)
+(* Ordinary exceptions become CriticalError. Transient database exceptions
+   and TransientRetryException instead take HandlerTransientFailure above,
+   because ExceptionHandlingBehavior rethrows them to the execution strategy.
+   OperationCanceledException is NO LONGER among them: D-H classifies it as
+   Canceled (an environmental, expected end), so the HTTP provenance and the
+   audit classification stay truthful. *)
 HandlerThrowsCritical ==
     /\ txState = "Deciding"
     /\ handlerResult = "Pending"
@@ -636,33 +662,46 @@ CommitAckLost ==
                    ownedTx, disposed,
                    observedOutcome>>
 
-(* The commit statement faulted. RENAMED round-6 (follow-up finding): the
-   capture observes the commit STATEMENT's fault — not the database fact —
-   so the name says what is observed (CommitFaultObserved); the old name
-   (CommitFailsBeforeCommit) asserted the database fact ("did not commit"),
-   which the ack-lost emission contradicts (there the effect landed inside
-   the statement before the fault). The action itself models the
-   pre-commit-failure world: the database fact is rolled back. The ack-lost
-   world's emission matches this action because the bound capture observes
-   the statement's fault, not the database fact — CommitAckLost +
-   OutcomeSoundness carry the ambiguity world. Round-6 §2: the record claims
-   NO classification — from the caller's side a confirmed cleanup cannot
-   distinguish "the commit definitely did not land" from CommitAckLost's
-   silent-no-op world, so the settled outcome stays the database fact while
-   the record preserves the uncertainty (the record persists — D-E — with
-   the CommitIssued fact and the Exception field). *)
+(* The commit statement faulted. The capture observes only the statement's
+   fault. Both the pre-commit-failure and lost-acknowledgement worlds enter
+   the same observable state: the durable outcome remains Ambiguous until an
+   independent database observation refines it. The caller's settled outcome
+   remains None; no rolledBackAttempts fact is inferred. *)
 (* @link {"bind":[{"id":"ConduitTransaction::CommitFaultObserved","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFaultObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
 CommitFaultObserved ==
     /\ txState = "Committing"
-    /\ dbOutcome' = "RolledBack"
-    /\ committedOutcome' = "RolledBack"
-    /\ rolledBackAttempts' = rolledBackAttempts \cup {attemptNo}
+    /\ dbOutcome' = "Ambiguous"
+    /\ committedOutcome' = "None"
     /\ auditDiscarded' = TRUE
     /\ txState' = "Disposing"
-    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, cancelled,
+    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
                    ownedTx, disposed,
                    observedOutcome>>
+
+(* Independent durable-state observation: a second database context reads
+   the actual outcome after the pipeline returns. This action refines the
+   environment's Ambiguous state without changing the caller's unclassified
+   settled outcome. *)
+(* @link {"bind":[{"id":"ConduitTransaction::DurableCommitObserved","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string durableDatabaseOutcome = durableAuthorCount > 0 ? \"Committed\" : \"RolledBack\";"}}],"capture":[{"binding":"ConduitTransaction::DurableCommitObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["durableDatabaseOutcome"]}]} *)
+DurableCommitObserved(outcome) ==
+    /\ txState = "AttemptDone"
+    /\ dbOutcome = "Ambiguous"
+    /\ IsSuccess(handlerResult)
+    /\ outcome \in {"Committed", "RolledBack"}
+    (* The corrected world cannot observe RolledBack after durable effects;
+       MisreportAmbiguousAsRolledBack admits that defect world to the control. *)
+    /\ (MisreportAmbiguousAsRolledBack \/ outcome = "Committed" \/
+        (effects1Commits = 0 /\ effects2Commits = 0))
+    /\ dbOutcome' = outcome
+    /\ effects1Commits' = IF outcome = "Committed" /\ effects1Commits = 0 THEN 1 ELSE effects1Commits
+    /\ effects2Commits' = IF outcome = "Committed" /\ effects2Commits = 0 THEN 1 ELSE effects2Commits
+    /\ committedAttempts' = IF outcome = "Committed"
+                            THEN committedAttempts \cup {attemptNo} ELSE committedAttempts
+    /\ rolledBackAttempts' = IF outcome = "RolledBack"
+                             THEN rolledBackAttempts \cup {attemptNo} ELSE rolledBackAttempts
+    /\ UNCHANGED <<txState, attemptNo, handlerResult, committedOutcome, cancelled,
+                   cancelDuringCleanup, ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 (* -----------------------------------------------------------------------
    The rollback path (the failure-Result decision; the audit scope carries
@@ -786,6 +825,7 @@ CancelBeforeEntry ==
    outcome. With DisposalCanFail the disposal does not complete and the
    ownership lingers — TransactionCleanup must catch it.
    ----------------------------------------------------------------------- *)
+(* @link {"bind":[{"id":"ConduitTransaction::DisposeTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await DisposeSecondaryAsync(transaction, \"transaction\");"}}],"capture":[{"binding":"ConduitTransaction::DisposeTransaction","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The transaction-owned disposal completes before durable observation and terminal settlement; the audit-scope disposal remains a separate contained cleanup path."}]} *)
 DisposeTransaction ==
     /\ txState = "Disposing"
     /\ disposed' = TRUE
@@ -850,9 +890,10 @@ SettleCommand ==
    catch-branch rollback threw before the stamp, so the persisted record
    honestly carries no classification. Cleanup ordering (disposal precedes
    the unit of work's return, so the read-back observes a completed
-   lifecycle) is a workload fact of the bound C#, not a model step here. *)
+   lifecycle) is modeled explicitly by DisposeTransaction before this terminal observation. *)
 (* @link {"bind":[{"id":"ConduitTransaction::CommandSettled","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);"}}],"capture":[{"binding":"ConduitTransaction::CommandSettled","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["persistedStatus"],"reason":"The persisted outcome record's TransactionStatus — the honest terminal classification, read back after disposal; must agree with the model's settled outcome."}]} *)
 CommandSettled(status) ==
+    /\ txState = "AttemptDone"
     /\ (status = "Committed" <=> committedOutcome = "Committed")
     /\ (status = "RolledBack" => committedOutcome = "RolledBack")
     /\ (status = "Absent" => committedOutcome \in {"None", "RolledBack"})
@@ -880,14 +921,16 @@ StrategyRetries ==
 
 Next ==
     BeginAttempt1
-    \/ \E n \in AttemptNums : RetryAttempt(n)
+    \/ RetryAttemptHidden
     \/ TransactionCreated \/ TransactionCreationFails
     \/ HandlerRunning
     \/ HandlerCompleted
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
+    \/ HandlerTransientFailure \/ HandlerTransientRollbackConfirmed
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
+    \/ \E outcome \in {"Committed", "RolledBack"} : DurableCommitObserved(outcome)
     \/ PrematureSuccessSettle
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelDuringCleanupAction \/ CancelRequest \/ CancelBeforeEntry
@@ -907,6 +950,7 @@ StrategyProgress ==
     \/ \E s \in ObservedStatuses : HandlerOutcomeObserved(s)
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
+    \/ HandlerTransientFailure \/ HandlerTransientRollbackConfirmed
     \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelRequest \/ CancelBeforeEntry \/ CancelDuringCleanupAction
@@ -985,10 +1029,14 @@ NoDuplicateEffects ==
     effects1Commits <= 1
 
 (* Outcome soundness: an ambiguous outcome is never recorded as confirmed
-   or rolled back — the command does not settle while the database
-   outcome is ambiguous. *)
+   or rolled back, and a durable outcome must be attached to the current
+   attempt's durable record. Effect counters may contain earlier attempts,
+   so the per-attempt sets are the sound identity boundary. Independent
+   observation updates those sets idempotently. *)
 OutcomeSoundness ==
-    dbOutcome = "Ambiguous" => committedOutcome = "None"
+    (dbOutcome = "Ambiguous" => committedOutcome = "None") /\
+    (dbOutcome = "Committed" => attemptNo \in committedAttempts) /\
+    (dbOutcome = "RolledBack" => attemptNo \in rolledBackAttempts)
 
 (* -----------------------------------------------------------------------
    PROGRESS.
@@ -1008,6 +1056,16 @@ NonArrival ==
 
 WitnessAttempted ==
     <>(attemptNo >= 1)
+
+(* Negated state invariants for dedicated reachability configurations. *)
+NoCommittedWitness ==
+    ~(committedOutcome = "Committed")
+NoRolledBackWitness ==
+    ~(committedOutcome = "RolledBack")
+NoRetriedWitness ==
+    ~(attemptNo >= 2)
+NoAmbiguousCommitWitness ==
+    ~(dbOutcome = "Ambiguous")
 
 WitnessCommitted ==
     <>(committedOutcome = "Committed") \/ <>[]NonArrival

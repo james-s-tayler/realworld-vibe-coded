@@ -1,4 +1,3 @@
-using System.Collections;
 ﻿using System.Reflection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -241,17 +240,59 @@ public class ExceptionHandlingBehaviorTests
   [Fact]
   public async Task Handle_WithUnrelatedSqlException_ShouldStillReturnCriticalErrorResult()
   {
-    // Negative control: the timeout catch must not broaden into unrelated
-    // database exceptions — a SqlException that is neither a duplicate key
-    // nor a command timeout keeps the generic critical-error mapping.
+    // Negative control: transient classification must not broaden into truly
+    // unrelated database exceptions — a SqlException that is neither a
+    // duplicate key nor a transient/timeout failure keeps the generic mapping.
     var command = new TestCommand();
-    var unrelated = CreateSqlException(number: 1205, message: "Deadlock victim"); // 1205 = deadlock, not timeout
+    var unrelated = CreateSqlException(number: 50000, message: "Unrelated provider failure");
 
     // Act
     var result = await _behavior.Handle(command, (ct) => throw unrelated, CancellationToken.None);
 
     // Assert
     result.IsSuccess.ShouldBeFalse();
+    result.Status.ShouldBe(ResultStatus.CriticalError);
+  }
+
+  [Theory]
+  [InlineData(1205)]
+  [InlineData(4060)]
+  [InlineData(10054)]
+  public async Task Handle_WithTransientSqlException_ShouldPropagateForExecutionStrategy(int errorNumber)
+  {
+    var command = new TestCommand();
+    var transient = CreateSqlException(number: errorNumber, message: "Transient provider failure");
+
+    var exception = await Should.ThrowAsync<SqlException>(async () =>
+        await _behavior.Handle(command, (ct) => throw transient, CancellationToken.None));
+
+    exception.ShouldBeSameAs(transient);
+  }
+
+  [Fact]
+  public async Task Handle_WithWrappedTransientSqlException_ShouldPropagateForExecutionStrategy()
+  {
+    var command = new TestCommand();
+    var wrapped = new DbUpdateException(
+      "wrapped provider failure",
+        CreateSqlException(number: 1205, message: "Deadlock victim"));
+
+    var exception = await Should.ThrowAsync<DbUpdateException>(async () =>
+        await _behavior.Handle(command, (ct) => throw wrapped, CancellationToken.None));
+
+    exception.ShouldBeSameAs(wrapped);
+  }
+
+  [Fact]
+  public async Task Handle_WithWrappedDeterministicSqlException_ShouldRemainCriticalError()
+  {
+    var command = new TestCommand();
+    var wrapped = new DbUpdateException(
+      "wrapped deterministic failure",
+        CreateSqlException(number: 50000, message: "Deterministic provider failure"));
+
+    var result = await _behavior.Handle(command, (ct) => throw wrapped, CancellationToken.None);
+
     result.Status.ShouldBe(ResultStatus.CriticalError);
   }
 

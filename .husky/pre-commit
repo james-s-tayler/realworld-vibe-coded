@@ -19,84 +19,6 @@ e2e_test_changes=$(echo "$staged_files" | grep "^Test/e2e/" | wc -l)
 # Check if there are any changes in Server.Infrastructure/Data or Server.Core
 migration_changes=$(echo "$staged_files" | grep -E "^App/Server/src/Server\.(Infrastructure/Data|Core)/" | wc -l)
 
-# The formal verification surface, DERIVED from the machine-readable project
-# configuration: every bound source, model, config, scope, workload and
-# obligation input declared by the tlalink components (formal/component-*.json)
-# — plus the formal/ directory, the verification requirements, the recorded
-# reviews and the verification engine itself. Changes outside formal/ (the
-# bound framework sources, Result semantics, audit configuration, pipeline
-# registration) therefore cannot evade verification; the list cannot drift
-# from the components' own declarations. Outputs: "<surface-hit-count>\n<
-# partially-staged surface files>" (see the TestTlaPlus gate below).
-formal_gate=$(python3 - <<'PYEOF'
-import glob
-import json
-import os
-import subprocess
-
-staged = [f for f in subprocess.run(
-    ["git", "diff", "--cached", "--name-only"],
-    capture_output=True, text=True, check=True).stdout.splitlines() if f]
-
-paths = {"formal"}  # directory prefix: everything under formal/
-for comp in sorted(glob.glob("formal/component-*.json")):
-    try:
-        with open(comp, encoding="utf-8-sig") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        continue
-    for stage in data.get("stages", []):
-        for key in ("sources", "models"):
-            for p in stage.get(key) or []:
-                paths.add(os.path.normpath(os.path.join("formal", p)))
-        for key in ("config", "scope"):
-            v = stage.get(key)
-            if v:
-                paths.add(os.path.normpath(os.path.join("formal", v)))
-    for obligation in data.get("obligations", []):
-        for p in obligation.get("inputs", []):
-            paths.add(os.path.normpath(os.path.join("formal", p)))
-
-paths |= {
-    "formal/scope.json",
-    "formal/tlalink.project.json",
-    "formal/verification/requirements.json",
-    "formal/verification/reviews",
-    "Task/Runner/Nuke/Build.TlaPlus.cs",
-    "Task/Runner/Nuke/TlaPlusVerification.cs",
-    "Task/Runner/Nuke.Analyzers/NukeTargetLocationAnalyzer.cs",
-    ".husky/pre-commit",  # the trigger configuration verifies itself
-}
-
-
-def on_surface(f):
-    return any(f == p or f.startswith(p + "/") for p in paths)
-
-
-hit = [f for f in staged if on_surface(f)]
-
-# Partially-staged policy: TestTlaPlus verifies the WORKING TREE, while the
-# commit records the INDEX. A surface file whose index and worktree versions
-# differ is verified as something other than what is being committed — the
-# gate requires an explicit choice instead of guessing: stage the complete
-# version (git add <file>) or stash the difference.
-partial = []
-if hit:
-    unstaged = set(subprocess.run(
-        ["git", "diff", "--name-only"],
-        capture_output=True, text=True, check=True).stdout.splitlines())
-    partial = [f for f in hit if f in unstaged]
-
-print(len(hit))
-print(" ".join(partial))
-PYEOF
-)
-# Line 1: surface-hit count. Line 2: partially-staged files (empty when
-# none). sed -n '2p' returns "" for a single-line value — head/tail would
-# collapse the empty second line onto the count.
-formal_changes=$(echo "$formal_gate" | sed -n '1p')
-formal_partial=$(echo "$formal_gate" | sed -n '2p')
-
 # Run lint-server-fix if there are server changes
 if [ "$server_changes" -gt 0 ]; then
   echo "🔧 Server changes detected, running lint-server-verify..."
@@ -144,37 +66,12 @@ if [ "$migration_changes" -gt 0 ]; then
   echo "✅ Database migrations verification completed successfully."
 fi
 
-# Run TestTlaPlus if there are formal verification changes (TLA+ specs, the
-# verification engine, or the CI workflow that invokes it). Fail-closed: a
-# missing container toolchain is an explicit failure, never a silent skip.
-# Time budget (reference project's operator decision): the suite is the full
-# aggregate including the server build the trace stages compile against —
-# over-budget runs warn, they do not silently skip.
-if [ "$formal_changes" -gt 0 ]; then
-  if [ -n "$formal_partial" ]; then
-    echo "❌ Verification-surface files are PARTIALLY staged (index != worktree):"
-    echo "   $formal_partial"
-    echo "   TestTlaPlus verifies the working tree, the commit records the index —"
-    echo "   stage the complete versions (git add <file>) or resolve the difference,"
-    echo "   then commit again."
-    exit 1
-  fi
-  echo "🔧 TLA+ formal verification changes detected, running TestTlaPlus..."
-  formal_start=$(date +%s)
-  if ! ./build.sh TestTlaPlus --agent; then
-    echo "❌ Formal verification failed. See evidence/tlaplus-dev/<scenario>/{run,acceptance.json} for the stage diagnostics."
-    exit 1
-  fi
-  formal_elapsed=$(( $(date +%s) - formal_start ))
-  if [ "$formal_elapsed" -gt 300 ]; then
-    echo "⚠️  TestTlaPlus took ${formal_elapsed}s (over the 300s pre-commit budget) — the suite still ran to completion; consider bounding the models if this keeps growing."
-  fi
-  echo "✅ Formal verification completed in ${formal_elapsed}s."
-fi
-
-# If no relevant changes, skip linting
-if [ "$server_changes" -eq 0 ] && [ "$client_changes" -eq 0 ] && [ "$task_runner_changes" -eq 0 ] && [ "$e2e_test_changes" -eq 0 ] && [ "$migration_changes" -eq 0 ] && [ "$formal_changes" -eq 0 ]; then
-  echo "ℹ️  No changes detected in App/Server, App/Client, Task/Runner, Test/e2e, database migration, or formal verification directories. Skipping linting."
+# Formal verification is delegated to its Nuke target. The target discovers the
+# surface from TlaLink's machine-readable configuration, rejects dirty source
+# identity, and runs the full aggregate only when required.
+if ! ./build.sh GitPreCommitFormal --agent; then
+  echo "❌ Formal pre-commit verification failed. See evidence/tlaplus-dev/<scenario>/{run,acceptance.json} for diagnostics."
+  exit 1
 fi
 
 echo "🎉 Pre-commit hook completed successfully."

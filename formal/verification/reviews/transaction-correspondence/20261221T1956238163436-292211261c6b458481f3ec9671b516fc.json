@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "F2BDEB6C0A06D2ADC5C2F701B162E91E9136F7C714CE8088F56DA63CCB083833",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 SQL Server retry and trace-conformance refresh; operator acceptance remains outstanding.",
+  "recorded_at": "2026-12-21T19:56:23.816271+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "2aa9deb1e69121f3c7587003faf81bb60f1e6080a43d3843e7225715d6d4f7c8",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "4b5230359739ae4bcc6f119136bd8b3b29c0c0463f2a3b731d7a63f0ce23431f",
+    "TransactionTrace.cs": "9b510fd90a38a9b39266cf48864f442b00c83e36cd23da3494eb41f7e9fbf698",
+    "TransactionProtocol.tla": "41274b243a4f58328df4ea180edb8e357a9368cb52e98a6ddc21aa3d6f4eb001",
+    "Transaction.cfg": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+    "scope.json": "49c2696d7f5ab1573c5c06ca98acc3fa48a4fa9bf5e5c33ed04a2568d2965d6b",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "2bd2b01492eb1a1fa095a78eae1d7659c3cf976dc683c2832eb728a6556ff4b3",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "1c288ea1e4711e13e80f424ca8b083e968a4221b75e9aa1d55bb8b8065bf581f",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ee50e2b5175231d8ad53c8de10b78efd1042b22c2ee8c46929895d68284d5371"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

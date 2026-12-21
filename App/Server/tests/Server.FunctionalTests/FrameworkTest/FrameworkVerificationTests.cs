@@ -1,5 +1,4 @@
-﻿using System.Net.Http.Json;
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Server.Web.DevOnly.Configuration;
@@ -30,6 +29,7 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   private static readonly string PreCancelledRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/pre-cancelled";
   private static readonly string ClientCancellationRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/client-cancellation";
   private static readonly string SqlCommandTimeoutRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/sql-command-timeout";
+  private static readonly string RetryRoute = $"/{DevOnly.ROUTE}/{TestFramework.ROUTE}/retry";
 
   [Fact]
   public async Task SuccessfulCommand_PersistsTheMutationAndRecordsCommitted()
@@ -312,6 +312,94 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     GetField(record.Value, "Exception").ShouldNotBeNull("the record carries the exception that reached the unit of work");
   }
 
+  [Theory]
+  [InlineData("transient-once", 200, 2, 1)]
+  [InlineData("transient-always", 503, 2, 0)]
+  [InlineData("deterministic-once", 500, 1, 0)]
+  [InlineData("sql-deadlock-once", 200, 2, 1)]
+  [InlineData("sql-unrelated-once", 500, 1, 0)]
+  [InlineData("wrapped-transient-once", 200, 2, 1)]
+  [InlineData("wrapped-deterministic-once", 500, 1, 0)]
+  public async Task RetryScenarios_ObserveExpectedAttemptAndDurableOutcome(
+      string scenario, int expectedStatus, int expectedAttempts, int expectedCount)
+  {
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    FrameworkRetryHandler.Reset(marker);
+    var client = await TenantClientAsync();
+
+    var (response, content) = await PostRetryScenarioAsync(client, scenario, marker, correlationId);
+
+    response.StatusCode.ShouldBe((HttpStatusCode)expectedStatus);
+    FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(expectedAttempts);
+    var username = $"framework-{marker}";
+    (await AuthorCountAsync(username)).ShouldBe(expectedCount);
+    if (expectedStatus == 200)
+    {
+      JsonSerializer.Deserialize<string>(content).ShouldBe(username);
+    }
+  }
+
+  [Fact]
+  public async Task RetryScenarios_AreIsolatedPerLogicalCommand()
+  {
+    var firstMarker = NewMarker();
+    var secondMarker = NewMarker();
+    FrameworkRetryHandler.Reset(firstMarker);
+    FrameworkRetryHandler.Reset(secondMarker);
+    var firstClient = await TenantClientAsync();
+    var secondClient = await TenantClientAsync();
+
+    var firstTask = PostRetryScenarioAsync(firstClient, "transient-once", firstMarker, Guid.NewGuid().ToString());
+    var secondTask = PostRetryScenarioAsync(secondClient, "transient-once", secondMarker, Guid.NewGuid().ToString());
+    var results = await Task.WhenAll(firstTask, secondTask);
+
+    foreach (var (marker, result) in new[] { (firstMarker, results[0]), (secondMarker, results[1]) })
+    {
+      result.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+      FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(2);
+      (await AuthorCountAsync($"framework-{marker}")).ShouldBe(1);
+    }
+  }
+
+  [Fact]
+  public async Task RetryScenario_CancellationAfterFirstFailure_StopsSecondAttempt()
+  {
+    var marker = NewMarker();
+    FrameworkRetryHandler.Reset(marker);
+    using var cts = new CancellationTokenSource();
+    var client = await TenantClientAsync();
+
+    var responseTask = PostRetryScenarioAsync(
+        client,
+        "cancel-after-transient",
+        marker,
+        Guid.NewGuid().ToString(),
+        cts.Token);
+    await FrameworkRetryHandler.FirstAttemptObserved(marker)
+        .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    await cts.CancelAsync();
+
+    HttpResponseMessage? response = null;
+    try
+    {
+      var result = await responseTask;
+      response = result.Response;
+    }
+    catch (OperationCanceledException)
+    {
+      // TestServer may surface the cancelled send directly instead of a response.
+    }
+
+    if (response is not null)
+    {
+      response.StatusCode.ShouldBe((HttpStatusCode)499);
+    }
+
+    FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(1);
+    (await AuthorCountAsync($"framework-{marker}")).ShouldBe(0);
+  }
+
   private static string NewMarker() => Guid.NewGuid().ToString("N")[..12];
 
   /// <summary>
@@ -392,6 +480,26 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     return (response, content);
   }
 
+  private static async Task<(HttpResponseMessage Response, string Content)> PostRetryScenarioAsync(
+      HttpClient client,
+      string scenario,
+      string marker,
+      string correlationId,
+      CancellationToken? requestCancellationToken = null)
+  {
+    using var request = new HttpRequestMessage(HttpMethod.Post, RetryRoute)
+    {
+      Content = JsonContent.Create(new FrameworkRetryRequest(marker, scenario)),
+    };
+    request.Headers.Add("x-correlation-id", correlationId);
+
+    var response = await client.SendAsync(
+      request,
+        requestCancellationToken ?? TestContext.Current.CancellationToken);
+    var content = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+    return (response, content);
+  }
+
   /// <summary>
   /// Every entity in this database is multi-tenant (the context stamps
   /// TenantInfo on every change), so the scenarios run through a registered
@@ -424,7 +532,10 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   /// filters and change tracking, so the assertion sees what the database
   /// actually holds.
   /// </summary>
-  private async Task<bool> AuthorExistsAsync(string username)
+  private async Task<bool> AuthorExistsAsync(string username) =>
+      await AuthorCountAsync(username) > 0;
+
+  private async Task<int> AuthorCountAsync(string username)
   {
     await using var connection = new SqlConnection(FunctionalTestDatabase.ResolveConnectionString());
     await connection.OpenAsync(TestContext.Current.CancellationToken);
@@ -433,8 +544,7 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     command.CommandText = "SELECT COUNT(*) FROM Authors WHERE Username = @username";
     command.Parameters.AddWithValue("@username", username);
 
-    var count = (int)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
-    return count > 0;
+    return (int)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
   }
 }
 #pragma warning restore SRV007

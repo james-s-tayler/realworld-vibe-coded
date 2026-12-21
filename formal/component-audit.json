@@ -135,7 +135,13 @@
       "arguments": [
         "audit-failure"
       ]
-    }
+    },
+    { "id": "audit-witness-outcome-recorded", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessOutcomeRecorded.cfg" },
+    { "id": "audit-witness-rolled-back", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessRolledBackAudited.cfg" },
+    { "id": "audit-witness-attempt-settled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessAttemptSettled.cfg" },
+    { "id": "audit-witness-entity-audit", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessEntityAudit.cfg" },
+    { "id": "audit-witness-retried-attempt", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessRetriedAttempt.cfg" },
+    { "id": "audit-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessDisabled.cfg" }
   ],
   "check_obligations": [
     {
@@ -166,12 +172,14 @@
       ],
       "inputs": [
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "../Task/Runner/Nuke/TlaPlusVerification.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
         "TransactionTrace.cs",
         "TransactionAudit.tla",
         "TransactionAudit.cfg",
         "scope.json",
         "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs",
         "../App/Server/src/Server.SharedKernel/Result/Result.cs",
         "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs"
       ],

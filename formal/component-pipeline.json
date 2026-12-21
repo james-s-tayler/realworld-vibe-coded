@@ -139,7 +139,12 @@
       "arguments": [
         "query"
       ]
-    }
+    },
+    { "id": "pipeline-witness-query-completed", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessQueryCompleted.cfg" },
+    { "id": "pipeline-witness-committed-success", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessCommittedSuccess.cfg" },
+    { "id": "pipeline-witness-committed-without-response", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessCommittedWithoutResponse.cfg" },
+    { "id": "pipeline-witness-escaped-error", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessEscapedError.cfg" },
+    { "id": "pipeline-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessDisabled.cfg" }
   ],
   "check_obligations": [
     {
@@ -165,7 +170,7 @@
       "claim": "The recorded execution of the real pipeline corresponds to the RequestPipeline model: each behavior's entry/exit is anchored at its first/last observable statement (e.g. EnterLogging at Stopwatch.StartNew() in LoggingBehavior.Handle), the handler's completion is bound outcome-agnostic (HandlerCompleted — the result branches are hidden; the decision and response path discriminate the outcome), and the recorded phase lifecycle (SendCommandRequest -> EnterLogging -> EnterTransaction -> InvokeHandler -> HandlerCompleted -> DecideTransaction -> ExitFromTransaction -> ExitLogging) conforms. Native TLC outcomes alone do not establish this C# correspondence.",
       "assumptions": [
         "Behavior entry/exit anchors are the first/last observable statement of each behavior — intermediate statements are not capture sites (documented TlaLink capability limit); a behavior's lifecycle is represented by its entry and exit moments.",
-        "The pipeline model's exit action covers both commit and rollback exits; the binding is anchored at the commit branch's log (the transaction target's RollbackConfirmed covers the failure branch) — recorded limitation, verification report §9.",
+        "The pipeline model's exit action covers both commit and rollback exits; ExitFromTransaction is bound to the actual return response; statement, so no database-outcome claim is inferred from application-result telemetry.",
         "One request per workload execution; the trace is prefix-validated (TLMatch)."
       ],
       "inputs": [
@@ -173,11 +178,13 @@
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "../Task/Runner/Nuke/TlaPlusVerification.cs",
         "TransactionTrace.cs",
         "RequestPipeline.tla",
         "RequestPipeline.cfg",
         "scope.json",
         "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs",
         "../App/Server/src/Server.SharedKernel/Result/Result.cs",
         "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs"
       ],

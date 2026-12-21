@@ -1,4 +1,4 @@
-﻿# Spec review notes — adversarial pass over the four TLA+ modules
+# Spec review notes — adversarial pass over the four TLA+ modules
 
 **Working note** (not committed; orchestrator integrates). Review of
 `formal/TransactionProtocol.tla` (702 l, 9 inv), `formal/RequestPipeline.tla`
@@ -282,8 +282,8 @@ shape) below.
 | D3 | Ack-lost record semantics: C# catch runs RollbackAsync **before** SetCustomField/Discard (UnitOfWork.cs:96–104) — on ack-lost the rollback throws, so fields are never set and Discard never runs; the scope disposes with an **unfielded** event (not a discard). TA header fact 3 (23–26, "fields set, then scope.Discard() → NOT written") over-generalises; TA's RecordMissingAmbiguous (374–381) is a fair approximation (unfielded event carries no status → reads as missing), and TP's refinement note (69–73) documents the masking dance — TA's header should cross-reference it | UnitOfWork.cs:95–104; TA:23–26, 291–299, 374–381; TP:69–73 | Doc nuance |
 | D4 | Reorder mutant under-models the registration swap (F2): entry guards lack the reorder variant; unwind is reorder-aware | RP:229–230 vs RP:309, 316, 342–344 | **Spec defect (minor)** |
 | D5 | `dbOutcome` documentation drift ("known outcome" vs "actual database state") | TP:182 vs TA:147 | Doc drift |
-| D6 | ExitFromTransaction bound to the commit-branch log only; rollback-branch log unbound | RP:338–339; TransactionBehavior.cs:50–56 | Limitation (record) |
-| D7 | Exception mapping, behaviour order, query bypass, IsSuccess rule, single-attempt strategy — all verified faithful | ExceptionHandlingBehavior.cs:43–77; MediatrConfigs.cs:71–75; TransactionBehavior.cs:33–37; Result.cs:30 | ✓ no discrepancy |
+| D6 | Former commit-branch-only exit binding; superseded by the actual return response; binding covering both exits | RP:338–339; TransactionBehavior.cs:50–56 | Corrected |
+| D7 | Exception mapping, behaviour order, query bypass, IsSuccess rule, resilient retry strategy — all verified faithful | ExceptionHandlingBehavior.cs:43–77; MediatrConfigs.cs:71–75; TransactionBehavior.cs:33–37; Result.cs:30 | ✓ no discrepancy |
 
 No case found where a spec guard *prevents* a failure path the
 implementation has: HandlerFails/Throws*, TransactionCreationFails,
@@ -364,7 +364,7 @@ that might preempt the pinned one, and all hold.
    *Fix:* add `/\ exceptionPath` to `RetryAttempt` (TransactionAudit.tla:204)
    so only exception-ended attempts retry — mirroring TP's
    `committedOutcome = "None"` discipline (TP:249) and the C# strategy's
-   lambda-exception semantics. WitnessRetriedSharedCorrelation stays
+   lambda-exception semantics. WitnessRetriedAttempt stays
    reachable (CommitFails path ends Settled with exceptionPath=TRUE).
    Model-byte change: re-run.
 4. **Tautology labelling** (honesty of §4). TP `SingleTerminalOutcome`

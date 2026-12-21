@@ -1,5 +1,6 @@
 ﻿using FluentValidation.Results;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore.Storage;
 using Server.SharedKernel.MediatR;
 
 namespace Server.Web.Infrastructure;
@@ -69,6 +70,10 @@ public class GlobalExceptionHandler : IGlobalPostProcessor
             == CancellationProvenance.ClientRequest
         ? StatusClientClosedRequest
         : StatusCodes.Status503ServiceUnavailable
+      : exception is RetryLimitExceededException
+        ? StatusCodes.Status503ServiceUnavailable
+      : exception is TimeoutException
+        ? StatusCodes.Status503ServiceUnavailable
       : exception is SqlException sqlEx && sqlEx.Number == CommandTimeoutErrorNumber
         ? StatusCodes.Status503ServiceUnavailable
         : StatusCodes.Status500InternalServerError;

@@ -46,7 +46,8 @@
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
-    CommitOnFailure   \* TRUE: the commit path requires handler success.
+    CommitOnFailure,  \* TRUE: the commit path requires handler success.
+    ProtocolEnabled   \* TRUE: protocol attempts enabled; FALSE disables all witnesses.
 
 VARIABLES
     txState,          \* "None"|"Open"|"Committing"|"Committed"|"RolledBack"
@@ -68,6 +69,7 @@ Init ==
 
 (*** Protocol decisions (fairness set A1). ***)
 OpenTransaction ==
+    /\ ProtocolEnabled
     /\ txState = "None"
     /\ txState' = "Open"
     /\ UNCHANGED <<handlerResult, effects>>
@@ -152,6 +154,9 @@ Settles ==
      escape for runs that roll back instead. ***)
 WitnessSettled ==
     <>(txState \in {"Committed", "RolledBack"})
+
+NoCommittedWitness ==
+    ~(txState = "Committed")
 
 WitnessCommitted ==
     <>(txState = "Committed") \/ <>[](txState = "RolledBack")

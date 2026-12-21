@@ -40,6 +40,8 @@ public class ObligationsLedgerTests(ITestOutputHelper output)
     "TestServer",
     "TestTlaPlus",
     "TestTlaPlusAcceptance",
+    "TestTlaPlusScenario",
+    "GitPreCommitFormal",
     "TestClient",
     "TestE2e",
     "TestE2eArticles",
@@ -52,6 +54,7 @@ public class ObligationsLedgerTests(ITestOutputHelper output)
     "TestServerPostmanAuth",
     "TestServerPostmanFeedAndArticles",
     "TestServerPostmanProfiles",
+    "LintNukeVerify",
     "LintServerFix",
   ];
 

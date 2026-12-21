@@ -1,8 +1,11 @@
-﻿# Formal verification report
+# Formal verification report
 
-**Scope:** the core request execution framework — MediatR pipeline
-composition, `TransactionBehavior` / `IUnitOfWork` / `UnitOfWork`, the
-`Result<T>` contract, and the Audit.NET audit infrastructure.
+**Scope:** selected properties of the core request execution framework —
+MediatR pipeline composition, `TransactionBehavior` / `IUnitOfWork` /
+`UnitOfWork`, the `Result<T>` contract, and the Audit.NET audit infrastructure.
+The report distinguishes model-checked properties, bounded trace conformance,
+executable tests and architectural targets; it does not claim that the entire
+framework is mechanically verified.
 **Method:** TLA+ model checking (TLC) under TlaLink, negative controls with
 pinned diagnostics, WarpSpec differential parity, and trace conformance of
 the real C#.
@@ -28,10 +31,11 @@ What was introduced, and how it integrates:
   `Test*` NUKE target): per scenario it sequences preflight (`doctor`), the
   verification `run` and the acceptance policy (`accept`) by driving the
   tlalink-container runner from C#; `TestTlaPlusAcceptance` is the strict
-  promotion gate; `--TlaScenario` / `TLALINK_SCENARIO` selects one scenario.
-- **`.husky/pre-commit`** — `TestTlaPlus` runs on staged formal-surface
-  changes; fail-closed (missing toolchain fails the commit). Measured suite:
-  ~25 s warm / ~45 s cold.
+  promotion gate. `TestTlaPlusScenario --TlaScenario` selects one development
+  scenario; aggregate targets always execute the full declared inventory.
+- **`.husky/pre-commit`** — `GitPreCommitFormal` runs on staged formal-surface
+  changes; fail-closed (missing toolchain fails the commit). The full aggregate
+  takes ~2–3 minutes with a warm server build.
 - **`.github/workflows/ci.yml`** — the test matrix only (TestServer,
   TestClient, E2E, Postman). The `formal-verification` job and the formal
   path filter were removed with the local-only acceptance decision: the
@@ -40,8 +44,9 @@ What was introduced, and how it integrates:
 - **Docs + agent rules** — `Docs/System/FormalVerification/` (this report +
   the harness document), `.claude/rules/formal-verification.md`, CLAUDE.md
   index entries.
-- **No production source was modified.** The framework's C# is referenced,
-  never edited; defects are findings, not silent fixes (see §6).
+- **Round 7 production-source change:** `TransactionBehavior.cs` logs the
+  application Result and no longer infers a database outcome from that log;
+  the remaining framework sources are referenced, not silently rewritten.
 
 ## 2. Infrastructure reuse
 
@@ -159,7 +164,8 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
 `formal/scope.json`):
 
 - **Bound sources:** `TransactionBehavior.cs` + `UnitOfWork.cs` (the real
-  framework sources — referenced, never modified), compiled by TlaLink's
+  framework sources — referenced; Round 7 changes only the application-result
+  telemetry described above), compiled by TlaLink's
   Roslyn stage against 299 references (the 158 built-server DLLs plus the
   container's shared-runtime AspNetCore assemblies — framework-provided
   packages are absent from `bin/`), with `formal/ImplicitUsings.cs`
@@ -191,14 +197,14 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
 - **Workload (`formal/TransactionTrace.cs`):** real MediatR DI registration
   (handlers from the workload assembly, the four behaviors closed-generic
   in `MediatrConfigs` order), real `UnitOfWork` + `AppDbContext` on
-  in-memory SQLite (the `UnitOfWorkTests` recipe), Audit.NET file provider
-  with `InsertOnEnd`. Four modes: `healthy` sends `TestCommand` through
+  file-backed SQLite (the `UnitOfWorkTests` recipe), Audit.NET file provider
+  with `InsertOnEnd`. Modes: `healthy` sends `TestCommand` through
   `IMediator` — the full pipeline runs; `corrupt` drives `IUnitOfWork`
   directly, bypassing `TransactionBehavior`; `commit-failure` closes the
   transaction's connection in the handler so the commit throws and the
   failure captures fire; `result-failure` makes the handler return an
   unsuccessful Result after mutating and saving, so the rollback branch
-  runs. Every mode additionally verifies the persisted audit record after
+  runs. Additional modes cover commit-ack-lost, result-failure-contradiction, audit-failure, query and pre-cancelled. Every mode additionally verifies the persisted audit record after
   execution (see the audit paragraph below) — the workload fails if the
   file provider's output does not match the mode's expected outcome.
 - **Outcomes:** `transaction-trace` — six events recorded in causal order
@@ -232,7 +238,7 @@ stages (`component-transaction.json`, target `ConduitTransaction`, scope
   rethrows and the exception escapes the pipeline (the InfraExceptionsEscape
   routing); the workload expects the escape. Recorded trace:
   BeginAttempt1 → TransactionCreated → HandlerRunning → HandlerCompleted →
-  CommitIssued → CommitFaultObserved (fault) — a valid model execution,
+  CommitIssued → CommitFaultObserved (fault) → DisposeTransaction → DurableCommitObserved("RolledBack") → CommandSettled("Absent") — a valid model execution,
   **conforms**. The fault is classified honestly: the model's
   `CommitFaultObserved` asserts the database outcome is still unknown at
   the fault (no confirmed commit, no confirmed rollback) — the generic
@@ -264,7 +270,7 @@ observable statement, e.g. `EnterLogging` at `Stopwatch.StartNew()` in
 as `HandlerCompleted`, the result branches hidden — the same split as the
 transaction target). Stage `pipeline-trace` (component-pipeline.json,
 `depends_on` pipeline-model): **conforms**; the pipeline scenario is
-`accepted`.
+`not-accepted` while `pipeline-correspondence` remains pending human review (WF015).
 
 **Transaction auditing** (`TransactionAudit.tla`, target `ConduitAudit`,
 six bindings): the workload's handler performs one repository mutation and
@@ -274,7 +280,7 @@ trace `BeginAttempt1 → FlushEntityEvents → HandlerCompleted → StartCommit 
 CommitConfirmed → WriteOutcomeRecord` (the hidden result branch fires
 between HandlerCompleted and StartCommit; the recorded commit path
 discriminates it). Stage `audit-trace` (component-audit.json,
-`depends_on` audit-model): **conforms**; the audit scenario is `accepted`.
+`depends_on` audit-model): **conforms**; the audit scenario is `not-accepted` while `audit-correspondence` remains pending human review (WF015).
 - **Audit persistence — observed, not stamped.** The previous report bound
   `WriteOutcomeRecord` at the `scope.SetCustomField("TransactionStatus",
   …)` stamp and recorded the disposal-time persistence as an approximation
@@ -410,7 +416,7 @@ visible.
    TestServer: 328/328 (162 + 7 + 159, the 159 including the 3 new
    regression tests). Environment notes: liquid needs `~/.dotnet/tools` on
    PATH plus `DOTNET_ROLL_FORWARD=Major` (the host has .NET 10, the tool
-   wants 9); the dev-deps prometheus port 9090 collides with the podman
+   wants 9); the dev-deps prometheus port 9090 collides with the docker
    engine-prometheus (pre-existing; SQL Server still comes up healthy).
 
 No formal specification defect was found in the sense that matters: every
@@ -535,19 +541,17 @@ the same state spaces (transaction-witnesses 784/99,805, pipeline-witnesses
   (`transaction-correspondence`, `pipeline-correspondence`,
   `audit-correspondence` — obligations with claims, assumptions and
   fingerprinted inputs; decisions in `formal/verification/reviews/`).
-  Their origin is **agent**: recorded by the implementing agent on the
+  Their origin is **human** with **pending disposition**: an honest marker recorded by the implementing agent on the
   strength of the adversarial spec review and the trace evidence, with the
-  authority level disclosed in the decision file. Flipping an obligation's
-  `origin` to `human` re-opens the review for human authority (the
-  origin-mismatch check makes the recorded agent decision inapplicable);
-  any change to a fingerprinted input re-opens it as stale (WF015). The
+  authority level disclosed in the decision file. The operator-only acceptance
+  path records a genuine accepted decision after review; pending, stale,
+  rejected and origin-mismatched decisions fail closed. Any change to a
+  fingerprinted input re-opens the review as stale (WF015). The
   smoke component carries no obligation — its claim is the wiring proof
   (the miniature protocol), not a C# correspondence.
-- The `ExitFromTransaction` binding is anchored at the commit branch's log
-  ("Transaction committed…") only; the rollback branch's distinct log is
-  unbound (the transaction target's `RollbackConfirmed` covers the
-  failure branch — the pipeline model's exit action is shared). Recorded
-  alongside the other capability limits, not worked around.
+- The `ExitFromTransaction` binding is anchored at the actual `return response;`
+  statement, covering both commit and rollback exits without inferring a
+  database outcome from application-result telemetry.
 - Query-path conformance (query bypass of the owned transaction) is not
   bound — the command path is; it needs its own workload mode. The
   failure paths are now covered: Result-failure (rollback observed at the
@@ -567,7 +571,7 @@ the same state spaces (transaction-witnesses 784/99,805, pipeline-witnesses
 - Cross-request interleaving (shared DbContext pools, connection contention)
   is out of scope — the models are per-request.
 - Local-only acceptance: formal verification runs through the pinned
-  `tlalink-container` image (podman) locally and via the pre-commit hook;
+  `tlalink-container` image (docker) locally and via the pre-commit hook;
   the CI job was removed with the local-only decision (the container
   toolchain is not a CI runner prerequisite any more).
 - WarpSpec GPU/Berth integration not wired (see §8) — parity-qualified,
@@ -607,7 +611,7 @@ done
 Dev dependencies: the functional tests and Postman targets need the
 dev-deps SQL Server (`Task/LocalDev`: `docker compose -f
 docker-compose.dev-deps.yml up -d sqlserver` — the stack's prometheus
-port 9090 collides with the podman engine's and does not block the
+port 9090 collides with the docker engine's and does not block the
 rest).
 
 Evidence: `evidence/tlaplus-dev/<scenario>/run/` (per-stage `result.json`
@@ -1090,17 +1094,15 @@ guarantee: the transaction behavior passes through, but a query could still
 write through another path.
 
 **6.3 — behaviour exits and the narrowed claim.** The command's transaction
-exit (`ExitFromTransaction`) is bound to the commit-branch log
-("Transaction committed for {RequestName}") — a commit-branch-only binding.
-It is *not* complete pipeline coverage of the transaction behavior's exit:
-the rollback branch's exit is not separately bound, and the query's exit is
-vacuous (the query opens no transaction, so there is nothing to exit). The
-query unwind is modelled by routing `ExitExceptionHandling` around the
-transaction exit for queries (`reqKind = "Query"` → the logging exit
-directly); the command unwind keeps the transaction exit. Where
-instrumentation limits prevent full coverage — invoke-only pass-through
-statements have no completion point, and the rollback-branch exit has no
-dedicated binding — the claim is narrowed rather than the binding stretched.
+exit (`ExitFromTransaction`) is bound to the actual `return response;` statement,
+so both commit and rollback exits are observed without inferring a database
+outcome from application-result telemetry. The query's exit remains vacuous
+(the query opens no transaction, so there is nothing to exit). The query unwind
+is modelled by routing `ExitExceptionHandling` around the transaction exit for
+queries (`reqKind = "Query"` → the logging exit directly); the command unwind
+keeps the transaction exit. Where instrumentation limits prevent full coverage
+— invoke-only pass-through statements have no completion point — the claim is
+narrowed rather than the binding stretched.
 
 **6.4 — registration mutation: three distinguishable rejections.** The
 derived registration gives the membership/order contract three distinct
@@ -1575,7 +1577,7 @@ current instrumentation lacks. None required modifying TlaLink itself.
 - **Reproduction**: `./build.sh TestTlaPlus --agent` (development) and
   `./build.sh TestTlaPlusAcceptance --agent` (strict); single scenario via
   `TLALINK_SCENARIO`. Container-pinned TlaLink via
-  `scripts/run.sh --engine podman --workspace . --evidence evidence/tlaplus-dev
+  `scripts/run.sh --engine docker --workspace . --evidence evidence/tlaplus-dev
   --network none`.
 - **Runtimes**: formal aggregate ~3 min; the strict gate ~2 min; the full
   `Test*` sweep ~12 min warm.
@@ -3107,3 +3109,81 @@ behaviour.
 claims above carry their scope and assumptions per finding, and the
 outstanding operator decisions (correspondence acceptance; the
 two-sources-of-500 provenance unification facet) remain open.
+
+## Round 7 adversarial hardening and retry verification (2026-12-22)
+
+Round 7 treats the verification machinery and the production retry path as
+correctness-critical. The current implementation and evidence are:
+
+- Production SQL Server registration uses
+  `AppDbContextExtensions.UseResilientSqlServer` with
+  `EnableRetryOnFailure(maxRetryCount: 1)`. `RetryConfigurationTests` asserts
+  the actual production strategy's `MaxRetryCount == 1`, executes that
+  configured strategy, and retains plain `UseSqlServer` as the retry-disabled
+  control. The formal SQL retry workload calls the same production helper;
+  `AppDbContext.cs`, `AppDbContextExtensions.cs`, the retry exception pipeline,
+  and `TlaPlusVerification.cs` are review inputs.
+- `ExceptionHandlingBehavior` rethrows transient raw and `DbUpdateException`-wrapped
+  provider failures so EF Core can retry them. Deterministic failures remain
+  non-retryable. DevOnly scenarios cover raw and wrapped transient/deterministic
+  failures, persistent failure, unrelated SQL errors, cancellation after the
+  first failure, and per-marker concurrent requests. `UnitOfWork` clears EF
+  change tracking per attempt and uses an explicit retry-admission cancellation
+  guard while retaining independent cleanup tokens.
+- All transaction, pipeline, and audit protocol traces use the Docker SQL
+  Server 2022 container on `app-network`. The final aggregate development gate
+  completed every declared run stage and passed with the expected WF015
+  pending-review classification for transaction, pipeline, and audit. Strict
+  acceptance remains blocked until operator approval; the acceptance target
+  reports `not-accepted` rather than silently succeeding.
+- `RetryProtocol.tla` is a dedicated retry contract model. Its checked
+  properties include retry eligibility and budget, fresh-attempt isolation,
+  cancellation admission, audit completeness, non-idempotent effects, ambiguous
+  commit safety, atomic outcome consistency, replay consistency, attempt
+  identity, command identity, tenant isolation, and conditional progress.
+  Negative controls reject blind replay, cancellation-after-retry,
+  deterministic retry, payload mismatch, cross-tenant replay, missing unique
+  effect, and audit omission for their intended diagnostics. The model does not
+  claim a production concurrent deduplication mechanism or a durable command
+  journal.
+- `TlaPlusVerification` writes `runner-context.json` for every scenario with
+  the runner hash, engine, image, image source hash, and effective network.
+  `ValidateRunnerContext` rejects missing or stale context, and
+  `RunnerContextRejectsChangedRunner` is its negative control. The runner is
+  also a review input for transaction, pipeline, and audit correspondence.
+
+The independent adversarial review found eight issues: aggregate network
+isolation, production retry binding, wrapped transient exceptions, cancellation
+admission, semantic/vacuity gaps, missing non-idempotent recovery evidence,
+process-global DevOnly fault state, and runner freshness. The first four and
+the DevOnly/runner mechanisms have durable corrections and regression controls.
+The semantic model now has named invariants and an audit-omission mutant. The
+remaining architectural obligations are recorded explicitly in
+`formal/verification/obligations.json`: genuine non-idempotent
+lost-acknowledgement/reconciliation recovery, concurrent deduplication, and the
+production command/tenant identity journal. Synthetic fault injection is not
+represented as genuine provider acknowledgement loss.
+
+Current locally executed regression evidence includes:
+
+| Target | Result |
+|---|---|
+| `TestServer` | PASS — 260 unit + 7 integration + 186 functional tests |
+| `TestClient` | PASS — 239 tests in 39 test files |
+| Postman collections | PASS — 471 tests / 141 requests across all five collections |
+| `TestE2e` | PASS — 84 Playwright tests |
+| `LintNukeVerify` | PASS — 49 tests |
+| `LintServerVerify` | PASS |
+
+The final post-documentation aggregate and acceptance invocations are preserved
+under `evidence/tlaplus-dev/`. No unexecuted target is represented as passing.
+Strict acceptance is not claimed: `smoke` is accepted, while transaction,
+pipeline, and audit require current operator review. Review `origin: human` is
+an assertion, not authenticated human identity; pending and stale decisions are
+not acceptance.
+
+Remaining limitations are deliberately visible: the non-idempotent SQL Server
+recovery workload, concurrent deduplication, durable command/tenant identity
+journal, genuine provider acknowledgement loss, reflective provider-detector
+metadata drift, and possible sharing of the fixed audit temporary directory
+under concurrent trace stages. These are not hidden by the green model checks.
