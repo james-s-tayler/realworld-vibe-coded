@@ -10,6 +10,9 @@ public partial class Build
   [Parameter("Agent timeout in seconds (0 = no limit, the operator's standing instruction)")]
   internal readonly int ExperimentTimeout;
 
+  [Parameter("Required dsh profile used for the experiment agent")]
+  internal readonly string? ExperimentAgentProfile;
+
   [Parameter("Base directory for experiment workspaces")]
   internal readonly AbsolutePath? ExperimentWorkspaceBase;
 
@@ -158,7 +161,9 @@ public partial class Build
         }
 
         // --- Launch the agent ---------------------------------------------------
+        var agentProfile = ExperimentAgentProfileName(ExperimentAgentProfile);
         var startTime = DateTime.UtcNow;
+        Log.Information("Starting local agent (profile: {Profile})...", agentProfile);
         if (ExperimentTimeout > 0)
         {
           Log.Information("Starting local agent (timeout: {Timeout}s)...", ExperimentTimeout);
@@ -168,7 +173,7 @@ public partial class Build
           Log.Information("Starting local agent (no time limit)...");
         }
 
-        var agentExit = ExperimentRunAgent(workspace, prompt.ToString(), trajectoryFile, agentLog, ExperimentTimeout);
+        var agentExit = ExperimentRunAgent(workspace, prompt.ToString(), trajectoryFile, agentLog, ExperimentTimeout, agentProfile);
         var agentDuration = (int)(DateTime.UtcNow - startTime).TotalSeconds;
         Log.Information("Agent completed in {Seconds}s (exit code: {ExitCode})", agentDuration, agentExit);
 
@@ -269,6 +274,7 @@ public partial class Build
             agentDuration,
             totalDuration,
             agentExit,
+            agentProfile,
             starterSha,
             baseSha,
             commits,
@@ -297,16 +303,39 @@ public partial class Build
         Log.Information("Results: {Results}", resultsFile);
       });
 
-  /// <summary>Runs the dsh headless agent in the workspace, streaming the prompt
+  /// <summary>Validates and normalizes the dsh profile name.</summary>
+  internal static string ExperimentAgentProfileName(string? profile)
+  {
+    if (string.IsNullOrWhiteSpace(profile))
+    {
+      throw new ArgumentException("Missing required --experiment-agent-profile.", nameof(profile));
+    }
+
+    var profileName = profile.Trim();
+    if (!System.Text.RegularExpressions.Regex.IsMatch(profileName, "^[A-Za-z0-9_.-]+$"))
+    {
+      throw new ArgumentException("Invalid dsh profile name.", nameof(profile));
+    }
+
+    return profileName;
+  }
+
+  /// <summary>Builds the dsh command for the selected profile.</summary>
+  internal static string ExperimentAgentCommand(string? profile, int timeout)
+  {
+    var prefix = timeout > 0 ? $"timeout {timeout} " : string.Empty;
+    return prefix + "dsh --profile " + ExperimentAgentProfileName(profile) + " --json";
+  }
+
+  /// <summary>Runs the selected dsh agent in the workspace, streaming the prompt
   /// on stdin and preserving the trajectory as NDJSON. Returns the exit code
   /// (124 = timeout).</summary>
-  private static int ExperimentRunAgent(AbsolutePath workspace, string prompt, AbsolutePath trajectory, AbsolutePath agentLog, int timeout)
+  private static int ExperimentRunAgent(AbsolutePath workspace, string prompt, AbsolutePath trajectory, AbsolutePath agentLog, int timeout, string profile)
   {
     trajectory.Parent.CreateDirectory();
     agentLog.Parent.CreateDirectory();
 
-    var prefix = timeout > 0 ? $"timeout {timeout} " : string.Empty;
-    var command = prefix + "dsh --profile headless --json";
+    var command = ExperimentAgentCommand(profile, timeout);
 
     // The dsh provider routes reference LLAMA_API_KEY (the local servers are
     // keyless; the launcher scripts export the placeholder the same way).
@@ -492,6 +521,7 @@ public partial class Build
       int agentDuration,
       int totalDuration,
       int agentExit,
+      string agentProfile,
       string starterSha,
       string baseSha,
       string[] commits,
@@ -514,7 +544,7 @@ public partial class Build
     json.AppendLine("{");
     json.AppendLine("  \"run_id\": " + JsonSerializer.Serialize(runId) + ",");
     json.AppendLine("  \"timestamp\": \"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + "\",");
-    json.AppendLine("  \"agent\": \"dsh --profile headless\",");
+    json.AppendLine("  \"agent\": " + JsonSerializer.Serialize("dsh --profile " + agentProfile) + ",");
     json.AppendLine("  \"agent_duration_seconds\": " + agentDuration + ",");
     json.AppendLine("  \"total_duration_seconds\": " + totalDuration + ",");
     json.AppendLine("  \"agent_exit_code\": " + agentExit + ",");

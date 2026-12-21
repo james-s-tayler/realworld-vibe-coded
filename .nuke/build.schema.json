@@ -176,6 +176,10 @@
           "type": "string",
           "description": "DbContext name for migrations (e.g., AppDbContext, TenantStoreDbContext)"
         },
+        "ExperimentAgentProfile": {
+          "type": "string",
+          "description": "Required dsh profile used for the experiment agent"
+        },
         "ExperimentBaselineFile": {
           "type": "string",
           "description": "Baseline results file relative to the repo root (empty = default)"

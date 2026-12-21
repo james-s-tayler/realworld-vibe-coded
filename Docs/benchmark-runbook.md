@@ -14,45 +14,32 @@ implements the rest. Six evaluation suites score it (five Newman/Postman
 collections + one Playwright E2E stack). Nothing is time-limited by default;
 the agent runs until it finishes.
 
-## Prerequisites (check before kicking off)
+## Start a benchmark
 
-1. **Docker Engine** running and your user in the `docker` group
-   (`docker ps` works). The runner re-execs under `newgrp docker` when the
-   session predates the group membership, so a stale group list is handled.
-2. **An inference engine for the headless profile.** The `headless` dsh
-   profile defaults to the R9700 Radiance engine at `127.0.0.1:8097`
-   (`qwen4-35b-a3b-uncensored-iq4r`). Check: `d-where.sh 8097` or
-   `curl -s http://127.0.0.1:8097/health`. If it's down, start it per
-   `AI_SETUP.md` / the `era` skill before launching.
-3. **Disk on `/tmp`** — each run keeps its workspace plus trajectory/reports
-   (a few GB). `df -h /tmp`.
-
-Everything else is baked into the repo: `LLAMA_API_KEY=local`, port-collision
-defaults (`PORT_API_HTTP=5100` etc. — mlflow owns 5000, engine-prometheus
-9090), the no-time-limit default, and workspace preservation.
-
-## Kick off a run
-
-Create a branch off `harness-autoresearch-dsh`, then run the benchmark from that branch:
+Ask which inference engine and hardware should be used for the run, and select
+the corresponding dsh profile. The profile is required; pass it with
+`--experiment-agent-profile`. Once the selection is known, create a branch off
+`harness-autoresearch-dsh`, then run the benchmark from that branch:
 
 ```bash
 git switch -c <new-branch> harness-autoresearch-dsh
-./build.sh Benchmark
+./build.sh Benchmark --experiment-agent-profile <profile>
 ```
 
 `Benchmark` chains `BenchmarkRun` (the experiment) and `BenchmarkScore` (the
 scoring). The experiment half: exports the frozen starter (`git archive` of
 HEAD) into a fresh independent repo, writes the starter prompt + supplementary
-instructions + `Docs/benchmark-baseline.md`, launches the headless dsh agent
-(no time limit), then runs all six evaluation suites, saving each report
-before `PathsCleanDirectories` wipes `Reports/`. After the scored suites it
-also runs `TestServer` and records the merged code-coverage line-rate as
-`code_coverage_percent` in the results (starter baseline: 23.81%). Results
+instructions + `Docs/benchmark-baseline.md`, launches the selected dsh agent
+(no time limit), then runs all six evaluation suites, saving
+each report before `PathsCleanDirectories` wipes `Reports/`. After the scored
+suites it also runs `TestServer` and records the merged code-coverage line-rate
+as `code_coverage_percent` in the results (starter baseline: 23.81%). Results
 land in `/tmp/harness-runs/<run-id>-results.json`, then `BenchmarkScore`
 scores them (see *Score it* below). To run the experiment without scoring,
 use `./build.sh RunExperiment` (= `BenchmarkRun`).
 
-Useful flags: `--experiment-baseline-file F` (override the baseline),
+Useful flags: `--experiment-agent-profile PROFILE` (required; select the dsh
+profile), `--experiment-baseline-file F` (override the baseline),
 `--experiment-timeout SECS` (re-impose a cap),
 `--experiment-starter-sha SHA` (export a different starter),
 `--experiment-delete` (clean the workspace up instead of preserving it),
