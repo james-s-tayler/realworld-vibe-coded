@@ -33,8 +33,10 @@ defaults (`PORT_API_HTTP=5100` etc. — mlflow owns 5000, engine-prometheus
 
 ## Kick off a run
 
+Create a branch off `harness-autoresearch-dsh`, then run the benchmark from that branch:
+
 ```bash
-cd /run/media/me/big_monster/source/rw-baseline-worktree
+git switch -c <new-branch> harness-autoresearch-dsh
 ./build.sh Benchmark
 ```
 
