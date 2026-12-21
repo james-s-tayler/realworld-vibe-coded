@@ -44,6 +44,7 @@ public partial class Build
 
   internal Target RunExperiment => _ => _
       .Description("Run one RealWorld benchmark experiment: export the frozen starter, launch the dsh headless agent, run the six evaluation suites, parse and score")
+      .DependsOn(BenchmarkPreflightChecks)
       .Executes(() =>
       {
         // Host ports are resolved deterministically by the nuke tooling:

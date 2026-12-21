@@ -25,6 +25,7 @@
       "type": "string",
       "enum": [
         "Benchmark",
+        "BenchmarkPreflightChecks",
         "BenchmarkRun",
         "BenchmarkScore",
         "BuildClient",

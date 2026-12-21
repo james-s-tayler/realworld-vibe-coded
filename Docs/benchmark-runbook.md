@@ -26,6 +26,11 @@ git switch -c <new-branch> harness-autoresearch-dsh
 ./build.sh Benchmark --experiment-agent-profile <profile>
 ```
 
+`RunExperiment` depends on `BenchmarkPreflightChecks`, so every experiment
+path checks Docker Engine, Docker Compose, and workspace disk space before
+exporting the starter. Run those checks directly with
+`./build.sh BenchmarkPreflightChecks`.
+
 `Benchmark` chains `BenchmarkRun` (the experiment) and `BenchmarkScore` (the
 scoring). The experiment half: exports the frozen starter (`git archive` of
 HEAD) into a fresh independent repo, writes the starter prompt + supplementary

@@ -101,6 +101,16 @@ public class NukeBuildArchitectureTests
     }
   }
 
+  [Fact]
+  public void RunExperimentShouldDependOnBenchmarkPreflightChecks()
+  {
+    var source = File.ReadAllText(FindSourceFile("Build.Experiment.cs"));
+    var match = Regex.Match(source, @"RunExperiment.*?\.DependsOn\(([^)]+)\)", RegexOptions.Singleline);
+
+    Xunit.Assert.True(match.Success, "RunExperiment must declare its preflight dependency.");
+    Xunit.Assert.Contains("BenchmarkPreflightChecks", match.Groups[1].Value);
+  }
+
   private static string FindSourceFile(string fileName)
   {
     var dir = new DirectoryInfo(AppContext.BaseDirectory);

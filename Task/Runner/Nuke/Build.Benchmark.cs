@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Nuke.Common;
 using Nuke.Common.IO;
 using Nuke.Common.Tooling;
+using Nuke.Common.Tools.Docker;
 using Serilog;
 
 public partial class Build
@@ -27,6 +28,7 @@ public partial class Build
   private const int BenchmarkPartialTestCap = 45;
   private const int BenchmarkTimeBonusMax = 20;
   private const int BenchmarkTimeBonusCutoffMinutes = 90;
+  private const long BenchmarkPreflightMinimumFreeBytes = 5L * 1024 * 1024 * 1024;
 
   internal Target Benchmark => _ => _
       .Description("Benchmark entry point: run one experiment (BenchmarkRun) then score it (BenchmarkScore)")
@@ -36,6 +38,15 @@ public partial class Build
   internal Target BenchmarkRun => _ => _
       .Description("Run one RealWorld benchmark experiment: export the frozen starter, launch the dsh headless agent, run the evaluation suites, write the results JSON")
       .DependsOn(RunExperiment);
+
+  internal Target BenchmarkPreflightChecks => _ => _
+      .Description("Validate Docker Engine, Docker Compose, and benchmark workspace prerequisites")
+      .Executes(() =>
+      {
+        BenchmarkCheckDocker();
+        var workspaceBase = ExperimentWorkspaceBase ?? (AbsolutePath)"/tmp/harness-runs";
+        BenchmarkCheckWorkspace(workspaceBase);
+      });
 
   internal Target BenchmarkScore => _ => _
       .Description("Score a benchmark results JSON: full-suite gates, test score, alignment audit, time bonus, iterations.jsonl record")
@@ -291,6 +302,19 @@ public partial class Build
     return HashNormalizedEntries(workspace, entries);
   }
 
+  internal static void BenchmarkEnsureMinimumFreeSpace(
+      long availableFreeBytes,
+      long minimumFreeBytes,
+      AbsolutePath workspaceBase)
+  {
+    if (availableFreeBytes < minimumFreeBytes)
+    {
+      throw new Exception(
+          $"Benchmark preflight failed: insufficient disk space at {workspaceBase}: "
+          + $"{availableFreeBytes} bytes available, {minimumFreeBytes} bytes required.");
+    }
+  }
+
   /// <summary>Replaces each "&lt;blob-sha&gt; &lt;path&gt;" entry's blob sha with the
   /// sha256 of that blob's identity-normalized bytes, keeping the
   /// sorted-digest shape. Entries that do not resolve to a blob fall through
@@ -429,6 +453,58 @@ public partial class Build
         logOutput: false);
     process.WaitForExit();
     return process.ExitCode == 0;
+  }
+
+  private static void BenchmarkCheckDocker()
+  {
+    try
+    {
+      DockerTasks.DockerVersion(_ => _.SetFormat("{{.Server.Version}}"));
+      DockerTasks.Docker("compose version");
+    }
+    catch (Exception ex)
+    {
+      throw new Exception(
+          "Benchmark preflight failed: Docker Engine and Docker Compose must be available to the current user.",
+          ex);
+    }
+
+    Log.Information("Docker Engine and Docker Compose preflight checks passed");
+  }
+
+  private static void BenchmarkCheckWorkspace(AbsolutePath workspaceBase)
+  {
+    try
+    {
+      workspaceBase.CreateDirectory();
+    }
+    catch (Exception ex)
+    {
+      throw new Exception(
+          $"Benchmark preflight failed: cannot create workspace directory {workspaceBase}.",
+          ex);
+    }
+
+    long freeBytes;
+    try
+    {
+      freeBytes = new System.IO.DriveInfo((string)workspaceBase).AvailableFreeSpace;
+    }
+    catch (Exception ex)
+    {
+      throw new Exception(
+          $"Benchmark preflight failed: cannot inspect disk space for {workspaceBase}.",
+          ex);
+    }
+
+    BenchmarkEnsureMinimumFreeSpace(
+        freeBytes,
+        BenchmarkPreflightMinimumFreeBytes,
+        workspaceBase);
+    Log.Information(
+        "Benchmark workspace {Workspace} has {FreeBytes} bytes free",
+        workspaceBase,
+        freeBytes);
   }
 
   /// <summary>The newest <c>*-results.json</c> under the runs base directory,
