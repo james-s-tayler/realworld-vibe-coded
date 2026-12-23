@@ -4,10 +4,45 @@ namespace Server.SharedKernel.Result;
 
 public class Result<T>
 {
+  /// <summary>
+  /// Implicit conversion to the value surface. Documented convention
+  /// (round-5 §4): on a FAILED result the value is <c>default</c> — the
+  /// value surface is meaningful exactly when <see cref="IsSuccess"/> is
+  /// true. The conversion is intentional, not an oversight: it is the same
+  /// surface the success factories populate, and callers branching on the
+  /// status never depend on it. Pinned exhaustively by ResultContractTests.
+  ///
+  /// Round-6 §5 — the hazard, stated precisely: the conversion silently
+  /// ERASES failure information (a forgotten IsSuccess branch receives
+  /// <c>default</c>, not a signal that the operation failed). It is a
+  /// documented convention, not a correctness guarantee — the guarantee
+  /// lives in the status surface (<see cref="Status"/> / <see
+  /// cref="IsSuccess"/> / <see cref="ErrorDetails"/>). The production
+  /// call-site audit (round-6 §5) found no conversion-dependent consumer:
+  /// the response senders branch on the status and read <see cref="Value"/>
+  /// explicitly, and handlers return the Result typed — so no framework or
+  /// application behaviour currently depends on the erased-failure default.
+  /// The conversion is kept (removing it would break the pinned contract
+  /// and every implicit value-to-result use without a safety gain).
+  /// </summary>
   public static implicit operator T(Result<T> result) => result.Value;
 
+  /// <summary>
+  /// Implicit conversion from a bare value: a success result with status
+  /// <see cref="ResultStatus.Ok"/> (the value constructor's invariant).
+  /// </summary>
   public static implicit operator Result<T>(T value) => new Result<T>(value);
 
+  /// <summary>
+  /// The success-with-value constructor: status <see cref="ResultStatus.Ok"/>
+  /// and the value. The only externally reachable constructor — the
+  /// status/message constructors and every property setter are
+  /// class-private, so the construction surface is exactly this constructor,
+  /// the implicit conversion above, and the factories: all
+  /// status/value-consistent. A contradictory state (failure status with a
+  /// meaningful value) is unrepresentable from outside the type
+  /// (round-5 §4 — mechanically rejected, not documented).
+  /// </summary>
   public Result(T value) => Value = value;
 
   protected internal Result(T value, string successMessage) : this(value) => SuccessMessage = successMessage;
@@ -18,28 +53,46 @@ public class Result<T>
   {
   }
 
+  /// <summary>
+  /// The value surface — meaningful exactly when <see cref="IsSuccess"/> is
+  /// true (the implicit conversion's convention, pinned by
+  /// ResultContractTests). The init accessor is private: only the class's
+  /// own construction paths populate it, so no external caller can produce
+  /// a value/status contradiction (round-5 §4).
+  /// </summary>
   [JsonInclude]
-  public T Value { get; init; } = default!;
+  public T Value { get; private init; } = default!;
 
   [JsonIgnore]
   public Type ValueType => typeof(T);
 
+  /// <summary>
+  /// The classification. The setter is private: the factories are the only
+  /// writers, so every status arrives with its consistent value surface
+  /// (round-5 §4 — the contradiction is mechanically rejected, not merely
+  /// documented).
+  /// </summary>
   [JsonInclude]
-  public ResultStatus Status { get; protected set; } = ResultStatus.Ok;
+  public ResultStatus Status { get; private set; } = ResultStatus.Ok;
 
   public bool IsSuccess => Status is ResultStatus.Ok or ResultStatus.NoContent or ResultStatus.Created;
 
+  /// <summary>
+  /// The message/value/identity surfaces — factory-only writers (private
+  /// set; round-5 §4: the construction surface stays mechanically
+  /// consistent).
+  /// </summary>
   [JsonInclude]
-  public string SuccessMessage { get; protected set; } = string.Empty;
+  public string SuccessMessage { get; private set; } = string.Empty;
 
   [JsonInclude]
-  public string CorrelationId { get; protected set; } = string.Empty;
+  public string CorrelationId { get; private set; } = string.Empty;
 
   [JsonInclude]
-  public string Location { get; protected set; } = string.Empty;
+  public string Location { get; private set; } = string.Empty;
 
   [JsonInclude]
-  public IEnumerable<ErrorDetail> ErrorDetails { get; protected set; } = [];
+  public IEnumerable<ErrorDetail> ErrorDetails { get; private set; } = [];
 
   /// <summary>
   /// Represents a successful operation and accepts a values as the result of the operation
@@ -290,6 +343,31 @@ public class Result<T>
   /// <returns></returns>
   public static Result<T> Unavailable(params ErrorDetail[] errorDetails) =>
     new(ResultStatus.Unavailable) { ErrorDetails = errorDetails };
+
+  /// <summary>
+  /// Represents a request that was cancelled — a client disconnect or token
+  /// cancellation. Cancellation is an environmental, expected end, not an
+  /// internal application failure: it is classified separately from
+  /// CriticalError so the HTTP provenance and the audit classification stay
+  /// truthful (D-H).
+  /// See also HTTP 499 (the de facto client-closed-request status code).
+  /// </summary>
+  /// <param name="exception">The cancellation exception that occurred</param>
+  /// <returns>A Result with status Canceled.</returns>
+  public static Result<T> Canceled(Exception exception) =>
+    new(ResultStatus.Canceled)
+    {
+      ErrorDetails = UnwrapExceptions(exception),
+    };
+
+  /// <summary>
+  /// Represents a request that was cancelled — a client disconnect or token
+  /// cancellation. See also <see cref="Canceled(Exception)"/>.
+  /// </summary>
+  /// <param name="errorDetails">A list of cancellation details.</param>
+  /// <returns>A Result with status Canceled.</returns>
+  public static Result<T> Canceled(params ErrorDetail[] errorDetails) =>
+    new(ResultStatus.Canceled) { ErrorDetails = errorDetails };
 
   /// <summary>
   /// Represents a situation where the server has successfully fulfilled the request, but there is no content to send back in the response body.

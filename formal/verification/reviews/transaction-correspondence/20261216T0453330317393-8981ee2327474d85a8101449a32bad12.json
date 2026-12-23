@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2425AC9016207952FC6BA3CA08936417D0007A990EB56E6D9EE791C3B8CAF05E",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-2 round-2 rework: the handler outcome is now observed INDEPENDENTLY of the transaction decision \u2014 UnitOfWork records the actual returned Result status in a local at the completion boundary (ConduitTransaction::HandlerOutcomeObserved captures the scalar local via the arguments mechanism), OutcomeOf maps it, and the hidden result branches require the observed outcome to equal their own. Phase-3 semantic rejection evidenced: the early-commit mutant (commit issued before the decision) is rejected by TL511 because the recorded execution shows an observed unsuccessful result followed by CommitIssued/CommitConfirmed with no witness; the audit stamp is satisfied so ordinary tests cannot see it. The condition-mutant control is rejected by the ordinary workload assertion (TL520). Once-only observation guard restores the witnesses stage. Evidence: spec-review-notes.md, verification-report.md, scope.json.",
+  "recorded_at": "2026-12-16T04:53:33.0316771+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "3e14bfce6f6e2381cc0e88aa22976a24ee7fdf6f1ec987e6539ba2b547e62cc7",
+    "TransactionProtocol.tla": "777c552f2f10ae2ddffe08d8d960824791dad0c1f460a0fda409a4b6679dbd6f",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "e5236c17ffb5f131fd2b8c8fd16bdaec6f87c68d3fc78b046ff2a35c09dbcd94",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "c19e811b96c4d259078872ee94f35212f5e0c6cf6dae18bdee6e81f6d5471c18"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

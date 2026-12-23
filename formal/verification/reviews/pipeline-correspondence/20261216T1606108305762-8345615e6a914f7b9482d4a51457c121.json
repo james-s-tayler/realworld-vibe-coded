@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "1A2C7619553146000B2D274C645AD93A7BAAD9077E1EAD74CAFB0428D3F8B333",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 5: cancellation classification is now by attributed token - the shared CancellationProvenanceClassifier with ordered rules and request-token dominance, used by both ExceptionHandlingBehavior and GlobalExceptionHandler (parity pinned by tests); internal-token cancellations join the 503 timeout family instead of the client-closed status; the request token propagates into the handler (next(ct)); query pass-through unaffected; round-4 parity (commit-phase OCE routed to the global handler) holds. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T16:06:10.830498+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "2cea163b4c47f5ca0fcfc119bbe23f1260d6c899918f7286ce0588d0adebbcb7",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "934e61c4ecb08fb86789b72e5fc3338ec515d8d25b40b56018a7586576bad104",
+    "TransactionTrace.cs": "2fcdfc60092296bf713b8a3cec4a2f4a965deac97a0ae548e57a46f3bdc6c620",
+    "RequestPipeline.tla": "b983562b26b47a8770c7029c63f4d615bae6d51405d1d088b6ac910ac5eb6b10",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "1f99ca68974eee24a8c9fcc88be435f3b545e0a479389d92fe85de88e12fef1e",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "21bcf8d2d99f17a230d506d98bbec7fc25cf3d00fa89daf3f534a6a5930a6d92",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "29fabcbce7559492b15e6c7ecce29f66c91875ebd64be2e4ca65a341ade3ff86",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "142216d1b25bdfd7d3296b390be28d700554997a5b36ccba4c6952ce856d732d",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d26b80f70b133c412750fde7950b9b9279cffbc4f54dfbb975e93ca7c079ffd2"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

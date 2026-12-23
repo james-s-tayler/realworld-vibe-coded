@@ -1,0 +1,756 @@
+{
+  "schema_version": 4,
+  "kind": "acceptance-policy",
+  "project": "conduit-tlaplus",
+  "requirements": [
+    {
+      "id": "smoke-model",
+      "scenario": "smoke",
+      "stage": "smoke-model",
+      "expected": "passed",
+      "config_sha256": "f260663df54d6b81f96d0f4bdfc26fcbc283f0e61dbbc59b85b3723c06bf5af7"
+    },
+    {
+      "id": "smoke-control",
+      "scenario": "smoke",
+      "stage": "smoke-control",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommitOnFailure is violated.",
+      "config_sha256": "392ff589121a4ef15e1705365da2653a071a9fe127d27c87bfe8c3857379a578"
+    },
+    {
+      "id": "smoke-witnesses",
+      "scenario": "smoke",
+      "stage": "smoke-witnesses",
+      "expected": "passed",
+      "config_sha256": "d2439b8a6b97775d6aeb82f2e5e907fb501b0efb11b85896bfe9278b60cbfe55"
+    },
+    {
+      "id": "transaction-model",
+      "scenario": "transaction",
+      "stage": "transaction-model",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-realistic",
+      "scenario": "transaction",
+      "stage": "transaction-realistic",
+      "expected": "passed",
+      "config_sha256": "17857e47b642b25b1d0c44007da7d3b7903c33abb64897ab0106676c3c509644"
+    },
+    {
+      "id": "transaction-realistic-cleanup",
+      "scenario": "transaction",
+      "stage": "transaction-realistic-cleanup",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant TransactionCleanup is violated.",
+      "config_sha256": "217d94de4ebc83aa17c3e39a02e1b26b018d21bf3a5cefd1eceec173880f9a24"
+    },
+    {
+      "id": "transaction-realistic-cancel",
+      "scenario": "transaction",
+      "stage": "transaction-realistic-cancel",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CancellationSafety is violated.",
+      "config_sha256": "f47bfcaf7811825bdc4dafd8d017ff5fd4520334bbfb84f26851781c85a05906"
+    },
+    {
+      "id": "transaction-control-commit",
+      "scenario": "transaction",
+      "stage": "transaction-control-commit",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommitOnFailure is violated.",
+      "config_sha256": "736d1da733da258c00b9df04c42724ebde896bb99a59d9f664504b11e0dccae0"
+    },
+    {
+      "id": "transaction-control-no-unique",
+      "scenario": "transaction",
+      "stage": "transaction-control-no-unique",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoDuplicateEffects is violated.",
+      "config_sha256": "4ecef98e99375b833804515a76bb4542dff4c253a0521793a933f6231dc38fdb"
+    },
+    {
+      "id": "transaction-control-ambiguous",
+      "scenario": "transaction",
+      "stage": "transaction-control-ambiguous",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant OutcomeSoundness is violated.",
+      "config_sha256": "fbf408a2970da9b44632064949902637b517550bf18c9d34a983ffd89d3bcf48"
+    },
+    {
+      "id": "transaction-control-observation",
+      "scenario": "transaction",
+      "stage": "transaction-control-observation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant ObservationDoesNotMutateReality is violated.",
+      "config_sha256": "cf594c2d84b3446be20f0c1cc7a5f8724cf11c53af763a3cf36b344741368dfa"
+    },
+    {
+      "id": "transaction-control-retry-state",
+      "scenario": "transaction",
+      "stage": "transaction-control-retry-state",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant RetryIsolation is violated.",
+      "config_sha256": "eb4201b30c2e13d0ae79174dc65f34c97c93290547e787fef8a1e8bb6d49c046"
+    },
+    {
+      "id": "transaction-control-cleanup",
+      "scenario": "transaction",
+      "stage": "transaction-control-cleanup",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant TransactionCleanup is violated.",
+      "config_sha256": "18b200e38f950763ad83e3f753432abe48f7c814a769c6cd50326abd8e37fa64"
+    },
+    {
+      "id": "transaction-control-cancel",
+      "scenario": "transaction",
+      "stage": "transaction-control-cancel",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CancellationSafety is violated.",
+      "config_sha256": "6bde286747ca8e6142ff224672722e4fadce0db1e2fc932ad4cc789f3983ef60"
+    },
+    {
+      "id": "transaction-control-premature",
+      "scenario": "transaction",
+      "stage": "transaction-control-premature",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant SuccessRequiresCommit is violated.",
+      "config_sha256": "7a00d63a71ef311de290e97f966167db0e9f18ade8c0447104dc08a80e57a3b3"
+    },
+    {
+      "id": "transaction-control-pre-cancelled",
+      "scenario": "transaction",
+      "stage": "transaction-control-pre-cancelled",
+      "expected": "rejected",
+      "diagnostic": "TLC2116",
+      "diagnostic_text": "Temporal property PreCancelledSettlesUnrecorded was violated.",
+      "config_sha256": "7caf935275826ef05ff43b862a99ca9aef1808f9dfba6fd5bdd5417a2669fc41"
+    },
+    {
+      "id": "transaction-no-progress",
+      "scenario": "transaction",
+      "stage": "transaction-no-progress",
+      "expected": "rejected",
+      "diagnostic": "TLC2116",
+      "diagnostic_text": "Temporal property WitnessAttempted was violated.",
+      "config_sha256": "90e21bd1c28a71be35358bab60b6a278be0c96e872530552071e52b7ba7a30b9"
+    },
+    {
+      "id": "transaction-witnesses",
+      "scenario": "transaction",
+      "stage": "transaction-witnesses",
+      "expected": "passed",
+      "config_sha256": "4d035ff66344e341bdf80a2999809b9deca62e52d9a79e98b042c3911006b462"
+    },
+    {
+      "id": "retry-model",
+      "scenario": "transaction",
+      "stage": "retry-model",
+      "expected": "passed",
+      "config_sha256": "448b256d76b971893689fc8279acb5000c72226a912b2a96bfd8ec8178dca0c5"
+    },
+    {
+      "id": "retry-control-blind-replay",
+      "scenario": "transaction",
+      "stage": "retry-control-blind-replay",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NonIdempotentEffectSafety is violated.",
+      "config_sha256": "67c3fe3ff303c350327b8192bf55539b529bf03dace5683f008a1b11d23b2e44"
+    },
+    {
+      "id": "retry-control-cancellation",
+      "scenario": "transaction",
+      "stage": "retry-control-cancellation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CancellationStopsRetry is violated.",
+      "config_sha256": "a93e2fffedeb52c20659d127e093a4bbfae48a3bd84145db935e72059993a5df"
+    },
+    {
+      "id": "retry-control-unique-effect",
+      "scenario": "transaction",
+      "stage": "retry-control-unique-effect",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NonIdempotentEffectSafety is violated.",
+      "config_sha256": "b5d57e0594b568898c303b63878cda0e908ae50b0eaa14df8bb780ea5cf1d238"
+    },
+    {
+      "id": "retry-control-payload",
+      "scenario": "transaction",
+      "stage": "retry-control-payload",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
+      "config_sha256": "5176201b1e4efe41c509c9feb9117877a7b4df74ff9c819f80c617a3add1292d"
+    },
+    {
+      "id": "retry-control-tenant",
+      "scenario": "transaction",
+      "stage": "retry-control-tenant",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant TenantIsolation is violated.",
+      "config_sha256": "c902c6f1977cff2785359aad2480cf166bcc42cbc4080c67dd275d831d124520"
+    },
+    {
+      "id": "retry-control-deterministic",
+      "scenario": "transaction",
+      "stage": "retry-control-deterministic",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant RetryEligibility is violated.",
+      "config_sha256": "b266f22fb21946acf933d88896b9596e0b47efccbc2440e86d94f4ded4c445ec"
+    },
+    {
+      "id": "retry-control-audit",
+      "scenario": "transaction",
+      "stage": "retry-control-audit",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditAttemptCompleteness is violated.",
+      "config_sha256": "050fec0d1fdb53237d44b72fb779da7e73bf0c9a0412c0745a3c4a821c13f644"
+    },
+    {
+      "id": "retry-witness-retried",
+      "scenario": "transaction",
+      "stage": "retry-witness-retried",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRetriedWitness is violated.",
+      "config_sha256": "5cda49a695c84ca46b74d9d5bfcce6896bd3d1c11c2d8229ba75582e8948929d"
+    },
+    {
+      "id": "retry-witness-rolled-back",
+      "scenario": "transaction",
+      "stage": "retry-witness-rolled-back",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRolledBackWitness is violated.",
+      "config_sha256": "568ad03de46e2e4b9e65ced78e2e38dde60623b05287af2ef2d084cae9989fee"
+    },
+    {
+      "id": "retry-no-progress",
+      "scenario": "transaction",
+      "stage": "retry-no-progress",
+      "expected": "rejected",
+      "diagnostic": "TLC2116",
+      "diagnostic_text": "Temporal property WitnessRetried was violated.",
+      "config_sha256": "46fcd7567a966592a56f9f0e3dba1c106b9e5b035e983d174fe8f4d729416658"
+    },
+    {
+      "id": "command-journal-model",
+      "scenario": "transaction",
+      "stage": "command-journal-model",
+      "expected": "passed",
+      "config_sha256": "d9113f2823a1d4ccb350c071f25fd1bb77f8fe107e8f2af9363984d659a71af0"
+    },
+    {
+      "id": "command-journal-control-payload",
+      "scenario": "transaction",
+      "stage": "command-journal-control-payload",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
+      "config_sha256": "d717630bab85e6a79550b230f22b68181ef816a3ed9b502deb069828fea6ed17"
+    },
+    {
+      "id": "command-journal-control-principal",
+      "scenario": "transaction",
+      "stage": "command-journal-control-principal",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
+      "config_sha256": "94e106de643f5bcd3624c1b777e6e7e0cca2d0def32aa2ef86b725356416c1e0"
+    },
+    {
+      "id": "command-journal-control-tenant",
+      "scenario": "transaction",
+      "stage": "command-journal-control-tenant",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant TenantIsolation is violated.",
+      "config_sha256": "b4fad8cf9f6a57ddc0a8feb51e23385648aeedbf7959086e30ae731aa0312938"
+    },
+    {
+      "id": "command-journal-control-missing-reservation",
+      "scenario": "transaction",
+      "stage": "command-journal-control-missing-reservation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoEffectWithoutReservation is violated.",
+      "config_sha256": "77fa5a96fe625e09cc4bdf8d448507b1e917b86dc9be7953921e5c1b9c9535c0"
+    },
+    {
+      "id": "command-journal-control-duplicate-reservation",
+      "scenario": "transaction",
+      "stage": "command-journal-control-duplicate-reservation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoDuplicateEffects is violated.",
+      "config_sha256": "3e2a1ec257ebcd970eed54891b1db24749485083bd8ee6e6aca820fe22a2300d"
+    },
+    {
+      "id": "command-journal-witness",
+      "scenario": "transaction",
+      "stage": "command-journal-witness",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoTwoLogicalCommandsWitness is violated.",
+      "config_sha256": "f2a89106704c5d87a001febf161abc74e72eab4f1c36d23040303daf97755b51"
+    },
+    {
+      "id": "transaction-trace",
+      "scenario": "transaction",
+      "stage": "transaction-trace",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb",
+      "reviews": [
+        "transaction-correspondence"
+      ]
+    },
+    {
+      "id": "transaction-trace-corrupt-control",
+      "scenario": "transaction",
+      "stage": "transaction-trace-corrupt",
+      "expected": "rejected",
+      "diagnostic": "TL511",
+      "diagnostic_text": "The complete recorded execution has no witness in the selected model and hidden-step assumptions.",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-missing-disposal",
+      "scenario": "transaction",
+      "stage": "transaction-trace-missing-disposal",
+      "expected": "passed",
+      "config_sha256": "28e1c57d1da7aee2fb723082bed31235db6e75865dac50d19566ecbbec1079ff"
+    },
+    {
+      "id": "transaction-trace-sql-retry",
+      "scenario": "transaction",
+      "stage": "transaction-trace-sql-retry",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-result-failure-contradiction-control",
+      "scenario": "transaction",
+      "stage": "transaction-trace-result-failure-contradiction",
+      "expected": "rejected",
+      "diagnostic": "TL511",
+      "diagnostic_text": "The complete recorded execution has no witness in the selected model and hidden-step assumptions.",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-commit-failure",
+      "scenario": "transaction",
+      "stage": "transaction-trace-commit-failure",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-commit-ack-lost",
+      "scenario": "transaction",
+      "stage": "transaction-trace-commit-ack-lost",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-result-failure",
+      "scenario": "transaction",
+      "stage": "transaction-trace-result-failure",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb"
+    },
+    {
+      "id": "transaction-trace-pre-cancelled",
+      "scenario": "transaction",
+      "stage": "transaction-trace-pre-cancelled",
+      "expected": "passed",
+      "config_sha256": "a0bb9279bab8ef698261cf296ab97f3710348011f418549cf13b75cb1194a8fb",
+      "reviews": [
+        "transaction-correspondence"
+      ]
+    },
+    {
+      "id": "pipeline-model",
+      "scenario": "pipeline",
+      "stage": "pipeline-model",
+      "expected": "passed",
+      "config_sha256": "2599f2c322d9b77a0791b3d66db6f8adde3de7341f67e23a245c0d7ef5b7d7ab"
+    },
+    {
+      "id": "pipeline-witnesses",
+      "scenario": "pipeline",
+      "stage": "pipeline-witnesses",
+      "expected": "passed",
+      "config_sha256": "009f0acdcde42a1ef3b191c67f5bb0de69edebb5a90cd1f4aeacfecaf4d28458"
+    },
+    {
+      "id": "pipeline-control-order",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-order",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant PipelineOrdering is violated.",
+      "config_sha256": "cfe9bb9477b1f26ea3ef924d744e3f9632c8b6165769cbab22699823c808986e"
+    },
+    {
+      "id": "pipeline-control-skip",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-skip",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant PipelineOrdering is violated.",
+      "config_sha256": "5bbec89c1b2a253ab1669165b21c54a1ee0fd7afb3aaef8110bd0afc259b3af2"
+    },
+    {
+      "id": "pipeline-control-query-tx",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-query-tx",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant QueryDoesNotOpenOwnedTransaction is violated.",
+      "config_sha256": "5faaef42b957dab90fdd4fb9fee11d565bb034d8a807bb24944432aeab54df00"
+    },
+    {
+      "id": "pipeline-control-query-write",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-query-write",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant QueryDoesNotWrite is violated.",
+      "config_sha256": "7bea96bc9b4fea6a013eeefc56b1642ec4a64fc03d8181632759e28e36df0050"
+    },
+    {
+      "id": "pipeline-control-map-to-success",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-map-to-success",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant ExceptionMappingCorrectness is violated.",
+      "config_sha256": "b9b592641f8d8e00bcc340e05244b398aadac9afede40e89502e3c3e0e62c1d4"
+    },
+    {
+      "id": "pipeline-control-drift",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-drift",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant ResultPropagation is violated.",
+      "config_sha256": "681d678948e05dc2a8305ff091bbb3cc4456e5bea795f222904a0fc8df95387c"
+    },
+    {
+      "id": "pipeline-control-premature",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-premature",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoPrematureSuccessResponse is violated.",
+      "config_sha256": "e9d1c8fdd43bd36fe2c2b65513eff6df7750bb3ca94302f04325a2f929d02964"
+    },
+    {
+      "id": "pipeline-control-routing",
+      "scenario": "pipeline",
+      "stage": "pipeline-control-routing",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant InfraExceptionsEscape is violated.",
+      "config_sha256": "42be979f02b8802f19a8a17d8889ddd9ea8a00e02c71a6b2a408480eeebecab4"
+    },
+    {
+      "id": "audit-model",
+      "scenario": "audit",
+      "stage": "audit-model",
+      "expected": "passed",
+      "config_sha256": "e40185a8d9688fab8a7ee0d02fd7f0c5e26ae97c073d90afb08e36211bdd792c"
+    },
+    {
+      "id": "audit-witnesses",
+      "scenario": "audit",
+      "stage": "audit-witnesses",
+      "expected": "passed",
+      "config_sha256": "5f7c9ba2e1da86d61e168a1cce9b83ce8aca953cb0e1f4cdc77ac4e2a2c9c134"
+    },
+    {
+      "id": "audit-control-soundness",
+      "scenario": "audit",
+      "stage": "audit-control-soundness",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditSoundness is violated.",
+      "config_sha256": "289f3dc4b8b1031c77a3f897e4bf8191f997700995ffb9d59534197bcd9bbf91"
+    },
+    {
+      "id": "audit-control-persistence",
+      "scenario": "audit",
+      "stage": "audit-control-persistence",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditSoundness is violated.",
+      "config_sha256": "a99df67aedb99ef490b4b89550f4eb822f3aeb517b47a4c163b14bc174bd93b4"
+    },
+    {
+      "id": "audit-control-isolation",
+      "scenario": "audit",
+      "stage": "audit-control-isolation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditAttemptIsolation is violated.",
+      "config_sha256": "041b6f64296bf3405eff8f616ac5c48400986afefbd176363d85b37b63c99387"
+    },
+    {
+      "id": "audit-control-false-commit",
+      "scenario": "audit",
+      "stage": "audit-control-false-commit",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditOutcomeConsistency is violated.",
+      "config_sha256": "a02e5db53292b40880861441c65a1b43cdb19498304d049963449da9983dda16"
+    },
+    {
+      "id": "audit-control-false-rollback",
+      "scenario": "audit",
+      "stage": "audit-control-false-rollback",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoFalseRollback is violated.",
+      "config_sha256": "212fa11f34ad0d7ab6798f1bbaf0d3486d7cbbc63b4ba4e0b141a04ebe6dda40"
+    },
+    {
+      "id": "audit-control-missing-read",
+      "scenario": "audit",
+      "stage": "audit-control-missing-read",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant MissingOutcomeIsUnknown is violated.",
+      "config_sha256": "df5868ab541aad0f7d94c6eea2d1958c6a8cb956a00a1657c3ee9e03268063e4"
+    },
+    {
+      "id": "audit-control-correlation",
+      "scenario": "audit",
+      "stage": "audit-control-correlation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditCorrelationIntegrity is violated.",
+      "config_sha256": "e33aff9ff41183d7e0a1a24794426c23ceb5b2356ce67a9d644427134d89f4aa"
+    },
+    {
+      "id": "audit-control-duplicate",
+      "scenario": "audit",
+      "stage": "audit-control-duplicate",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant AuditRecordUniqueness is violated.",
+      "config_sha256": "07590965393f6d0935cad6a3929ea7c30c7a284573f234f5e67415638c6cce5d"
+    },
+    {
+      "id": "pipeline-trace",
+      "scenario": "pipeline",
+      "stage": "pipeline-trace",
+      "expected": "passed",
+      "config_sha256": "2599f2c322d9b77a0791b3d66db6f8adde3de7341f67e23a245c0d7ef5b7d7ab",
+      "reviews": [
+        "pipeline-correspondence"
+      ]
+    },
+    {
+      "id": "pipeline-trace-query",
+      "scenario": "pipeline",
+      "stage": "pipeline-trace-query",
+      "expected": "passed",
+      "config_sha256": "2599f2c322d9b77a0791b3d66db6f8adde3de7341f67e23a245c0d7ef5b7d7ab",
+      "reviews": [
+        "pipeline-correspondence"
+      ]
+    },
+    {
+      "id": "audit-trace",
+      "scenario": "audit",
+      "stage": "audit-trace",
+      "expected": "passed",
+      "config_sha256": "e40185a8d9688fab8a7ee0d02fd7f0c5e26ae97c073d90afb08e36211bdd792c",
+      "reviews": [
+        "audit-correspondence"
+      ]
+    },
+    {
+      "id": "audit-trace-persistence-failure",
+      "scenario": "audit",
+      "stage": "audit-trace-persistence-failure",
+      "expected": "passed",
+      "config_sha256": "f5106873e28d8ed5470bf7db97022966aa8cce95414b0db968cfb09917c1241a",
+      "reviews": [
+        "audit-correspondence"
+      ]
+    },
+    {
+      "id": "transaction-witness-committed",
+      "scenario": "transaction",
+      "stage": "transaction-witness-committed",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommittedWitness is violated.",
+      "config_sha256": "805aa00d4a26d0517339c1709b7d8cc931d9edced71e11e8a964f362adc46be5"
+    },
+    {
+      "id": "transaction-witness-rolled-back",
+      "scenario": "transaction",
+      "stage": "transaction-witness-rolled-back",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRolledBackWitness is violated.",
+      "config_sha256": "2c8dd12a33ee988d2422c1569b6c5942a63dac9c5b28bf0df5d36b89cb4c17d6"
+    },
+    {
+      "id": "transaction-witness-retried",
+      "scenario": "transaction",
+      "stage": "transaction-witness-retried",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRetriedWitness is violated.",
+      "config_sha256": "fa6aa7ed18359d1f62684252fdad211fa352629268ffad8cadfe98246baba4b9"
+    },
+    {
+      "id": "transaction-witness-ambiguous",
+      "scenario": "transaction",
+      "stage": "transaction-witness-ambiguous",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoAmbiguousCommitWitness is violated.",
+      "config_sha256": "bd52a1b9123d8711bc0f32eae2b344dfaf20457950039d518a42932d45c74263"
+    },
+    {
+      "id": "transaction-witness-disabled",
+      "scenario": "transaction",
+      "stage": "transaction-witness-disabled",
+      "expected": "passed",
+      "config_sha256": "f7c38c54c09eb372ebabb3ae897e473b4d9b1a632c22fe2742d65a8ff42e1ba4"
+    },
+    {
+      "id": "pipeline-witness-query-completed",
+      "scenario": "pipeline",
+      "stage": "pipeline-witness-query-completed",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoQueryCompletedWitness is violated.",
+      "config_sha256": "7c4f881b4ca6e23899638db246f496994944ed3a0cd9047e84d389c56b281190"
+    },
+    {
+      "id": "pipeline-witness-committed-success",
+      "scenario": "pipeline",
+      "stage": "pipeline-witness-committed-success",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommittedSuccessResponseWitness is violated.",
+      "config_sha256": "917c3b6997a730504d94742bfd3ecc7ff7f6a730d545a535ed6cc230256e853b"
+    },
+    {
+      "id": "pipeline-witness-committed-without-response",
+      "scenario": "pipeline",
+      "stage": "pipeline-witness-committed-without-response",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommittedWithoutResponseWitness is violated.",
+      "config_sha256": "99e0cfb9977496eda6145122f7f7de6ce2cbf7ef16e20482ead07596285bb993"
+    },
+    {
+      "id": "pipeline-witness-escaped-error",
+      "scenario": "pipeline",
+      "stage": "pipeline-witness-escaped-error",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoEscapedErrorWitness is violated.",
+      "config_sha256": "c7dca3cdd3f307b2ea2d97c5a496069fbce67e7707d724a45a28d2e243210369"
+    },
+    {
+      "id": "pipeline-witness-disabled",
+      "scenario": "pipeline",
+      "stage": "pipeline-witness-disabled",
+      "expected": "passed",
+      "config_sha256": "be303c9b63d17441d569fb685fe207053d8697980e28ed0e35f890892f087b43"
+    },
+    {
+      "id": "audit-witness-outcome-recorded",
+      "scenario": "audit",
+      "stage": "audit-witness-outcome-recorded",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoOutcomeRecordedWitness is violated.",
+      "config_sha256": "efe1b48e3aea774f5c763a64d7e5a9e9042e4c0982d260afd7e4325b37385ee0"
+    },
+    {
+      "id": "audit-witness-rolled-back",
+      "scenario": "audit",
+      "stage": "audit-witness-rolled-back",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRolledBackAuditedWitness is violated.",
+      "config_sha256": "7f9f1172ceb7389eea3238b03e2f09f0b4896f63ed09331df80724ac53280963"
+    },
+    {
+      "id": "audit-witness-attempt-settled",
+      "scenario": "audit",
+      "stage": "audit-witness-attempt-settled",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoAttemptSettledWitness is violated.",
+      "config_sha256": "ee87f085238c7061ebe6a5ad85921a0ccb70f19eede3d6c5b55054bee0782ef4"
+    },
+    {
+      "id": "audit-witness-entity-audit",
+      "scenario": "audit",
+      "stage": "audit-witness-entity-audit",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoEntityAuditWitness is violated.",
+      "config_sha256": "a75c93c1dd11bfd66a017343990ec874945d3a3817d177431392dd6b14d37f62"
+    },
+    {
+      "id": "audit-witness-retried-attempt",
+      "scenario": "audit",
+      "stage": "audit-witness-retried-attempt",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRetriedAttemptWitness is violated.",
+      "config_sha256": "a68f87bdc5855184d1ab68f46b4fbe669330efba376bb5463eff9dc91c25ee5f"
+    },
+    {
+      "id": "audit-witness-disabled",
+      "scenario": "audit",
+      "stage": "audit-witness-disabled",
+      "expected": "passed",
+      "config_sha256": "23cf9f3d03f484784da48d9dc5f9f44bd8ae4ac4a56e3e7c0f9b7c0934b03771"
+    },
+    {
+      "id": "smoke-witness-committed",
+      "scenario": "smoke",
+      "stage": "smoke-witness-committed",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoCommittedWitness is violated.",
+      "config_sha256": "8f4a99b4f1aa2e4b7b4a23eae6a446a7d42504bb47db58e98de5875bde163cf1"
+    },
+    {
+      "id": "smoke-witness-disabled",
+      "scenario": "smoke",
+      "stage": "smoke-witness-disabled",
+      "expected": "passed",
+      "config_sha256": "6e33e92e5c188efc2b666467ae0e34799fb11f5e53f0b60e5bfd014a261c9195"
+    }
+  ]
+}

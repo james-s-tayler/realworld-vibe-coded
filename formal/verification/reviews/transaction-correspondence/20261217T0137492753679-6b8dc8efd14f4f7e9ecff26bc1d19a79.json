@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "33702E820500F5508FC817F59DBAAEA3B1671CB293504A27D3F741689AC48BCF",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-6 targeted semantic closure (FINAL bytes \u2014 includes the post-review rename CommitFailsBeforeCommit -\u003E CommitFaultObserved: the capture observes the commit statement\u0027s fault, not the database fact; name-only, semantics unchanged). Priority 2: the commit seam CommitOwnedTransactionAsync is the correspondence\u0027s commit statement \u2014 the three commit captures bind to it; an issued-but-unconfirmed commit records NO definitive classification (CommitIssued \u002B Exception), and a confirmed cleanup no longer fabricates RolledBack (the anti-fabrication pin regresses the old defect). The NEW commit-ack-lost trace stage conforms (BeginAttempt1 -\u003E ... -\u003E CommitIssued -\u003E CommitFaultObserved -\u003E CommandSettled) with the workload independently observing the surviving effect. The injection establishes the framework\u0027s reaction, not the provider\u0027s behaviour (the claim\u0027s assumption). Pending: the human acceptance remains the operator\u0027s.",
+  "recorded_at": "2026-12-17T01:37:49.2753025+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "TransactionTrace.cs": "adc6a5fe85ed9cee06e88fd049e94aad0549d85664c44965064c4fa1ccd739ab",
+    "TransactionProtocol.tla": "656b476a916d67986afc2e9280ab4fcc5bb8845cbf152bb0b2033c97b4d2b1db",
+    "Transaction.cfg": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+    "scope.json": "0b5c62c844c9150d3878d5c8cb0a51a42d1a1260e7dabee899d7e607835e9fff",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "02ab342963bd62b6f5767336e96d8792c314ff91daa09fb61c45a0e194767adb",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "61cb4cc7c282ea1d9c25654390c032a29049350686bf24637f8fce09fa100081",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "a25ee59c0cb8b486e097271a3435cf33f6feb840ba491cfd1bebcc67e95a5e72"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

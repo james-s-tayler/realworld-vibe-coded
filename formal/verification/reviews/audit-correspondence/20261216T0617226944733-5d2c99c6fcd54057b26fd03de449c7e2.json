@@ -1,0 +1,29 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "470E1FAAA2A92812388AFCC2D78866D76F2EF4F3C1F1054BF97219E699DC77BC",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-8 re-record after the report gained section 15 (human-authority promotion): the audit correspondence (persistence outcome \u002B persistence failure) stays recorded PENDING under the human-authority obligation. The review material is now part of the evidence.",
+  "recorded_at": "2026-12-16T06:17:22.6943912+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "TransactionAudit.tla": "19aaceede0705a2ea67dc129942ff7a706b128319aa40ec29f8aa6f8066d5c1e",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../Docs/System/FormalVerification/verification-report.md": "b82cf1936cc6dee04ceec5f77a16ad801f2305c99075b75b78037dc02f9dae65",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "431cf8cfb5ff77cc48071991d1423074eddb3cab864cb86e1d5ced4040fa405a"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

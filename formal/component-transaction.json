@@ -1,0 +1,570 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "transaction",
+  "stages": [
+    {
+      "id": "transaction-model",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg"
+    },
+    {
+      "id": "transaction-realistic",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionRealistic.cfg"
+    },
+    {
+      "id": "transaction-realistic-cleanup",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionRealisticCleanup.cfg"
+    },
+    {
+      "id": "transaction-realistic-cancel",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionRealisticCancel.cfg"
+    },
+    {
+      "id": "transaction-control-commit",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlCommit.cfg"
+    },
+    {
+      "id": "transaction-control-no-unique",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlNoUnique.cfg"
+    },
+    {
+      "id": "transaction-control-ambiguous",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlAmbiguous.cfg"
+    },
+    {
+      "id": "transaction-control-observation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlObservation.cfg"
+    },
+    {
+      "id": "transaction-control-retry-state",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlRetryState.cfg"
+    },
+    {
+      "id": "transaction-control-cleanup",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlCleanup.cfg"
+    },
+    {
+      "id": "transaction-control-cancel",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlCancel.cfg"
+    },
+    {
+      "id": "transaction-control-premature",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlPremature.cfg"
+    },
+    {
+      "id": "transaction-control-pre-cancelled",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlPreCancelled.cfg"
+    },
+    {
+      "id": "transaction-no-progress",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionNoProgress.cfg"
+    },
+    {
+      "id": "transaction-witnesses",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionLiveness.cfg"
+    },
+    {
+      "id": "retry-model",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "Retry.cfg"
+    },
+    {
+      "id": "retry-control-blind-replay",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlBlindReplay.cfg"
+    },
+    {
+      "id": "retry-control-cancellation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlCancellation.cfg"
+    },
+    {
+      "id": "retry-control-unique-effect",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlUniqueEffect.cfg"
+    },
+    {
+      "id": "retry-control-payload",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlPayload.cfg"
+    },
+    {
+      "id": "retry-control-tenant",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlTenant.cfg"
+    },
+    {
+      "id": "retry-control-deterministic",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlDeterministic.cfg"
+    },
+    {
+      "id": "retry-control-audit",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlAudit.cfg"
+    },
+    {
+      "id": "retry-witness-retried",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryWitnessRetried.cfg"
+    },
+    {
+      "id": "retry-witness-rolled-back",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryWitnessRolledBack.cfg"
+    },
+    {
+      "id": "retry-no-progress",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryNoProgress.cfg"
+    },
+    {
+      "id": "command-journal-model",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournal.cfg"
+    },
+    {
+      "id": "command-journal-control-payload",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlPayload.cfg"
+    },
+    {
+      "id": "command-journal-control-principal",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlPrincipal.cfg"
+    },
+    {
+      "id": "command-journal-control-tenant",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlTenant.cfg"
+    },
+    {
+      "id": "command-journal-control-missing-reservation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlMissingReservation.cfg"
+    },
+    {
+      "id": "command-journal-control-duplicate-reservation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlDuplicateReservation.cfg"
+    },
+    {
+      "id": "command-journal-witness",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalWitness.cfg"
+    },
+    {
+      "id": "transaction-trace",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-model"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg"
+    },
+    {
+      "id": "transaction-trace-corrupt",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "corrupt"
+      ]
+    },
+    {
+      "id": "transaction-trace-missing-disposal",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionTraceDisposalFailure.cfg",
+      "arguments": [
+        "missing-disposal"
+      ]
+    },
+    {
+      "id": "transaction-trace-sql-retry",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/TransientRetryException.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "sql-retry"
+      ]
+    },
+    {
+      "id": "transaction-trace-commit-failure",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "commit-failure"
+      ]
+    },
+    {
+      "id": "transaction-trace-commit-ack-lost",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "commit-ack-lost"
+      ]
+    },
+    {
+      "id": "transaction-trace-result-failure",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "result-failure"
+      ]
+    },
+    {
+      "id": "transaction-trace-result-failure-contradiction",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "result-failure-contradiction"
+      ]
+    },
+    {
+      "id": "transaction-trace-pre-cancelled",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitTransaction",
+      "depends_on": [
+        "transaction-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "Transaction.cfg",
+      "arguments": [
+        "pre-cancelled"
+      ]
+    },
+    { "id": "transaction-witness-committed", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessCommitted.cfg" },
+    { "id": "transaction-witness-rolled-back", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessRolledBack.cfg" },
+    { "id": "transaction-witness-retried", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessRetried.cfg" },
+    { "id": "transaction-witness-ambiguous", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessAmbiguous.cfg" },
+    { "id": "transaction-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessDisabled.cfg" }
+  ],
+  "check_obligations": [
+    {
+      "id": "transaction-safety",
+      "kind": "safety",
+      "scenario": "transaction",
+      "requirements": [
+        "transaction-model",
+        "transaction-realistic"
+      ]
+    },
+    {
+      "id": "transaction-progress",
+      "kind": "progress",
+      "scenario": "transaction",
+      "requirements": [
+        "transaction-witnesses"
+      ]
+    }
+  ],
+  "obligations": [
+    {
+      "id": "transaction-correspondence",
+      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome; commit-ack-lost: the commit statement applies and then loses the acknowledgement — the fault capture fires at the SAME bound statement, the record claims no classification with the CommitIssued fact, and the workload independently observes the committed effect surviving; missing-disposal: the commit completes normally and the actual transaction disposal faults, producing DisposeFails with disposed = FALSE and ownedTx = TRUE before the committed outcome settles) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 §2 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token — the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE — no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
+      "assumptions": [
+        "One request per workload execution; the trace is prefix-validated (TLMatch) — steps after the last recorded event are not required.",
+        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report §5).",
+        "The sql-retry workload invokes the production AppDbContextExtensions.UseResilientSqlServer through the referenced Server.Infrastructure assembly. AppDbContextExtensions.cs and AppDbContext.cs are fingerprinted as review inputs rather than duplicated Roslyn sources, avoiding source/reference type ambiguity.",
+        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard — the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard.",
+        "The commit-ack-lost workload's fault injection (the AckLostTransactionProxy applying the real commit inside the bound statement, then faulting) stands in for SQL Server's timing-dependent real acknowledgement loss: it establishes the FRAMEWORK's reaction (no classification, the CommitIssued fact, the surviving effect), not the provider's behaviour. The bound fault capture (CommitFaultObserved) observes the statement's fault, not whether the effects landed — the model's CommitAckLost world (Ambiguous) is the environment's ambiguous commit; OutcomeSoundness forbids reporting it as a known outcome."
+      ],
+      "inputs": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/TransientRetryException.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "../App/Server/src/Server.Infrastructure/Data/AppDbContext.cs",
+        "../App/Server/src/Server.Infrastructure/Data/AppDbContextExtensions.cs",
+        "../Task/Runner/Nuke/TlaPlusVerification.cs",
+        "TransactionTrace.cs",
+        "TransactionProtocol.tla",
+        "Transaction.cfg",
+        "scope.json",
+        "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs",
+        "../App/Server/src/Server.SharedKernel/Result/Result.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs"
+      ],
+      "origin": "human"
+    }
+  ]
+}

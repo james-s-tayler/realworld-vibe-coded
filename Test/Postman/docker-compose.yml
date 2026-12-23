@@ -5,8 +5,9 @@ services:
       ACCEPT_EULA: "Y"
       SA_PASSWORD: "YourStrong@Passw0rd"
       MSSQL_PID: "Express"
-    ports:
-      - "${PORT_SQL:-1433}:1433"
+    # No host port mapping: the API reaches SQL Server over the compose
+    # network (Server=sqlserver,1433). The main checkout's host 1433 is owned
+    # by the dev-dependencies stack — the mapping made the two contend.
     healthcheck:
       test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "YourStrong@Passw0rd", "-Q", "SELECT 1", "-C"]
       interval: 3s
@@ -26,8 +27,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:5000
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Conduit;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true"
-    ports:
-      - "${PORT_API_HTTP:-5000}:5000"
+    # No host port mapping: newman reaches the API over the compose network
+    # (APIURL=http://api:5000/api). The main checkout's host 5000 is owned by
+    # the MLflow tracking server — the mapping made the two contend.
     volumes:
       - ../../Logs:/app/Logs
     healthcheck:

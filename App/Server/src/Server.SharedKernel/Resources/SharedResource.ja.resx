@@ -88,4 +88,13 @@
   <data name="AtLeastOneRoleRequired" xml:space="preserve">
     <value>少なくとも1つのロールが必要です。</value>
   </data>
+  <data name="FrameworkMarkerRequired" xml:space="preserve">
+    <value>は必須です</value>
+  </data>
+  <data name="FrameworkMarkerTooLong" xml:space="preserve">
+    <value>は50文字以内で指定してください</value>
+  </data>
+  <data name="FrameworkVerificationFailed" xml:space="preserve">
+    <value>コマンドは変更をフラッシュした後に失敗しました</value>
+  </data>
 </root>

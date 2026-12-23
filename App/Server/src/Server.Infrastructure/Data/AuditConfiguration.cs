@@ -1,5 +1,6 @@
 ﻿using Audit.Core;
 using Microsoft.AspNetCore.Http;
+using Server.SharedKernel.Persistence;
 using Server.UseCases.Interfaces;
 
 namespace Server.Infrastructure.Data;
@@ -23,8 +24,14 @@ public static class AuditConfiguration
       .WithAction(action => action
         .OnScopeCreated(scope =>
         {
-          // Add current user information to the audit event
           var httpContextAccessor = serviceProvider.GetRequiredService<IHttpContextAccessor>();
+          if (httpContextAccessor.HttpContext?.RequestServices.GetService<CommandExecutionAttemptContext>()
+                is { } attemptContext && attemptContext.AttemptId != Guid.Empty)
+          {
+            scope.SetCustomField("AttemptId", attemptContext.AttemptId);
+          }
+
+          // Add current user information to the audit event
           if (httpContextAccessor.HttpContext != null)
           {
             // Get ICurrentUserService from the scoped service provider (RequestServices) instead of root provider

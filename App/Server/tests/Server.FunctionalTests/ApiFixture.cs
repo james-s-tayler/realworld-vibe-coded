@@ -18,6 +18,15 @@ public class ApiFixture : AppFixture<Program>, IApiFixture
 
   public void ClearFeatureFlagOverrides() => _overrideSource.Provider.ClearAllOverrides();
 
+  /// <summary>
+  /// Drops the configured database before the app host starts, so the app's startup
+  /// migration always runs against a clean slate (see <see cref="FunctionalTestDatabase"/>).
+  /// </summary>
+  protected override async ValueTask PreSetupAsync()
+  {
+    await FunctionalTestDatabase.ResetAsync(FunctionalTestDatabase.ResolveConnectionString());
+  }
+
   protected override void ConfigureServices(IServiceCollection services)
   {
     services.AddSingleton(Options.Create(new XUnit3TestOutputSinkOptions()));

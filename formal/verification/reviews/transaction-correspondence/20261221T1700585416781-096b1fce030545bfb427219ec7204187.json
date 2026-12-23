@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "F2BDEB6C0A06D2ADC5C2F701B162E91E9136F7C714CE8088F56DA63CCB083833",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 final addendum: strict acceptance validation, ignored/transitive source enforcement, per-attempt durable outcome identity, retry-reachability naming, genuine hidden-execution controls, and current documentation. Human acceptance remains pending.",
+  "recorded_at": "2026-12-21T17:00:58.5416084+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "1c0ba9d4e0fca32d84b657993efc5795f9eab2447347cc8634e9b9ea4292a583",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "TransactionTrace.cs": "d8d5ce86577c120411d2c8000097d91d288605be6465199fc1a1b2f171f24ee5",
+    "TransactionProtocol.tla": "6641d80817bd7c27d324fa58fa887c04bae9a9d52e2dcb8ab30bf5862115fc4b",
+    "Transaction.cfg": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+    "scope.json": "0b5c62c844c9150d3878d5c8cb0a51a42d1a1260e7dabee899d7e607835e9fff",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "f951d2c7f7eaf6baf240b0750ec2b3bc4adf2d99a659b32d32e0f8b469f6e5d7",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "61cb4cc7c282ea1d9c25654390c032a29049350686bf24637f8fce09fa100081",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "a25ee59c0cb8b486e097271a3435cf33f6feb840ba491cfd1bebcc67e95a5e72"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

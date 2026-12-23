@@ -49,6 +49,7 @@ namespace BuildTests
           .OrShould().HaveNameStartingWith("RunLocal")
           .OrShould().HaveNameStartingWith("Db")
           .OrShould().HaveNameStartingWith("Install")
+          .OrShould().HaveNameStartingWith("Git")
           .OrShould().HaveNameStartingWith("Paths")
           .OrShould().HaveNameStartingWith("Archon")
           .Because("this is the established naming convention for Nuke build targets");
@@ -98,6 +99,28 @@ namespace BuildTests
             dependsOnContent.Contains(target),
             $"LintAllVerify is missing dependency on {target}. Add it to .DependsOn() in Build.Lint.cs.");
       }
+    }
+
+    [Fact]
+    public void ClientTestInfrastructureIncludesDevDependenciesAndBoundsWorkers()
+    {
+      var install = File.ReadAllText(FindSourceFile("Build.Install.cs"));
+      var test = File.ReadAllText(FindSourceFile("Build.Test.cs"));
+
+      Xunit.Assert.Contains("--include=dev", install);
+      Xunit.Assert.Contains("--maxWorkers=2", test);
+    }
+
+    [Fact]
+    public void ServerTestFilterIsForwardedAndWhitespaceIsRejected()
+    {
+      var source = File.ReadAllText(FindSourceFile("Build.Test.cs"));
+
+      Xunit.Assert.Contains("internal readonly string? Filter;", source);
+      Xunit.Assert.Contains("if (!string.IsNullOrWhiteSpace(Filter))", source);
+      Xunit.Assert.Contains("testArguments.Insert(0, $\"--filter \\\"{Filter}\\\"\")", source);
+      Xunit.Assert.Contains("matched zero tests", source);
+      Xunit.Assert.Contains("Counters", source);
     }
 
     private static string FindSourceFile(string fileName)

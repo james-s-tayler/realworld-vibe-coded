@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2D478F40A79B04B5B6CB4F52A1B9CA7B5D86E64D32FA2A77F9B08D5A974D962A",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 5 focused correctness closure: admission guard (pre-cancelled token settles as Result.Canceled before the attempt log - no transaction acquired, no handler executed, no record) mapped to the model CancelBeforeEntry state with the PreCancelledSettlesUnrecorded witness and the PreCancelledAdmitted control knob; unit-of-work lifecycle finally containment (scope-then-transaction; secondary failures logged; masking, misleading-outcome and failure-path-symmetry fixtures); pre-cancelled trace stage conforms while the defect-world control rejects with the pinned TLC2116. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T16:06:06.0102998+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "934e61c4ecb08fb86789b72e5fc3338ec515d8d25b40b56018a7586576bad104",
+    "TransactionTrace.cs": "2fcdfc60092296bf713b8a3cec4a2f4a965deac97a0ae548e57a46f3bdc6c620",
+    "TransactionProtocol.tla": "63ec2bc3e930c79bc6a15bd485627c67336d8a099a55f40eb6f2b4455a371aca",
+    "Transaction.cfg": "b423a7fb15c48f56eeae5441b9279485c3962782790d7c8537eb1a9912d8b2f1",
+    "scope.json": "1f99ca68974eee24a8c9fcc88be435f3b545e0a479389d92fe85de88e12fef1e",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "21bcf8d2d99f17a230d506d98bbec7fc25cf3d00fa89daf3f534a6a5930a6d92",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "29fabcbce7559492b15e6c7ecce29f66c91875ebd64be2e4ca65a341ade3ff86",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "142216d1b25bdfd7d3296b390be28d700554997a5b36ccba4c6952ce856d732d",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d26b80f70b133c412750fde7950b9b9279cffbc4f54dfbb975e93ca7c079ffd2"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

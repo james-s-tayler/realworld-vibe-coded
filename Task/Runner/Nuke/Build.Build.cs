@@ -11,10 +11,10 @@ public partial class Build
 {
   internal Target BuildServer => _ => _
     .Description("dotnet build (backend)")
-    .Executes(() =>
-    {
+    .Executes(BuildServerCore);
+
+  private void BuildServerCore() =>
       DotNetBuild(s => s.SetProjectFile(ServerSolution));
-    });
 
   internal Target BuildServerPublish => _ => _
     .Description("Publish App/Server for linux-x64 in Release configuration with App/Client/dist in wwwroot")

@@ -29,6 +29,7 @@ public class NukeTargetLocationAnalyzer : DiagnosticAnalyzer
       "Build.Lint.cs",
       "Build.Paths.cs",
       "Build.RunLocal.cs",
+      "Build.TlaPlus.cs",
       "Build.Test.cs"
   );
 

@@ -1,0 +1,189 @@
+{
+  "schema_version": 4,
+  "kind": "project-component",
+  "id": "audit",
+  "stages": [
+    {
+      "id": "audit-model",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "TransactionAudit.cfg"
+    },
+    {
+      "id": "audit-witnesses",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "TransactionAuditLiveness.cfg"
+    },
+    {
+      "id": "audit-control-soundness",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlSoundness.cfg"
+    },
+    {
+      "id": "audit-control-persistence",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlPersistence.cfg"
+    },
+    {
+      "id": "audit-control-isolation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlIsolation.cfg"
+    },
+    {
+      "id": "audit-control-false-commit",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlFalseCommit.cfg"
+    },
+    {
+      "id": "audit-control-false-rollback",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlFalseRollback.cfg"
+    },
+    {
+      "id": "audit-control-missing-read",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlMissingRead.cfg"
+    },
+    {
+      "id": "audit-control-correlation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlCorrelation.cfg"
+    },
+    {
+      "id": "audit-control-duplicate",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "AuditControlDuplicate.cfg"
+    },
+    {
+      "id": "audit-trace",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitAudit",
+      "depends_on": [
+        "audit-model"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "TransactionAudit.cfg"
+    },
+    {
+      "id": "audit-trace-persistence-failure",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitAudit",
+      "depends_on": [
+        "audit-trace"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "TransactionAudit.tla"
+      ],
+      "config": "TransactionAuditPersistenceFailure.cfg",
+      "arguments": [
+        "audit-failure"
+      ]
+    },
+    { "id": "audit-witness-outcome-recorded", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessOutcomeRecorded.cfg" },
+    { "id": "audit-witness-rolled-back", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessRolledBackAudited.cfg" },
+    { "id": "audit-witness-attempt-settled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessAttemptSettled.cfg" },
+    { "id": "audit-witness-entity-audit", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessEntityAudit.cfg" },
+    { "id": "audit-witness-retried-attempt", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessRetriedAttempt.cfg" },
+    { "id": "audit-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionAudit.tla"], "config": "AuditWitnessDisabled.cfg" }
+  ],
+  "check_obligations": [
+    {
+      "id": "audit-safety",
+      "kind": "safety",
+      "scenario": "audit",
+      "requirements": [
+        "audit-model"
+      ]
+    },
+    {
+      "id": "audit-progress",
+      "kind": "progress",
+      "scenario": "audit",
+      "requirements": [
+        "audit-witnesses"
+      ]
+    }
+  ],
+  "obligations": [
+    {
+      "id": "audit-correspondence",
+      "claim": "The recorded execution of the real C# corresponds to the TransactionAudit model, and the outcome record's persistence is OBSERVED, not stamped: WriteOutcomeRecord binds the workload's post-execution verification of the actual persisted file-provider record (read back after the AuditScope disposal — the InsertOnEnd write moment), asserting the mode's expected TransactionStatus (Committed / RolledBack / present-without-status on the failed-cleanup commit-failure path). Audit.NET's serializer flattens custom fields to the event root (probe-verified on 31.3.1); the verifier reads that shape. Native TLC outcomes alone do not establish this C# correspondence.",
+      "assumptions": [
+        "Audit.NET's internal scope machinery is abstracted to the record's observable content; the file provider writes one event per file.",
+        "The audit scope's disposal happens at the unit-of-work lambda's end (await using) — not a TlaLink completion point; the post-execution verification observes its effect instead.",
+        "One request per workload execution; the trace is prefix-validated (TLMatch)."
+      ],
+      "inputs": [
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "../Task/Runner/Nuke/TlaPlusVerification.cs",
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "TransactionTrace.cs",
+        "TransactionAudit.tla",
+        "TransactionAudit.cfg",
+        "scope.json",
+        "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs",
+        "../App/Server/src/Server.SharedKernel/Result/Result.cs",
+        "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs"
+      ],
+      "origin": "human"
+    }
+  ]
+}

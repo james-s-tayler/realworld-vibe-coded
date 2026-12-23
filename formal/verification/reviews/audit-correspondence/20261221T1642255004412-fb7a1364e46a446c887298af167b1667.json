@@ -1,0 +1,33 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "588CEBC45450159A4516D45EB3FF141C8F52BA2B17AC56A4775B95C35385E43D",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 addendum: current fail-closed production surface, independent durable observation with a genuine hidden-execution contradiction control, non-vacuity witnesses, validated acceptance evidence, and isolated development ports. Human acceptance remains pending.",
+  "recorded_at": "2026-12-21T16:42:25.5003716+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "1c0ba9d4e0fca32d84b657993efc5795f9eab2447347cc8634e9b9ea4292a583",
+    "TransactionTrace.cs": "d8d5ce86577c120411d2c8000097d91d288605be6465199fc1a1b2f171f24ee5",
+    "TransactionAudit.tla": "d6d39700fcbba9e385c4b1100524c1d00e7f08751861add86815bb3b8d6b3619",
+    "TransactionAudit.cfg": "e40185a8d9688fab8a7ee0d02fd7f0c5e26ae97c073d90afb08e36211bdd792c",
+    "scope.json": "0b5c62c844c9150d3878d5c8cb0a51a42d1a1260e7dabee899d7e607835e9fff",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "c2304661ede8cd444271843e19d25579045c32d06481f7b79b115bd28d163c68",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "61cb4cc7c282ea1d9c25654390c032a29049350686bf24637f8fce09fa100081",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "a25ee59c0cb8b486e097271a3435cf33f6feb840ba491cfd1bebcc67e95a5e72"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

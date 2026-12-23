@@ -100,3 +100,10 @@ ACTION-LOG.md
 .env
 .claude/worktrees/
 
+# TLA+ formal verification (TlaLink) — evidence is data, not source;
+# TLC writes trace/state dump artifacts beside the models.
+evidence/
+states/
+formal/*_TTrace_*.bin
+formal/*_TTrace_*.tla
+

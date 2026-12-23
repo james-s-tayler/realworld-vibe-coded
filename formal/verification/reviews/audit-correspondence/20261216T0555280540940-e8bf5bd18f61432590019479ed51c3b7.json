@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "D92E0835FF36EEFF9DCBED7E81D413449A2F5A388CDD2474DA03861569A2EFF7",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-6 re-record: audit correspondence unchanged in claim. WriteOutcomeRecord and AuditPersistenceObserved intact. The shared workload registration is now runtime-derived (6.1) and a query mode was added (6.2); the audit traces re-ran green. Re-fingerprinted against the changed workload and report 13.8.",
+  "recorded_at": "2026-12-16T05:55:28.05402+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "TransactionAudit.tla": "19aaceede0705a2ea67dc129942ff7a706b128319aa40ec29f8aa6f8066d5c1e",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../Docs/System/FormalVerification/verification-report.md": "1d4c9f0d11477afcc6faf444683829ff8d3bcb5695142134e3d4c30c034565b8",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

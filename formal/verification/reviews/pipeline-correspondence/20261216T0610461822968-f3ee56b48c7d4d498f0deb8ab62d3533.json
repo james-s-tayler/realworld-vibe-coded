@@ -1,0 +1,29 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "79F859B5E54A215D3911D6388A8366EF6421222E6EB7E8A9C9729C72D4D6BF70",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-8: the pipeline correspondence (including the query path and derived registration) is prepared and recorded PENDING under the human-authority obligation (origin=human). Strict acceptance stays blocked until the operator records genuine approval (disposition=accepted).",
+  "recorded_at": "2026-12-16T06:10:46.1822278+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "RequestPipeline.tla": "67847be2922ac5107b34199b091da32b37b9b62b83f2ff186f2ededc70d1a35a",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../Docs/System/FormalVerification/verification-report.md": "d1ee487bf4aa0d2f01525344b37c144fa06fb4bc47fdfbc63a9be564ded892cc",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

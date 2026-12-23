@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "1A2C7619553146000B2D274C645AD93A7BAAD9077E1EAD74CAFB0428D3F8B333",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round-3 report sections 18.6-18.7 added (fingerprinted evidence verification-report.md); re-recording the honest pending marker so the recorded obligation fingerprint matches the current evidence bytes.",
+  "recorded_at": "2026-12-16T09:58:12.7277858+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "8486783cca63778a5fad78de8863b8b96d67cfc41d3937b19c416d49f8990083",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "RequestPipeline.tla": "67847be2922ac5107b34199b091da32b37b9b62b83f2ff186f2ededc70d1a35a",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "b773e8767b7fa8a652e1bc13fef24e303082185e95e1a90c12277c6c93e42193",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "8305561c93dd8660e8c6d19a4107425b117c9eb6dfee73788fbbfe738cfc0b57",
+    "../Docs/System/FormalVerification/verification-report.md": "d13c97071a6a2cf3eceda73dba830d91f953e9be2aada15e8a64153a471f072b",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

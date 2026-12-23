@@ -5,6 +5,17 @@ namespace Nuke;
 
 public static class Constants
 {
+  /// <summary>
+  /// The environment variable under which the provisioning side declares the
+  /// functional tests' OWN SQL Server instance: the exact endpoint
+  /// (host,port) of the dev-dependencies container published for this
+  /// worktree. The destructive reset (FunctionalTestDatabase.ResetAsync)
+  /// fail-closes without it — round-6 §4: locality plus an authorized name is
+  /// not instance identity. Keep in sync with
+  /// Server.FunctionalTests FunctionalTestDatabase.AuthorizedSqlEndpointVariable.
+  /// </summary>
+  public const string FunctionalTestsSqlEndpointVariable = "FUNCTIONAL_TESTS_SQL_ENDPOINT";
+
   public static class Docker
   {
     public static class Projects

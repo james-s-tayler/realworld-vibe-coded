@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "6B61404F941193E0FF26B04AEA50DCD90A6D338D7E6AE2C48C2905F175E4B4B4",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Section 18.5 now cites the recorded WarpSpec parity invocations (evidence/tlaplus-dev/warpspec-parity/); re-recording the honest pending marker so the recorded obligation fingerprint matches the current evidence bytes.",
+  "recorded_at": "2026-12-16T10:32:35.545817+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "8486783cca63778a5fad78de8863b8b96d67cfc41d3937b19c416d49f8990083",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "TransactionAudit.tla": "19aaceede0705a2ea67dc129942ff7a706b128319aa40ec29f8aa6f8066d5c1e",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "b773e8767b7fa8a652e1bc13fef24e303082185e95e1a90c12277c6c93e42193",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "8305561c93dd8660e8c6d19a4107425b117c9eb6dfee73788fbbfe738cfc0b57",
+    "../Docs/System/FormalVerification/verification-report.md": "e078c6af718ac3cda91ef3eaa08ab4bb89d0076fc837ec155b8fa9354e5960d1",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

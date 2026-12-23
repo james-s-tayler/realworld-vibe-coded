@@ -4,7 +4,7 @@ using Server.SharedKernel.MediatR;
 
 namespace Server.UseCases.Identity.Register;
 
-public class RegisterCommand : ICommand<Unit>
+public class RegisterCommand : ICommand<Unit>, IPreTenantCommand
 {
   public required string Email { get; init; }
 

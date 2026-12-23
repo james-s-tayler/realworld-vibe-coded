@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2425AC9016207952FC6BA3CA08936417D0007A990EB56E6D9EE791C3B8CAF05E",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-5 re-record: the transaction correspondence is unchanged in claim \u2014 the shared workload gained the audit-failure mode \u002B the fact-capture comment update; CommandSettled keeps binding the persistedStatus fact statement (now also feeding the audit target\u0027s WriteOutcomeRecord). Re-fingerprinted against the changed workload and report (\u00A713.4-13.7).",
+  "recorded_at": "2026-12-16T05:25:38.3629942+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "ddabd3829b7aa7fe330982554cbf083ac058538ab9f7a67d04332a5532e83ea2",
+    "TransactionProtocol.tla": "0b1b0405922318d04628dd1bb68531fb56f26e1cecae92d08f5bd77f49bb006f",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "b3afdf60c117483588c9854de709ade42b3fa1b545a80b3ee6ff24111e16f268",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "ee92bc804e02c416350d4f82e5be68a3bd77ffd29e38e512cdfc1e2fd086f0bc"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "79F859B5E54A215D3911D6388A8366EF6421222E6EB7E8A9C9729C72D4D6BF70",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-8 re-record after the report gained section 15 (human-authority promotion): the pipeline correspondence (query path, derived registration, three rejection carriers) stays recorded PENDING under the human-authority obligation. The review material is now part of the evidence.",
+  "recorded_at": "2026-12-16T06:17:21.6064136+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "RequestPipeline.tla": "67847be2922ac5107b34199b091da32b37b9b62b83f2ff186f2ededc70d1a35a",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../Docs/System/FormalVerification/verification-report.md": "b82cf1936cc6dee04ceec5f77a16ad801f2305c99075b75b78037dc02f9dae65",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "431cf8cfb5ff77cc48071991d1423074eddb3cab864cb86e1d5ced4040fa405a"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}
