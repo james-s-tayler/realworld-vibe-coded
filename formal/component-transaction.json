@@ -67,6 +67,15 @@
       "config": "TransactionControlAmbiguous.cfg"
     },
     {
+      "id": "transaction-control-observation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlObservation.cfg"
+    },
+    {
       "id": "transaction-control-retry-state",
       "kind": "tlc",
       "timeout_seconds": 240,

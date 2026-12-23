@@ -89,13 +89,11 @@ public partial class Build
         new TlaPlusVerification(RootDirectory).RunScenarios(ResolveAggregateTlaScenarios());
         surface.RequireReferenceIdentityUnchanged();
 
-        var after = surface.Evaluate();
+        var after = surface.RequireIndexIdentityUnchanged(decision);
         if (after.DirtyFiles.Count > 0)
           throw new InvalidOperationException(
               "formal verification surface changed during verification: " +
               string.Join(", ", after.DirtyFiles));
-        if (!after.StagedFiles.SequenceEqual(decision.StagedFiles, StringComparer.Ordinal))
-          throw new InvalidOperationException("the Git index changed during formal verification");
         stopwatch.Stop();
         if (stopwatch.Elapsed > TimeSpan.FromSeconds(300))
           Serilog.Log.Warning("Git pre-commit formal verification exceeded 300s; the suite ran to completion");

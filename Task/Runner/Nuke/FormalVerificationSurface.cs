@@ -7,7 +7,8 @@ namespace Nuke;
 
 internal sealed record FormalSurfaceDecision(
     IReadOnlyList<string> StagedFiles,
-    IReadOnlyList<string> DirtyFiles)
+    IReadOnlyList<string> DirtyFiles,
+    string IndexTree)
 {
   public bool HasStagedChanges => StagedFiles.Count > 0;
 }
@@ -26,11 +27,12 @@ internal sealed class FormalVerificationSurface(AbsolutePath root)
 
   public FormalSurfaceDecision Evaluate()
   {
-    var staged = GitLines("diff", "--cached", "--name-only", "--no-renames");
-    var unstaged = GitLines("diff", "--name-only", "--no-renames");
-    var untracked = GitLines("ls-files", "--others", "--exclude-standard");
+    var indexTree = GitText("write-tree");
+    var staged = GitPaths("diff", "--cached", "--name-only", "--no-renames");
+    var unstaged = GitPaths("diff", "--name-only", "--no-renames");
+    var untracked = GitPaths("ls-files", "--others", "--exclude-standard");
     var paths = DiscoverPaths(out var declaredFiles, out var referenceFiles);
-    var ignored = GitLines("ls-files", "--others", "--exclude-standard", "--ignored");
+    var ignored = GitPaths("ls-files", "--others", "--exclude-standard", "--ignored");
 
     var hits = staged.Where(file => OnSurface(file, paths)).ToArray();
     var dirty = unstaged.Concat(untracked)
@@ -40,7 +42,16 @@ internal sealed class FormalVerificationSurface(AbsolutePath root)
         .Where(file => OnSurface(file, paths))
         .OrderBy(file => file, StringComparer.Ordinal)
         .ToArray();
-    return new FormalSurfaceDecision(hits, dirty);
+    return new FormalSurfaceDecision(hits, dirty, indexTree);
+  }
+
+  public FormalSurfaceDecision RequireIndexIdentityUnchanged(FormalSurfaceDecision expected)
+  {
+    var actual = Evaluate();
+    if (!string.Equals(actual.IndexTree, expected.IndexTree, StringComparison.Ordinal))
+      throw new InvalidOperationException(
+          $"the Git index content changed during formal verification: expected {expected.IndexTree}, actual {actual.IndexTree}");
+    return actual;
   }
 
   private HashSet<string> DiscoverPaths(out HashSet<string> declaredFiles, out HashSet<string> referenceFiles)
@@ -262,7 +273,15 @@ internal sealed class FormalVerificationSurface(AbsolutePath root)
 #pragma warning restore NUKE002
   }
 
-  private IReadOnlyList<string> GitLines(params string[] args)
+  private string GitText(params string[] args) => GitOutput(args).Trim();
+
+  private IReadOnlyList<string> GitPaths(params string[] args)
+  {
+    var output = GitOutput(args.Concat(new[] { "-z" }).ToArray());
+    return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToArray();
+  }
+
+  private string GitOutput(params string[] args)
   {
     var startInfo = new ProcessStartInfo("git")
     {
@@ -280,10 +299,7 @@ internal sealed class FormalVerificationSurface(AbsolutePath root)
       throw new InvalidOperationException(
           $"git {string.Join(' ', args)} failed with exit {process.ExitCode}: {stderr.Trim()}");
 
-    return stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-        .Select(line => line.TrimEnd('\r'))
-        .Where(line => line.Length > 0)
-        .ToArray();
+    return stdout;
   }
 
   private static bool OnSurface(string file, HashSet<string> paths) =>

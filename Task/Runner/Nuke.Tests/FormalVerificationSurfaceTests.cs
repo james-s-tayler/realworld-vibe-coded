@@ -289,6 +289,54 @@ public class FormalVerificationSurfaceTests
     }
   }
 
+  [Fact]
+  public void RequireIndexIdentityUnchangedRejectsChangedContentsWithSameStagedFilenames()
+  {
+    var root = CreateRepo();
+    try
+    {
+      Write(root, ImplementationPath, "staged version");
+      RunGit(root, "add", ImplementationPath);
+      var surface = new FormalVerificationSurface(AbsolutePath.Create(root));
+      var before = surface.Evaluate();
+
+      Write(root, ImplementationPath, "changed staged version");
+      RunGit(root, "add", ImplementationPath);
+      var after = surface.Evaluate();
+
+      Xunit.Assert.True(before.StagedFiles.SequenceEqual(after.StagedFiles));
+      Xunit.Assert.NotEqual(before.IndexTree, after.IndexTree);
+      var exception = Xunit.Assert.Throws<InvalidOperationException>(
+          () => surface.RequireIndexIdentityUnchanged(before));
+      Xunit.Assert.Contains("index content", exception.Message);
+    }
+    finally
+    {
+      Directory.Delete(root, true);
+    }
+  }
+
+  [Fact]
+  public void EvaluateHandlesNulDelimitedUnusualFilenames()
+  {
+    var root = CreateRepo();
+    try
+    {
+      const string unusualPath =
+          "App/Server/src/Server.SharedKernel/MediatR/Implementation with space\nand newline.cs";
+      Write(root, unusualPath, "unusual filename");
+      RunGit(root, "add", unusualPath);
+
+      var decision = new FormalVerificationSurface(AbsolutePath.Create(root)).Evaluate();
+
+      Xunit.Assert.Contains(unusualPath, decision.StagedFiles);
+    }
+    finally
+    {
+      Directory.Delete(root, true);
+    }
+  }
+
   private static string CreateRepo()
   {
     var root = Path.Combine(Path.GetTempPath(), "conduit-formal-surface-" + Guid.NewGuid().ToString("N"));

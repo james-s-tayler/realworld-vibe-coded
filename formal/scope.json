@@ -11,6 +11,14 @@
       ],
       "hidden_actions": [
         {
+          "endpoint": "CommitAckLost",
+          "reason": "The database may durably commit while the CommitAsync acknowledgement is lost. The application observes only the resulting fault at CommitFaultObserved, so the actual commit transition is an environmental hidden step before that observation; the independent DurableCommitObserved read constrains, rather than creates, the resulting durable history."
+        },
+        {
+          "endpoint": "CommitFaultRollback",
+          "reason": "The commit-fault catch performs transaction cleanup without a separately capturable rollback confirmation in the preserved trace. This hidden environmental transition records the actual durable rollback while leaving the application's Ambiguous knowledge and unclassified terminal record unchanged; the independent DurableCommitObserved read must reveal that pre-existing fact rather than create it."
+        },
+        {
           "endpoint": "HandlerSucceeds",
           "reason": "The result branch is shared between outcomes at the bound C# statement (the operation declaration's completion point fires identically for every outcome), so no single statement discriminates it. The branch is constrained by the OUTCOME OBSERVED at the completion boundary: HandlerCompleted captures the actual returned Result status, and the branch requires the mapped observed outcome to equal its own — a hidden branch cannot substitute an outcome the observation contradicts. The recorded commit/rollback path then confirms the permitted branch (CommitIssued's guard requires IsSuccess, RollbackIssued's ~IsSuccess)."
         },

@@ -155,6 +155,10 @@
                              (SuccessRequiresCommit must catch it).
    MisreportAmbiguous        TRUE = an ambiguous commit is represented as
    AsRolledBack              rolled back (OutcomeSoundness must catch it).
+   ObservationManufacturesHistory
+                             TRUE = a defective durable read creates durable
+                             effects instead of revealing them (the temporal
+                             ObservationDoesNotMutateReality property catches it).
    RetryCarriesState         TRUE = a retry inherits the previous attempt's
                              transactional state (RetryIsolation must catch
                              it).
@@ -241,6 +245,7 @@ CONSTANTS
     CancelAbandonsCleanup,      \* TRUE: cancellation mid-rollback abandons cleanup.
     PrematureSuccess,           \* TRUE: settle as committed before confirmation.
     MisreportAmbiguousAsRolledBack, \* TRUE: represent an ambiguous commit as rolled back.
+    ObservationManufacturesHistory, \* TRUE: a defective durable read creates durable effects.
     RetryCarriesState,          \* TRUE: a retry inherits the previous attempt's state.
     ProtocolEnabled,            \* TRUE: requests begin attempts (progress knob).
     PreCancelledAdmitted,       \* TRUE: no entry guard — cancelled requests still begin (defect world).
@@ -255,14 +260,18 @@ VARIABLES
     attemptNo,          \* 0 = no attempt begun; 1..MaxAttempts the current attempt
     txState,            \* "Idle"|"Opening"|"Open"|"Handler"|"Deciding"|"Committing"|"RollingBack"|"Disposing"|"AttemptDone"
     handlerResult,      \* "Pending"|"Success"|"Failure"|"Conflict"|"Unavailable"|"Critical"|"Canceled"
-    dbOutcome,          \* actual durable database outcome; "Ambiguous" means no independent observation has established it
+    dbOutcome,          \* application knowledge of the database outcome; "Ambiguous" means unobserved
+    actualDbOutcome,    \* independent durable database outcome for the current attempt
     committedOutcome,   \* caller's settled/known outcome; "None" means no confirmed classification
-    committedAttempts,  \* attempts recorded committed (SUBSET of 1..3)
-    rolledBackAttempts, \* attempts recorded rolled back (SUBSET of 1..3)
+    committedAttempts,  \* application records of committed attempts (SUBSET of 1..3)
+    rolledBackAttempts, \* application records of rolled-back attempts (SUBSET of 1..3)
+    durableCommittedAttempts, \* actual per-attempt durable commits (SUBSET of 1..3)
+    durableRolledBackAttempts, \* actual per-attempt durable rollbacks (SUBSET of 1..3)
     cancelled,          \* the request's cancellation token has fired
     cancelDuringCleanup,\* the token fired while cleanup was in flight
     effects1Commits,    \* how many attempts durably committed effect 1 (0..MaxAttempts)
     effects2Commits,    \* how many attempts durably committed effect 2 (0..MaxAttempts)
+    observationChangedEffects, \* TRUE when the defective durable read created history
     ownedTx,            \* the current attempt still owns a transaction
     auditDiscarded,     \* the current attempt's exception path discarded the audit scope
                          \* (pre-round-4 fact; D-E records instead — constant FALSE)
@@ -273,10 +282,11 @@ VARIABLES
                         \* "Unobserved" = the current attempt's handler has not
                         \* completed (or the observation has not been recorded).
 
-vars == <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
-         committedAttempts, rolledBackAttempts, cancelled, cancelDuringCleanup,
-         effects1Commits, effects2Commits, ownedTx, auditDiscarded, disposed,
-         observedOutcome>>
+vars == <<attemptNo, txState, handlerResult, dbOutcome, actualDbOutcome, committedOutcome,
+         committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+         durableRolledBackAttempts, cancelled, cancelDuringCleanup,
+         effects1Commits, effects2Commits, observationChangedEffects,
+         ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 TxStates == {"Idle", "Opening", "Open", "Handler", "Deciding", "Committing",
              "RollingBack", "TransientRollingBack", "Disposing", "AttemptDone"}
@@ -318,13 +328,17 @@ Init ==
     /\ txState = "Idle"
     /\ handlerResult = "Pending"
     /\ dbOutcome = "None"
+    /\ actualDbOutcome = "None"
     /\ committedOutcome = "None"
     /\ committedAttempts = {}
     /\ rolledBackAttempts = {}
+    /\ durableCommittedAttempts = {}
+    /\ durableRolledBackAttempts = {}
     /\ cancelled = FALSE
     /\ cancelDuringCleanup = FALSE
     /\ effects1Commits = 0
     /\ effects2Commits = 0
+    /\ observationChangedEffects = FALSE
     /\ ownedTx = FALSE
     /\ auditDiscarded = FALSE
     (* Deliberate deviation from the house "pin booleans FALSE" rule: the
@@ -349,13 +363,15 @@ BeginAttempt1 ==
     /\ txState' = "Opening"
     /\ handlerResult' = "Pending"
     /\ dbOutcome' = "None"
+    /\ actualDbOutcome' = "None"
     /\ observedOutcome' = "Unobserved"
     /\ ownedTx' = FALSE
     /\ auditDiscarded' = FALSE
     /\ disposed' = FALSE
-    /\ UNCHANGED <<committedOutcome, committedAttempts, rolledBackAttempts,
+    /\ UNCHANGED <<committedOutcome, committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts,
                    cancelled, cancelDuringCleanup, effects1Commits,
-                   effects2Commits>>
+                   effects2Commits, observationChangedEffects>>
 
 RetryAttempt(n) ==
     /\ ProtocolEnabled
@@ -368,13 +384,15 @@ RetryAttempt(n) ==
     /\ txState' = "Opening"
     /\ handlerResult' = IF RetryCarriesState THEN handlerResult ELSE "Pending"
     /\ dbOutcome' = IF RetryCarriesState THEN dbOutcome ELSE "None"
+    /\ actualDbOutcome' = "None"
     /\ observedOutcome' = "Unobserved"   \* the new attempt's handler has not run
     /\ ownedTx' = FALSE
     /\ auditDiscarded' = FALSE
     /\ disposed' = FALSE
-    /\ UNCHANGED <<committedOutcome, committedAttempts, rolledBackAttempts,
+    /\ UNCHANGED <<committedOutcome, committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts,
                    cancelled, cancelDuringCleanup, effects1Commits,
-                   effects2Commits>>
+                   effects2Commits, observationChangedEffects>>
 
 (* Nullary wrapper used by the correspondence hidden-action manifest. TlaLink
    represents a hidden unary action as an existential over actor values; the
@@ -393,8 +411,9 @@ TransactionCreated ==
     /\ txState' = "Open"
     /\ ownedTx' = TRUE
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -402,12 +421,14 @@ TransactionCreationFails ==
     /\ txState = "Opening"
     /\ txState' = "AttemptDone"
     /\ dbOutcome' = "RolledBack"        \* nothing durable; the attempt ended
+    /\ actualDbOutcome' = "RolledBack"
     /\ rolledBackAttempts' = rolledBackAttempts \cup {attemptNo}
+    /\ durableRolledBackAttempts' = durableRolledBackAttempts \cup {attemptNo}
     /\ disposed' = TRUE                \* nothing was opened; cleanup trivially complete
     /\ UNCHANGED <<attemptNo, handlerResult, committedOutcome, committedAttempts,
-                   cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded,
-                   observedOutcome>>
+                   durableCommittedAttempts, cancelled, cancelDuringCleanup,
+                   effects1Commits, effects2Commits, observationChangedEffects,
+                   ownedTx, auditDiscarded, observedOutcome>>
 
 (* @link {"bind":[{"id":"ConduitTransaction::HandlerRunning","source":{"symbol":"M:Server.Infrastructure.Data.CommandRetryCoordinator.ExecuteAsync``1(Server.SharedKernel.Persistence.CommandExecutionContext,System.Func{System.IServiceProvider,System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogDebug(\"Logical command transaction started for {CommandId} on attempt {Attempt}\", command.CommandId, attempt);"}}],"capture":[{"binding":"ConduitTransaction::HandlerRunning","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 HandlerRunning ==
@@ -415,10 +436,10 @@ HandlerRunning ==
     /\ handlerResult = "Pending"
     /\ txState' = "Handler"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome, committedAttempts,
-                   rolledBackAttempts, cancelled, cancelDuringCleanup,
-                   effects1Commits, effects2Commits, ownedTx, auditDiscarded,
-                   disposed,
-                   observedOutcome>>
+                   rolledBackAttempts, durableCommittedAttempts, durableRolledBackAttempts,
+                   cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
+                   observationChangedEffects, actualDbOutcome, ownedTx, auditDiscarded,
+                   disposed, observedOutcome>>
 
 (* The handler's declaration completes — on EVERY outcome — and the capture
    records the ACTUAL returned Result's status at that boundary (before the
@@ -434,9 +455,10 @@ HandlerCompleted ==
     /\ txState = "Handler"
     /\ txState' = "Deciding"
     /\ UNCHANGED <<attemptNo, handlerResult, observedOutcome, dbOutcome,
-                   committedOutcome, committedAttempts, rolledBackAttempts,
+                   committedOutcome, committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts,
                    cancelled, cancelDuringCleanup, effects1Commits,
-                   effects2Commits, ownedTx, auditDiscarded, disposed>>
+                   effects2Commits, observationChangedEffects, actualDbOutcome, ownedTx, auditDiscarded, disposed>>
 
 (* The observed handler outcome: the statement that follows the operation
    declaration records the ACTUAL returned Result's status in a local
@@ -456,8 +478,9 @@ HandlerOutcomeObserved(status) ==
                                          \* outcome, stalling "Deciding"
     /\ observedOutcome' = OutcomeOf(status)
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed>>
 
 (* -----------------------------------------------------------------------
@@ -483,8 +506,9 @@ HandlerSucceeds ==
     /\ (~UniqueConstraintOnEffect1 \/ effects1Commits = 0)
     /\ handlerResult' = "Success"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -499,8 +523,9 @@ HandlerDuplicateEffect1 ==
     /\ effects1Commits >= 1
     /\ handlerResult' = "Conflict"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -512,8 +537,9 @@ HandlerFails ==
     /\ observedOutcome = "Failure"
     /\ handlerResult' = "Failure"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -527,17 +553,21 @@ HandlerTransientFailure ==
     /\ txState = "Handler"
     /\ txState' = "TransientRollingBack"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 HandlerTransientRollbackConfirmed ==
     /\ txState = "TransientRollingBack"
     /\ dbOutcome' = "RolledBack"
+    /\ actualDbOutcome' = "RolledBack"
     /\ rolledBackAttempts' = rolledBackAttempts \cup {attemptNo}
+    /\ durableRolledBackAttempts' = durableRolledBackAttempts \cup {attemptNo}
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedOutcome, committedAttempts,
-                   cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
+                   durableCommittedAttempts, cancelled, cancelDuringCleanup,
+                   effects1Commits, effects2Commits, observationChangedEffects,
                    ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 (* ExceptionHandlingBehavior's classification of an ordinary handler
@@ -550,8 +580,9 @@ HandlerThrowsConflict ==
     /\ observedOutcome = "Conflict"
     /\ handlerResult' = "Conflict"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -561,8 +592,9 @@ HandlerThrowsUnavailable ==
     /\ observedOutcome = "Unavailable"
     /\ handlerResult' = "Unavailable"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -578,8 +610,9 @@ HandlerThrowsCritical ==
     /\ observedOutcome = "Critical"
     /\ handlerResult' = "Critical"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -589,8 +622,9 @@ HandlerThrowsCanceled ==
     /\ observedOutcome = "Canceled"
     /\ handlerResult' = "Canceled"
     /\ UNCHANGED <<attemptNo, txState, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -604,8 +638,9 @@ CommitIssued ==
     /\ (CommitRequiresSuccess => IsSuccess(handlerResult))
     /\ txState' = "Committing"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -615,15 +650,20 @@ CommitIssued ==
 (* @link {"bind":[{"id":"ConduitTransaction::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
 CommitConfirmed ==
     /\ txState = "Committing"
+    /\ dbOutcome = "None"
+    /\ actualDbOutcome = "None"
     /\ dbOutcome' = "Committed"
+    /\ actualDbOutcome' = "Committed"
     /\ committedOutcome' = "Committed"
     /\ committedAttempts' = committedAttempts \cup {attemptNo}
+    /\ durableCommittedAttempts' = durableCommittedAttempts \cup {attemptNo}
     /\ effects1Commits' = effects1Commits + 1
     /\ effects2Commits' = effects2Commits + 1
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, cancelled, cancelDuringCleanup,
-                   rolledBackAttempts, ownedTx, auditDiscarded, disposed,
-                   observedOutcome>>
+                   rolledBackAttempts, durableRolledBackAttempts, ownedTx,
+                   auditDiscarded, disposed, observedOutcome,
+                   observationChangedEffects>>
 
 (* The mutant's premature success: the command settles as committed while
    the acknowledgement is still outstanding. *)
@@ -632,8 +672,9 @@ PrematureSuccessSettle ==
     /\ txState = "Committing"
     /\ committedOutcome' = "Committed"
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -651,16 +692,16 @@ PrematureSuccessSettle ==
    the silent-representation hazard OutcomeSoundness forbids.) *)
 CommitAckLost ==
     /\ txState = "Committing"
-    /\ dbOutcome' = "Ambiguous"
+    /\ dbOutcome = "None"
+    /\ actualDbOutcome = "None"
+    /\ actualDbOutcome' = "Committed"
+    /\ durableCommittedAttempts' = durableCommittedAttempts \cup {attemptNo}
     /\ effects1Commits' = effects1Commits + 1
     /\ effects2Commits' = effects2Commits + 1
-    /\ committedOutcome' = IF MisreportAmbiguousAsRolledBack THEN "RolledBack" ELSE "None"
-    /\ auditDiscarded' = TRUE
-    /\ txState' = "Disposing"
-    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
-                   rolledBackAttempts, cancelled, cancelDuringCleanup,
-                   ownedTx, disposed,
-                   observedOutcome>>
+    /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
+                   committedAttempts, rolledBackAttempts, durableRolledBackAttempts,
+                   cancelled, cancelDuringCleanup, auditDiscarded, ownedTx, disposed,
+                   observedOutcome, observationChangedEffects>>
 
 (* The commit statement faulted. The capture observes only the statement's
    fault. Both the pre-commit-failure and lost-acknowledgement worlds enter
@@ -670,14 +711,38 @@ CommitAckLost ==
 (* @link {"bind":[{"id":"ConduitTransaction::CommitFaultObserved","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::CommitFaultObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition"}]} *)
 CommitFaultObserved ==
     /\ txState = "Committing"
+    /\ dbOutcome = "None"
+    (* The hidden lost-acknowledgement action may already have landed the
+       durable commit while leaving the application state unchanged. *)
+    /\ actualDbOutcome \in {"None", "Committed"}
     /\ dbOutcome' = "Ambiguous"
-    /\ committedOutcome' = "None"
+    /\ committedOutcome' = IF MisreportAmbiguousAsRolledBack
+                           THEN IF actualDbOutcome = "Committed" THEN "RolledBack" ELSE "None"
+                           ELSE "None"
     /\ auditDiscarded' = TRUE
     /\ txState' = "Disposing"
-    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, rolledBackAttempts, cancelled,
+    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, rolledBackAttempts,
+                   durableCommittedAttempts, durableRolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, disposed,
-                   observedOutcome>>
+                   observationChangedEffects, ownedTx, disposed, observedOutcome,
+                   actualDbOutcome>>
+
+(* The commit-fault cleanup can settle the transaction as rolled back in the
+   database without giving the application a confirmed rollback observation.
+   This hidden environmental transition is required before the independent
+   DurableCommitObserved read can reveal the pre-existing durable fact. *)
+CommitFaultRollback ==
+    /\ txState = "Disposing"
+    /\ dbOutcome = "Ambiguous"
+    /\ actualDbOutcome = "None"
+    /\ IsSuccess(handlerResult)
+    /\ actualDbOutcome' = "RolledBack"
+    /\ durableRolledBackAttempts' = durableRolledBackAttempts \cup {attemptNo}
+    /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
+                    committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                    cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
+                    observationChangedEffects, ownedTx, auditDiscarded, disposed,
+                    observedOutcome>>
 
 (* Independent durable-state observation: a second database context reads
    the actual outcome after the pipeline returns. This action refines the
@@ -689,17 +754,37 @@ DurableCommitObserved(outcome) ==
     /\ dbOutcome = "Ambiguous"
     /\ IsSuccess(handlerResult)
     /\ outcome \in {"Committed", "RolledBack"}
-    (* The corrected world cannot observe RolledBack after durable effects;
-       MisreportAmbiguousAsRolledBack admits that defect world to the control. *)
-    /\ (MisreportAmbiguousAsRolledBack \/ outcome = "Committed" \/
-        (effects1Commits = 0 /\ effects2Commits = 0))
+    (* A correct read reveals the current attempt's pre-existing durable
+       fact.  The durable sets, not the application's Ambiguous knowledge,
+       constrain the result; observation therefore cannot manufacture it. *)
+    /\ (~ObservationManufacturesHistory => outcome = actualDbOutcome)
+    /\ (~ObservationManufacturesHistory =>
+           ((outcome = "Committed" <=> attemptNo \in durableCommittedAttempts) /\
+            (outcome = "RolledBack" <=> attemptNo \in durableRolledBackAttempts)))
+    (* The defect world permits a committed read without durable history. *)
+    /\ (ObservationManufacturesHistory /\ outcome = "Committed") =>
+           attemptNo \notin durableCommittedAttempts
     /\ dbOutcome' = outcome
-    /\ effects1Commits' = IF outcome = "Committed" /\ effects1Commits = 0 THEN 1 ELSE effects1Commits
-    /\ effects2Commits' = IF outcome = "Committed" /\ effects2Commits = 0 THEN 1 ELSE effects2Commits
+    /\ actualDbOutcome' = IF ObservationManufacturesHistory THEN outcome ELSE actualDbOutcome
+    /\ durableCommittedAttempts' = IF ObservationManufacturesHistory /\ outcome = "Committed"
+                                   THEN durableCommittedAttempts \cup {attemptNo}
+                                   ELSE durableCommittedAttempts
+    /\ durableRolledBackAttempts' = IF ObservationManufacturesHistory /\ outcome = "RolledBack"
+                                    THEN durableRolledBackAttempts \cup {attemptNo}
+                                    ELSE durableRolledBackAttempts
+    (* Only the defect world may manufacture durable business history. *)
+    /\ effects1Commits' = IF ObservationManufacturesHistory /\ outcome = "Committed" /\
+                               attemptNo \notin durableCommittedAttempts
+                          THEN effects1Commits + 1 ELSE effects1Commits
+    /\ effects2Commits' = IF ObservationManufacturesHistory /\ outcome = "Committed" /\
+                               attemptNo \notin durableCommittedAttempts
+                          THEN effects2Commits + 1 ELSE effects2Commits
     /\ committedAttempts' = IF outcome = "Committed"
                             THEN committedAttempts \cup {attemptNo} ELSE committedAttempts
     /\ rolledBackAttempts' = IF outcome = "RolledBack"
                              THEN rolledBackAttempts \cup {attemptNo} ELSE rolledBackAttempts
+    /\ observationChangedEffects' = ObservationManufacturesHistory /\ outcome = "Committed" /\
+                                        attemptNo \notin durableCommittedAttempts
     /\ UNCHANGED <<txState, attemptNo, handlerResult, committedOutcome, cancelled,
                    cancelDuringCleanup, ownedTx, auditDiscarded, disposed, observedOutcome>>
 
@@ -712,8 +797,9 @@ RollbackIssued ==
     /\ ~IsSuccess(handlerResult)
     /\ txState' = "RollingBack"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -729,12 +815,14 @@ RollbackIssued ==
 RollbackConfirmed ==
     /\ txState = "RollingBack"
     /\ dbOutcome' = "RolledBack"
+    /\ actualDbOutcome' = "RolledBack"
     /\ committedOutcome' = "RolledBack"
     /\ rolledBackAttempts' = rolledBackAttempts \cup {attemptNo}
+    /\ durableRolledBackAttempts' = durableRolledBackAttempts \cup {attemptNo}
     /\ txState' = "Disposing"
-    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
-                   ownedTx, auditDiscarded, disposed,
+    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, durableCommittedAttempts,
+                   cancelled, cancelDuringCleanup, effects1Commits, effects2Commits,
+                   observationChangedEffects, ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
 (* Rollback failure (the exception path's rollback throws — e.g. the
@@ -748,9 +836,10 @@ RollbackFails ==
     /\ auditDiscarded' = TRUE
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
-                   rolledBackAttempts, cancelled, cancelDuringCleanup,
-                   effects1Commits, effects2Commits, ownedTx, disposed,
-                   observedOutcome>>
+                   rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled, cancelDuringCleanup,
+                   effects1Commits, effects2Commits, observationChangedEffects,
+                   actualDbOutcome, ownedTx, disposed, observedOutcome>>
 
 (* Cancellation fires while the rollback is in flight. The implementation
    reuses the (now cancelled) token for the remaining rollback. The knob
@@ -768,12 +857,17 @@ CancelDuringCleanupAction ==
             /\ committedOutcome' = "None"
             /\ ownedTx' = FALSE
             /\ disposed' = TRUE
+            /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
+                          rolledBackAttempts, durableCommittedAttempts,
+                          durableRolledBackAttempts, effects1Commits, effects2Commits,
+                          auditDiscarded, actualDbOutcome, observedOutcome,
+                          observationChangedEffects>>
        ELSE UNCHANGED <<txState, dbOutcome, committedOutcome, ownedTx,
-                       disposed>>
-    /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts,
-                   rolledBackAttempts, effects1Commits,
-                   effects2Commits, auditDiscarded,
-                   observedOutcome>>
+                       disposed, attemptNo, handlerResult, committedAttempts,
+                       rolledBackAttempts, durableCommittedAttempts,
+                       durableRolledBackAttempts, effects1Commits, effects2Commits,
+                       auditDiscarded, actualDbOutcome, observedOutcome,
+                       observationChangedEffects>>
 
 (* The environment's cancellation: the client disconnects (or the request's
    token fires). Round-5 §2: at entry (attemptNo = 0) the cancellation is
@@ -790,8 +884,9 @@ CancelRequest ==
     /\ (CancelAtEntry \/ attemptNo >= 1)
     /\ cancelled' = TRUE
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome,
-                   committedOutcome, committedAttempts, rolledBackAttempts,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedOutcome, committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -813,8 +908,9 @@ CancelBeforeEntry ==
     /\ ~PreCancelledAdmitted
     /\ txState' = "AttemptDone"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 (* -----------------------------------------------------------------------
@@ -832,8 +928,9 @@ DisposeTransaction ==
     /\ ownedTx' = FALSE
     /\ txState' = "AttemptDone"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    auditDiscarded,
                    observedOutcome>>
 
@@ -845,8 +942,9 @@ DisposeFails ==
     /\ ownedTx' = TRUE          \* the transaction is still owned...
     /\ txState' = "AttemptDone"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    auditDiscarded,
                    observedOutcome>>
 
@@ -860,7 +958,7 @@ DisposeFails ==
    separate concern (the audit model's WriteOutcomeRecord). *)
 SettleCommand ==
     /\ txState = "AttemptDone"
-    /\ (committedOutcome \in {"Committed", "RolledBack"}
+    /\ (committedOutcome \in {"Committed", "RolledBack", "None"}
         \/ attemptNo >= MaxAttempts
         \/ ~RetryOnTransientFailure
         \* Round-5 §2: the guard-settled request — no attempt was ever begun —
@@ -868,8 +966,9 @@ SettleCommand ==
         \* request before any attempt exists).
         \/ (attemptNo = 0 /\ cancelled))
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -879,14 +978,15 @@ SettleCommand ==
 (* @link {"bind":[{"id":"ConduitTransaction::CommandSettled","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string commandResultStatus = ResultFailureMode ? PropagatedFailureResult!.Status.ToString() : persistedStatus;"}}],"capture":[{"binding":"ConduitTransaction::CommandSettled","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["commandResultStatus"],"reason":"Actual terminal observation: unsuccessful Results propagate their status; durable outcomes use the persisted record read back after disposal."}]} *)
 CommandSettled(status) ==
     /\ txState = "AttemptDone"
-    /\ (status = "Committed" <=> committedOutcome = "Committed")
+    /\ (status = "Committed" => committedOutcome = "Committed")
     /\ (status = "RolledBack" => committedOutcome = "RolledBack")
-    /\ (status = "Absent" => committedOutcome \in {"None", "RolledBack"})
+    /\ (status = "Absent" => committedOutcome = "None")
     /\ (status = "NoRecord" => committedOutcome = "None")
-    /\ (status = "Invalid" <=> observedOutcome = "Failure")
+    /\ (status = "Invalid" => observedOutcome = "Failure")
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed, observedOutcome>>
 
 (* The retry DECISION moment — a labelled stutter duplicating
@@ -900,8 +1000,9 @@ StrategyRetries ==
     /\ RetryOnTransientFailure
     /\ attemptNo < MaxAttempts
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
-                   committedAttempts, rolledBackAttempts, cancelled,
-                   cancelDuringCleanup, effects1Commits, effects2Commits,
+                   committedAttempts, rolledBackAttempts, durableCommittedAttempts,
+                   durableRolledBackAttempts, cancelled,
+                   cancelDuringCleanup, effects1Commits, effects2Commits, observationChangedEffects, actualDbOutcome,
                    ownedTx, auditDiscarded, disposed,
                    observedOutcome>>
 
@@ -915,7 +1016,7 @@ Next ==
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ HandlerTransientFailure \/ HandlerTransientRollbackConfirmed
-    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
+    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved \/ CommitFaultRollback
     \/ \E outcome \in {"Committed", "RolledBack"} : DurableCommitObserved(outcome)
     \/ PrematureSuccessSettle
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
@@ -937,7 +1038,7 @@ StrategyProgress ==
     \/ HandlerSucceeds \/ HandlerDuplicateEffect1 \/ HandlerFails
     \/ HandlerThrowsConflict \/ HandlerThrowsUnavailable \/ HandlerThrowsCritical \/ HandlerThrowsCanceled
     \/ HandlerTransientFailure \/ HandlerTransientRollbackConfirmed
-    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved
+    \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultObserved \/ CommitFaultRollback
     \/ RollbackIssued \/ RollbackConfirmed \/ RollbackFails
     \/ CancelRequest \/ CancelBeforeEntry \/ CancelDuringCleanupAction
     \/ DisposeTransaction \/ DisposeFails \/ SettleCommand \/ StrategyRetries
@@ -957,15 +1058,22 @@ TypeOK ==
     /\ txState \in TxStates
     /\ handlerResult \in Results
     /\ dbOutcome \in Outcomes
+    /\ actualDbOutcome \in Outcomes
     /\ committedOutcome \in SettledOutcomes
     /\ committedAttempts \subseteq AttemptNums
     /\ rolledBackAttempts \subseteq AttemptNums
+    /\ durableCommittedAttempts \subseteq AttemptNums
+    /\ durableRolledBackAttempts \subseteq AttemptNums
     /\ committedAttempts \subseteq 1..attemptNo
     /\ rolledBackAttempts \subseteq 1..attemptNo
+    /\ durableCommittedAttempts \subseteq 1..attemptNo
+    /\ durableRolledBackAttempts \subseteq 1..attemptNo
+    /\ durableCommittedAttempts \cap durableRolledBackAttempts = {}
     /\ cancelled \in BOOLEAN
     /\ cancelDuringCleanup \in BOOLEAN
     /\ effects1Commits \in 0..MaxAttempts
     /\ effects2Commits \in 0..MaxAttempts
+    /\ observationChangedEffects \in BOOLEAN
     /\ ownedTx \in BOOLEAN
     /\ auditDiscarded \in BOOLEAN
     /\ disposed \in BOOLEAN
@@ -1024,6 +1132,10 @@ OutcomeSoundness ==
     (dbOutcome = "Committed" => attemptNo \in committedAttempts) /\
     (dbOutcome = "RolledBack" => attemptNo \in rolledBackAttempts)
 
+(* A durable read may update knowledge, never durable business history. *)
+ObservationDoesNotMutateReality ==
+    ~observationChangedEffects
+
 (* -----------------------------------------------------------------------
    PROGRESS.
    ----------------------------------------------------------------------- *)
@@ -1052,6 +1164,10 @@ NoRetriedWitness ==
     ~(attemptNo >= 2)
 NoAmbiguousCommitWitness ==
     ~(dbOutcome = "Ambiguous")
+NoCleanupWitness ==
+    ~(txState = "AttemptDone" /\ ~disposed)
+NoCancellationWitness ==
+    ~(txState = "AttemptDone" /\ cancelDuringCleanup)
 
 WitnessCommitted ==
     <>(committedOutcome = "Committed") \/ <>[]NonArrival
