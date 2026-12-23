@@ -1988,6 +1988,41 @@ The remaining limitations are:
 
 Do not conceal limitations behind aggregate verification success.
 
+### 27.8 Independent trace-audit closing message (verbatim)
+
+```text
+⏵ Final trace audit complete; repeated TL511 cycles remain unresolved.
+
+**Verdict:** The agent is going in circles. Multiple transaction-model patch/verify cycles produced the same TL511 failures. The latest available artifacts still reject both `transaction-trace-commit-failure` and `transaction-trace-commit-ack-lost`, so the repairs are not proven sufficient. The primary blocker is formal model/trace correspondence, with secondary harness/CLI and evidence-provenance issues.
+
+At initial inspection, HEAD was `b507ff87` with uncommitted repairs. The parent subsequently committed them as `6e20eb8f`; the workspace was clean at that commit during the final check. This audit edited no files and started no verification runs.
+
+**Concrete findings**
+
+1. **Repeated cycles are documented.** MLflow’s `runs` table is empty and `runs/search` returns `{}`, but `trace_info` and `spans` are accessible. Parent trace `tr-24f43d3d85614d6f7559f9e5e771746e` contains the relevant activity; representative job IDs include `bash-dcc491f7738c470a` and `bash-bc57eea034164fc2`. Repeated artifact cycles exist in:
+   - `/tmp/tlalink-transaction-scenario-final` and `scenario-final-2` (16:54–17:02).
+   - `/tmp/tlalink-transaction-traces-final` (17:25–17:31).
+   - `/tmp/tlalink-transaction-settlement-check` and `interleaving-check` (17:35–17:53).
+   - Newer rollback, terminal, and settlement-check directories (18:18–18:49).
+
+2. **An earlier terminal-guard defect caused TL511.** `DurableCommitObserved` set `dbOutcome' = outcome`, while `CommandSettled("Absent")` required `dbOutcome = "Ambiguous"`. Both traces contained `DurableCommitObserved` followed by `CommandSettled("Absent")`, making a witness impossible in that revision. Commit `6e20eb8f` changes the guard at `formal/TransactionProtocol.tla:979-990` to require only `committedOutcome = "None"`, addressing this specific defect in source.
+
+3. **A commit-failure rollback-state gap remained before the latest repair.** The earlier `CommitFaultObserved` at `:713-730` left `actualDbOutcome` unchanged, while `DurableCommitObserved("RolledBack")` required the durable rollback state. Commit `6e20eb8f` adds `CommitFaultRollback` at `:734-745` and includes it in hidden actions, addressing that specific gap in source. However, the newest available artifacts still report TL511 for both stages, so an additional correspondence mismatch remains unisolated.
+
+4. **Model-quality defects remain.** Duplicate `durableCommittedAttempts` and `durableRolledBackAttempts` entries occur in `vars` at `:285-290` and in `UNCHANGED` lists. The latest `TLC.log:31-37` also reports `cancelDuringCleanup` and `txState` changing while specified `UNCHANGED`.
+
+5. **Harness and evidence-integrity issues are secondary but concrete.** Direct `dotnet` use was blocked in trace `tr-883e5808a4ed018dd3166197822705a7`; wrong paths and glob timeouts caused additional wasted cycles. The empty MLflow runs API is a trace-store usage issue, not a verification failure. The latest `settlement-check-2` `result.json` reports rejected/TL511 while `TLC.log:38` says “No error has been found,” leaving result/log provenance inconsistent.
+
+**Latest edits assessment:** The `ObservationManufacturesHistory`, `actualDbOutcome`, durable-attempt, `CommitFaultRollback`, and Absent-guard changes plausibly address the identified source defects. They do not establish a verified fix: the newest available artifacts at 18:49 still reject both target stages, and no later passing result was found.
+
+**Recommended next steps**
+
+1. Do not start the full aggregate. Run only `transaction-trace-commit-failure` and `transaction-trace-commit-ack-lost` with the current `Transaction.cfg`, preserving `result.json`, generated `TlaLinkTraceCheck.tla`, `TLC.log`, `trace.json`, and model/config hashes as one atomic evidence set.
+2. Compare the generated `TLMatch` sequence with the actual event sequence and obtain a concrete counterexample before further broad edits. Remove duplicate tuple entries and resolve the UNCHANGED warnings in the same scratch repair.
+3. If the focused checks still fail, correct the remaining model/trace correspondence rather than changing the CLI blindly. Re-pin requirements and review fingerprints and regenerate clean evidence afterward.
+4. Keep human correspondence acceptance separate; WF015 remains pending, and no human acceptance is claimed.
+```
+
 ## 28. Round 8 closure criteria
 
 Round 8 is complete when:
