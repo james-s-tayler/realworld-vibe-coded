@@ -198,7 +198,7 @@ Init ==
    Attempts. Retries share the request's correlation id (the identity the
    audit trail uses); only attempt-tagged entity events separate them.
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitAudit::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitAudit::BeginAttempt1","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the attempt starts here; the same C# moment the transaction target binds as BeginAttempt1."}]} *)
+(* @link {"bind":[{"id":"ConduitAudit::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting journaled command execution for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitAudit::BeginAttempt1","actor":"\"audit\"","operation":"\"audit\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the attempt starts here; the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 BeginAttempt1 ==
     /\ ProtocolEnabled
     /\ attemptNo = 0

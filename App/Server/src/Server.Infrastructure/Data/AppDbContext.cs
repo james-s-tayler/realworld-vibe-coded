@@ -6,6 +6,7 @@ using Finbuckle.MultiTenant.Identity.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Server.Core.ArticleAggregate;
 using Server.Core.AuthorAggregate;
+using Server.Core.CommandExecutionAggregate;
 using Server.Core.IdentityAggregate;
 using Server.Core.TagAggregate;
 using Server.Core.UserAggregate;
@@ -36,6 +37,8 @@ public class AppDbContext : MultiTenantIdentityDbContext<ApplicationUser, Identi
   public DbSet<Comment> Comments => Set<Comment>();
 
   public DbSet<UserFollowing> UserFollowings => Set<UserFollowing>();
+
+  public DbSet<CommandExecutionRecord> CommandExecutionRecords => Set<CommandExecutionRecord>();
 
   public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default(CancellationToken))
   {

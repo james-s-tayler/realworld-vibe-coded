@@ -54,6 +54,10 @@ public class RetryConfigurationTests
 
     GetRetryingStrategy(context);
 
+    var commandStrategy = new CommandAttemptExecutionStrategy(context);
+    commandStrategy.RetriesOnFailure.ShouldBeFalse();
+    commandStrategy.MaxRetryCount.ShouldBe(0);
+
     var root = FindRepoRoot();
     var app = File.ReadAllText(Path.Combine(root, "App", "Server", "src", "Server.Infrastructure", "Data", "AppDbContextExtensions.cs"));
     var infrastructure = File.ReadAllText(Path.Combine(root, "App", "Server", "src", "Server.Infrastructure", "InfrastructureServiceExtensions.cs"));

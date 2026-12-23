@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using MediatR;
+using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
 
 namespace Server.SharedKernel.MediatR;
@@ -14,9 +15,18 @@ public class TracingBehavior<TRequest, T> : IPipelineBehavior<TRequest, Result<T
   where TRequest : IResultRequest<T>
 {
   private static readonly ActivitySource ActivitySource = new("Conduit.MediatR");
+  private readonly CommandExecutionAttemptContext _attemptContext;
+
+  public TracingBehavior(CommandExecutionAttemptContext attemptContext) =>
+      _attemptContext = attemptContext;
 
   public async Task<Result<T>> Handle(TRequest request, RequestHandlerDelegate<Result<T>> next, CancellationToken cancellationToken)
   {
+    if (_attemptContext.IsAttemptFor(request))
+    {
+      return await next(cancellationToken);
+    }
+
     var requestName = typeof(TRequest).Name;
     var kind = request is ICommand<T> ? "Command" : "Query";
 

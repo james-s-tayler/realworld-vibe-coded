@@ -151,7 +151,7 @@
       "scenario": "transaction",
       "stage": "retry-model",
       "expected": "passed",
-      "config_sha256": "acb3163bc80742aa122fa13257ea4fab987e9fb6377f37bacfd2dc4eb5e4047b"
+      "config_sha256": "448b256d76b971893689fc8279acb5000c72226a912b2a96bfd8ec8178dca0c5"
     },
     {
       "id": "retry-control-blind-replay",
@@ -226,6 +226,15 @@
       "config_sha256": "5cda49a695c84ca46b74d9d5bfcce6896bd3d1c11c2d8229ba75582e8948929d"
     },
     {
+      "id": "retry-witness-rolled-back",
+      "scenario": "transaction",
+      "stage": "retry-witness-rolled-back",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoRolledBackWitness is violated.",
+      "config_sha256": "568ad03de46e2e4b9e65ced78e2e38dde60623b05287af2ef2d084cae9989fee"
+    },
+    {
       "id": "retry-no-progress",
       "scenario": "transaction",
       "stage": "retry-no-progress",
@@ -233,6 +242,56 @@
       "diagnostic": "TLC2116",
       "diagnostic_text": "Temporal property WitnessRetried was violated.",
       "config_sha256": "46fcd7567a966592a56f9f0e3dba1c106b9e5b035e983d174fe8f4d729416658"
+    },
+    {
+      "id": "command-journal-model",
+      "scenario": "transaction",
+      "stage": "command-journal-model",
+      "expected": "passed",
+      "config_sha256": "399b5b3b42409b1263d70994752bff101a87de7fc025209e9a2d1fdaa85e292e"
+    },
+    {
+      "id": "command-journal-control-payload",
+      "scenario": "transaction",
+      "stage": "command-journal-control-payload",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
+      "config_sha256": "8cfdff795832433b06b4deba88fbaf54dc6d7c4133a09cedc262af72706bf61f"
+    },
+    {
+      "id": "command-journal-control-principal",
+      "scenario": "transaction",
+      "stage": "command-journal-control-principal",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
+      "config_sha256": "52e0601d15acd37a335fda54569caef397b317a01eb08d52c84a1d2365dc770e"
+    },
+    {
+      "id": "command-journal-control-tenant",
+      "scenario": "transaction",
+      "stage": "command-journal-control-tenant",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant TenantIsolation is violated.",
+      "config_sha256": "09f5f867dde1679d3326926cd4ffaba8d997b6a34a6bfac28b32e217d618aa48"
+    },
+    {
+      "id": "command-journal-control-missing-reservation",
+      "scenario": "transaction",
+      "stage": "command-journal-control-missing-reservation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoEffectWithoutReservation is violated.",
+      "config_sha256": "e34d1357f33acac88d128135f7bc0a5bc32ba8b271d4d8be598d90a4e69d4092"
+    },
+    {
+      "id": "command-journal-witness",
+      "scenario": "transaction",
+      "stage": "command-journal-witness",
+      "expected": "passed",
+      "config_sha256": "970756f0ca4e1d38cf981a9dadb19136f63f4bc9e74a9d57718e51dbb256d9ef"
     },
     {
       "id": "transaction-trace",

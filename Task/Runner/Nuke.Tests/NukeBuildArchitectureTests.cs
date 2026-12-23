@@ -111,6 +111,18 @@ namespace BuildTests
       Xunit.Assert.Contains("--maxWorkers=2", test);
     }
 
+    [Fact]
+    public void ServerTestFilterIsForwardedAndWhitespaceIsRejected()
+    {
+      var source = File.ReadAllText(FindSourceFile("Build.Test.cs"));
+
+      Xunit.Assert.Contains("internal readonly string? Filter;", source);
+      Xunit.Assert.Contains("if (!string.IsNullOrWhiteSpace(Filter))", source);
+      Xunit.Assert.Contains("testArguments.Insert(0, $\"--filter \\\"{Filter}\\\"\")", source);
+      Xunit.Assert.Contains("matched zero tests", source);
+      Xunit.Assert.Contains("Counters", source);
+    }
+
     private static string FindSourceFile(string fileName)
     {
       var dir = new DirectoryInfo(AppContext.BaseDirectory);

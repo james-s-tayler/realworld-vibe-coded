@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Xml.Linq;
 using Nuke;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -21,6 +22,9 @@ public partial class Build
 
   [Parameter("Suppress verbose output for agent context efficiency")]
   internal readonly bool Agent;
+
+  [Parameter("Run only tests matching this test-case filter")]
+  internal readonly string? Filter;
 
   internal Target TestServer => _ => _
       .Description("Run backend tests and generate test and coverage reports")
@@ -46,6 +50,17 @@ public partial class Build
           // the test server on 14330 vs an unrelated server on 1433).
           var authorizedSqlEndpoint = $"localhost,{sqlPort}";
 
+          var testArguments = new List<string>
+          {
+            "--collect:\"XPlat Code Coverage\"",
+            "--",
+            $"xUnit.StopOnFail={(Bail ? "true" : "false")}",
+          };
+          if (!string.IsNullOrWhiteSpace(Filter))
+          {
+            testArguments.Insert(0, $"--filter \"{Filter}\"");
+          }
+
           DotNetTest(s => s
                 .SetProjectFile(ServerSolution)
                 .SetLoggers("trx")
@@ -53,11 +68,7 @@ public partial class Build
                 .SetSettingsFile(RootDirectory / "App" / "Server" / "coverlet.runsettings")
                 .SetProcessEnvironmentVariable("ConnectionStrings__DefaultConnection", connectionString)
                 .SetProcessEnvironmentVariable(Constants.FunctionalTestsSqlEndpointVariable, authorizedSqlEndpoint)
-                .AddProcessAdditionalArguments(
-                  "--collect:\"XPlat Code Coverage\"",
-                  "--",
-                  $"xUnit.StopOnFail={(Bail ? "true" : "false")}"
-                ));
+                .AddProcessAdditionalArguments(testArguments.ToArray()));
         }
         catch (ProcessException)
         {
@@ -87,6 +98,19 @@ public partial class Build
         }
 
         coverageTask.Wait();
+
+        if (!string.IsNullOrWhiteSpace(Filter) && !testFailed)
+        {
+          var totalTests = ReportsServerResultsDirectory.GlobFiles("*.trx")
+              .Select(path => XDocument.Load(path))
+              .SelectMany(document => document.Descendants().Where(element => element.Name.LocalName == "Counters"))
+              .Where(counters => counters.Attribute("total")?.Value is { } value && long.Parse(value) > 0)
+              .Sum(counters => long.Parse(counters.Attribute("total")!.Value));
+          if (totalTests == 0)
+          {
+            throw new Exception($"The test filter '{Filter}' matched zero tests.");
+          }
+        }
 
         if (testFailed)
         {

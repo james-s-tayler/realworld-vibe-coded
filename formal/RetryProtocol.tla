@@ -21,7 +21,13 @@ CONSTANTS MaxAttempts, RetryEnabled, BlindReplayAllowed,
 VARIABLES attemptNo, phase, failureClass, retryCause, cancelled,
           retryAfterCancellation, effectCommits, attemptEffect,
           commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-          payloadMismatch, crossTenantEffect
+          payloadMismatch, crossTenantEffect, logicalCommands, durableJournal,
+          admittedRequests
+
+LogicalIds == {"command-a", "command-b"}
+Tenants == {"tenant-a", "tenant-b"}
+Payloads == {"payload-1", "payload-2"}
+Principals == {"principal-a", "principal-b"}
 
 Phases == {"Idle", "Running", "Failed", "Committing", "Committed",
            "Ambiguous", "Reconciled", "Terminal"}
@@ -32,7 +38,8 @@ ReconciledOutcomes == {"None", "Committed", "RolledBack"}
 vars == <<attemptNo, phase, failureClass, retryCause, cancelled,
           retryAfterCancellation, effectCommits, attemptEffect,
           commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-          payloadMismatch, crossTenantEffect>>
+          payloadMismatch, crossTenantEffect, logicalCommands, durableJournal,
+          admittedRequests>>
 
 Init ==
     /\ attemptNo = 0
@@ -49,6 +56,28 @@ Init ==
     /\ auditAttemptIds = {}
     /\ payloadMismatch = FALSE
     /\ crossTenantEffect = 0
+    /\ logicalCommands = {}
+    /\ durableJournal = {}
+    /\ admittedRequests = {}
+
+\* A submission is admitted only when its logical identity, tenant and principal
+\* have not already claimed the durable reservation. The admitted payload is
+\* stored independently of any later handler mutation.
+Admit(commandId, tenantId, principalId, payload) ==
+    /\ phase = "Idle"
+    /\ commandId \in LogicalIds
+    /\ tenantId \in Tenants
+    /\ principalId \in Principals
+    /\ payload \in Payloads
+    /\ \A other \in admittedRequests :
+          other.commandId # commandId \/ other.tenantId # tenantId \/ other.principalId # principalId
+    /\ admittedRequests' = admittedRequests \cup
+          {[commandId |-> commandId, tenantId |-> tenantId,
+            principalId |-> principalId, payload |-> payload, state |-> "Reserved"]}
+    /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
+                   retryAfterCancellation, effectCommits, attemptEffect,
+                   commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal>>
 
 \* A logical command begins one execution attempt. Attempt identity is unique
 \* by construction; audit identity is a subset of the attempts that have ended.
@@ -59,7 +88,36 @@ Begin ==
     /\ attemptIds' = {1}
     /\ UNCHANGED <<failureClass, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, commandOutcome, reconciledOutcome,
-                   auditAttemptIds, payloadMismatch, crossTenantEffect>>
+                   auditAttemptIds, payloadMismatch, crossTenantEffect,
+                   logicalCommands, durableJournal, admittedRequests>>
+
+\* Reserve the logical command and its business outcome atomically. A competing
+\* submission for the same identity observes this record instead of executing.
+Reserve(commandId, tenantId, principalId, payload) ==
+    /\ phase = "Running"
+    /\ ~\E request \in admittedRequests :
+          request.commandId = commandId /\ request.tenantId = tenantId
+    /\ logicalCommands' = logicalCommands \cup
+          {[commandId |-> commandId, tenantId |-> tenantId,
+            principalId |-> principalId, payload |-> payload, state |-> "Reserved"]}
+    /\ durableJournal' = durableJournal \cup
+          {[commandId |-> commandId, tenantId |-> tenantId,
+            principalId |-> principalId, payload |-> payload, state |-> "Reserved"]}
+    /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
+                   retryAfterCancellation, effectCommits, attemptEffect,
+                   commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
+                   payloadMismatch, crossTenantEffect, admittedRequests>>
+
+\* A later submission with the same durable identity returns the stored outcome.
+ReplayReserved(commandId, tenantId, principalId) ==
+    /\ phase = "Running"
+    /\ \E record \in durableJournal :
+          record.commandId = commandId /\ record.tenantId = tenantId
+    /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
+                   retryAfterCancellation, effectCommits, attemptEffect,
+                   commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal,
+                   admittedRequests>>
 
 \* Only an explicitly transient failure is retry-eligible. The failed attempt's
 \* durable effect is rolled back before the strategy considers another attempt.
@@ -71,7 +129,7 @@ TransientFailure ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, commandOutcome, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 DeterministicFailure ==
     /\ phase = "Running"
@@ -82,7 +140,7 @@ DeterministicFailure ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 Cancel ==
     /\ phase \in {"Running", "Failed"}
@@ -91,7 +149,7 @@ Cancel ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<phase, attemptNo, failureClass, retryCause, retryAfterCancellation,
                    effectCommits, attemptEffect, commandOutcome, reconciledOutcome,
-                   attemptIds, payloadMismatch, crossTenantEffect>>
+                   attemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 \* Cancellation is observed separately from the strategy's retry decision. The
 \* corrected configuration settles without another attempt; the defect control
@@ -105,7 +163,7 @@ SettleCancelled ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 \* Retry is admitted only below the budget, for a transient cause, and — in the
 \* corrected world — only while the request has not been cancelled.
@@ -123,7 +181,7 @@ Retry ==
     /\ retryCause' = "Transient"
     /\ retryAfterCancellation' = (retryAfterCancellation \/ cancelled)
     /\ UNCHANGED <<cancelled, effectCommits, commandOutcome, reconciledOutcome,
-                   auditAttemptIds, payloadMismatch, crossTenantEffect>>
+                   auditAttemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 \* Defect-world control: a deterministic failure is retried only when the
 \* configuration explicitly permits it. RetryEligibility must reject that world.
@@ -141,7 +199,7 @@ DeterministicRetry ==
     /\ retryCause' = "Deterministic"
     /\ retryAfterCancellation' = (retryAfterCancellation \/ cancelled)
     /\ UNCHANGED <<cancelled, effectCommits, commandOutcome, reconciledOutcome,
-                   auditAttemptIds, payloadMismatch, crossTenantEffect>>
+                   auditAttemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 CommitIssued ==
     /\ phase = "Running"
@@ -149,7 +207,7 @@ CommitIssued ==
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 CommitConfirmed ==
     /\ phase = "Committing"
@@ -160,7 +218,7 @@ CommitConfirmed ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 \* The provider applied the effect but the acknowledgement was lost. The
 \* durable effect and the caller's uncertain outcome are both represented.
@@ -173,7 +231,20 @@ CommitAckLost ==
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
+
+\* A commit may fail before the provider applies the effect while the caller
+\* still cannot distinguish the outcome from a lost acknowledgement. Independent
+\* reconciliation can therefore observe either durable outcome.
+CommitFaultBeforeEffect ==
+    /\ phase = "Committing"
+    /\ phase' = "Ambiguous"
+    /\ commandOutcome' = "Ambiguous"
+    /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
+    /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
+                   retryAfterCancellation, effectCommits, attemptEffect,
+                   reconciledOutcome, attemptIds, payloadMismatch, crossTenantEffect,
+                   logicalCommands, durableJournal, admittedRequests>>
 
 \* A blind replay is a defect-world action. It is disabled in the corrected
 \* configuration and is the negative control for non-idempotent duplicate effects.
@@ -189,7 +260,7 @@ BlindReplay ==
     /\ retryCause' = "Ambiguous"
     /\ UNCHANGED <<cancelled, retryAfterCancellation, effectCommits,
                    commandOutcome, reconciledOutcome, auditAttemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 ReconcileCommitted ==
     /\ phase = "Ambiguous"
@@ -200,7 +271,7 @@ ReconcileCommitted ==
     /\ reconciledOutcome' = "Committed"
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
-                   attemptIds, auditAttemptIds, payloadMismatch, crossTenantEffect>>
+                   attemptIds, auditAttemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 ReconcileRolledBack ==
     /\ phase = "Ambiguous"
@@ -211,7 +282,7 @@ ReconcileRolledBack ==
     /\ reconciledOutcome' = "RolledBack"
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
-                   attemptIds, auditAttemptIds, payloadMismatch, crossTenantEffect>>
+                   attemptIds, auditAttemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 \* A completed logical command can be replayed without repeating its business
 \* effect when the command journal/unique constraint supplies the guarantee.
@@ -222,7 +293,7 @@ ReplayCompleted ==
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 UnsafeReplay ==
     /\ phase \in {"Committed", "Reconciled"}
@@ -232,7 +303,7 @@ UnsafeReplay ==
     /\ UNCHANGED <<attemptNo, failureClass, retryCause, cancelled,
                    retryAfterCancellation, attemptEffect, commandOutcome,
                    reconciledOutcome, attemptIds, auditAttemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 PayloadMismatch ==
     /\ phase = "Idle"
@@ -241,7 +312,7 @@ PayloadMismatch ==
     /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-                   crossTenantEffect>>
+                   crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
 CrossTenantReplay ==
     /\ phase \in {"Committed", "Reconciled"}
@@ -250,7 +321,7 @@ CrossTenantReplay ==
     /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
-                   payloadMismatch>>
+                   payloadMismatch, logicalCommands, durableJournal, admittedRequests>>
 
 \* Defect-world control for the per-attempt audit trail. The corrected
 \* configuration disables this action; the audit control enables it and must
@@ -262,12 +333,19 @@ AuditOmission ==
     /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
                    retryAfterCancellation, effectCommits, attemptEffect,
                    commandOutcome, reconciledOutcome, attemptIds,
-                   payloadMismatch, crossTenantEffect>>
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
-Next == Begin \/ TransientFailure \/ DeterministicFailure \/ Cancel \/ SettleCancelled \/ Retry \/ DeterministicRetry
-        \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ BlindReplay
+Next == \E commandId \in LogicalIds, tenantId \in Tenants, principalId \in Principals, payload \in Payloads :
+          Admit(commandId, tenantId, principalId, payload) \/ Reserve(commandId, tenantId, principalId, payload) \/ ReplayReserved(commandId, tenantId, principalId)
+        \/ Begin \/ TransientFailure \/ DeterministicFailure \/ Cancel \/ SettleCancelled \/ Retry \/ DeterministicRetry
+        \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultBeforeEffect \/ BlindReplay
         \/ ReconcileCommitted \/ ReconcileRolledBack \/ ReplayCompleted \/ UnsafeReplay
         \/ PayloadMismatch \/ CrossTenantReplay \/ AuditOmission
+
+WitnessStateBound ==
+    /\ Cardinality(admittedRequests) <= 1
+    /\ Cardinality(logicalCommands) <= 1
+    /\ Cardinality(durableJournal) <= 1
 
 Spec == Init /\ [][Next]_vars
 Liveness == Spec /\ SF_vars(Next)
@@ -288,6 +366,24 @@ TypeOK ==
     /\ Cardinality(attemptIds) = attemptNo
     /\ payloadMismatch \in BOOLEAN
     /\ crossTenantEffect >= 0
+    /\ \A request \in admittedRequests :
+          /\ request.commandId \in LogicalIds
+          /\ request.tenantId \in Tenants
+          /\ request.principalId \in Principals
+          /\ request.payload \in Payloads
+          /\ request.state \in {"Reserved", "Committed", "RolledBack", "Uncertain"}
+    /\ \A record \in durableJournal :
+          /\ record.commandId \in LogicalIds
+          /\ record.tenantId \in Tenants
+          /\ record.principalId \in Principals
+          /\ record.payload \in Payloads
+          /\ record.state \in {"Reserved", "Committed", "RolledBack", "Uncertain"}
+    /\ \A record \in logicalCommands :
+          /\ record.commandId \in LogicalIds
+          /\ record.tenantId \in Tenants
+          /\ record.principalId \in Principals
+          /\ record.payload \in Payloads
+          /\ record.state \in {"Reserved", "Committed", "RolledBack", "Uncertain"}
 
 RetryBudgetSafety == attemptNo <= MaxAttempts /\ Cardinality(attemptIds) = attemptNo
 
@@ -316,7 +412,8 @@ AtMostOnceLogicalCommit == effectCommits <= 1
 \* whether a logical command succeeded. Ambiguous is explicitly not success.
 AtomicCommandOutcome ==
     /\ (effectCommits > 0) => commandOutcome \in {"Committed", "Ambiguous"}
-    /\ (phase \in {"Committed", "Reconciled"}) => commandOutcome = "Committed"
+    /\ (phase = "Committed") => commandOutcome = "Committed"
+    /\ (phase = "Reconciled" /\ reconciledOutcome = "Committed") => commandOutcome = "Committed"
 
 NoFalseSuccess == commandOutcome = "Committed" => effectCommits > 0
 NoFalseFailure == commandOutcome = "RolledBack" => effectCommits = 0
@@ -329,6 +426,11 @@ TenantIsolation == crossTenantEffect = 0
 
 NoRetriedWitness == ~(attemptNo >= 2)
 WitnessRetried == <>(attemptNo >= 2)
+NoRolledBackWitness == ~(phase = "Reconciled" /\ reconciledOutcome = "RolledBack")
+WitnessRolledBackWitness == <>(phase = "Reconciled" /\ reconciledOutcome = "RolledBack")
 ConditionalProgress == (RetryEnabled /\ MaxAttempts > 1) => WitnessRetried
+ConditionalRolledBackProgress ==
+    (ReconcileAvailable /\ UniqueEffect /\ RetryEnabled /\ ~AllowDeterministicRetry) =>
+      WitnessRolledBackWitness
 
 =============================================================================

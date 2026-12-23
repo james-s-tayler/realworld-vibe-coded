@@ -56,6 +56,9 @@ public class ObligationsLedgerTests(ITestOutputHelper output)
     "TestServerPostmanProfiles",
     "LintNukeVerify",
     "LintServerFix",
+    "DbMigrationsGenerateIdempotentScript",
+    "DbMigrationsVerifyIdempotentScript",
+    "DbMigrationsVerifyApply",
   ];
 
   [Fact]

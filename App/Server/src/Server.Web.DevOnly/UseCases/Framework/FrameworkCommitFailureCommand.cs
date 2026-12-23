@@ -7,4 +7,4 @@
 /// outcome: the record persists, the classification stays absent.
 /// </summary>
 /// <param name="Marker">Unique token for this scenario run.</param>
-public record FrameworkCommitFailureCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>;
+public record FrameworkCommitFailureCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>, Server.SharedKernel.MediatR.IPreTenantCommand;

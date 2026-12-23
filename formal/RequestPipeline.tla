@@ -249,7 +249,7 @@ EnterLogging ==
 (* The transaction boundary. Commands: the transaction opens (txOutcome
    Pending). Queries: pass-through — unless the QueryOpensTransaction
    mutant. With SkipLogging the chain arrives here straight from Tracing. *)
-(* @link {"bind":[{"id":"ConduitPipeline::EnterTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::EnterTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the same C# moment the transaction target binds as BeginAttempt1."}]} *)
+(* @link {"bind":[{"id":"ConduitPipeline::EnterTransaction","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting journaled command execution for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitPipeline::EnterTransaction","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"transition","reason":"The command-branch entry log \u2014 the same C# moment the transaction target binds as BeginAttempt1."}]} *)
 EnterTransaction ==
     /\ pos = "Logging" \/ (SkipLogging /\ pos = "Tracing")
        \/ (ReorderEntryOrder /\ pos = "ExceptionHandling")
@@ -281,6 +281,22 @@ QueryTransactionEntry ==
     /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
                    escaped, infraFailed, handlerException, responseSent,
                    queryWrites>>
+
+(* The nested execution-attempt pipeline is a fresh MediatR pipeline. Its
+   TransactionBehavior observes CommandExecutionAttemptContext and bypasses
+   another owned transaction through a separate return statement. At the outer
+   pipeline's abstraction boundary this is a stutter: the outer transaction is
+   already pending, and the inner ExceptionHandlingBehavior follows before the
+   handler. The distinct capture site keeps this attempt bypass from being
+   misclassified as the query pass-through above. *)
+(* @link {"bind":[{"id":"ConduitPipeline::AttemptTransactionEntry","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ReturnStatement","tokens":"return await next(cancellationToken).ConfigureAwait(false);"}}],"capture":[{"binding":"ConduitPipeline::AttemptTransactionEntry","actor":"\"pipeline\"","operation":"\"pipeline\"","point":"invoke","classification":"stutter","reason":"The nested command attempt's transaction-behavior bypass; it preserves the outer pipeline state and opens no second owned transaction."}]} *)
+AttemptTransactionEntry ==
+    /\ reqKind = "Command"
+    /\ pos = "Transaction"
+    /\ txOutcome = "Pending"
+    /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
+                   converted, escaped, infraFailed, handlerException, txOpened,
+                   txOutcome, responseSent, queryWrites>>
 
 EnterExceptionHandling ==
     /\ (ReorderEntryOrder /\ pos = "Logging") \/ (~ReorderEntryOrder /\ pos = "Transaction")

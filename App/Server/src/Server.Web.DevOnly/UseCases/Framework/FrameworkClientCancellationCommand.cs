@@ -8,4 +8,4 @@
 /// (unattributed) cancellation scenario.
 /// </summary>
 /// <param name="Marker">Unique token for this scenario run.</param>
-public record FrameworkClientCancellationCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>;
+public record FrameworkClientCancellationCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>, Server.SharedKernel.MediatR.IPreTenantCommand;

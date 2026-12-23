@@ -21,7 +21,7 @@ public class FrameworkRetry(IMediator mediator) : Endpoint<FrameworkRetryRequest
 
   public override async Task HandleAsync(FrameworkRetryRequest req, CancellationToken cancellationToken)
   {
-    var result = await mediator.Send(new FrameworkRetryCommand(req.Marker, req.Scenario ?? "transient-once"), cancellationToken);
+    var result = await mediator.Send(new FrameworkRetryCommand(req.Marker, req.Scenario ?? "transient-once", req.LookupKey), cancellationToken);
     await Send.ResultValueAsync(result, cancellationToken);
   }
 }

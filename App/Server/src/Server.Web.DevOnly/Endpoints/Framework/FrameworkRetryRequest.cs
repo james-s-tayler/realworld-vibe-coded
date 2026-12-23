@@ -6,4 +6,5 @@
 /// </summary>
 /// <param name="Marker">Unique token for this scenario run.</param>
 /// <param name="Scenario">Controlled failure class; defaults to transient-once.</param>
-public record FrameworkRetryRequest(string Marker, string? Scenario = null);
+/// <param name="LookupKey">Optional durable entity lookup key for non-idempotent scenarios.</param>
+public record FrameworkRetryRequest(string Marker, string? Scenario = null, string? LookupKey = null);

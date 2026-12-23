@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Server.Core.AuthorAggregate;
 using Server.Infrastructure.Data;
 using Server.SharedKernel.MediatR;
+using Server.SharedKernel.Persistence;
 
 namespace Server.Web.DevOnly.UseCases.Framework;
 
@@ -27,6 +28,12 @@ public class FrameworkRetryHandler(AppDbContext dbContext) : Server.SharedKernel
 
     public TaskCompletionSource<bool> FirstAttempt { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource<bool> FirstAttemptFlushed { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource<bool> ReleaseFirstAttempt { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
   }
 
   public static int AttemptsFor(string marker) =>
@@ -37,17 +44,37 @@ public class FrameworkRetryHandler(AppDbContext dbContext) : Server.SharedKernel
     if (marker is null)
     {
       States.Clear();
+      UnitOfWork.CommitFaultInjection = null;
       return;
     }
 
     States.TryRemove(marker, out _);
+    UnitOfWork.CommitFaultInjection = null;
   }
 
   public static Task FirstAttemptObserved(string marker) =>
       States.GetOrAdd(marker, _ => new RetryState()).FirstAttempt.Task;
 
+  public static Task FirstAttemptFlushedObserved(string marker) =>
+      States.GetOrAdd(marker, _ => new RetryState()).FirstAttemptFlushed.Task;
+
+  public static void ReleaseFirstAttempt(string marker) =>
+      States.GetOrAdd(marker, _ => new RetryState()).ReleaseFirstAttempt.TrySetResult(true);
+
+  public static void ArmCommitAcknowledgementLoss(string marker, string scenario, string? lookupKey = null)
+  {
+    States.GetOrAdd(marker, _ => new RetryState());
+    UnitOfWork.CommitFaultInjection = (command, _, _) =>
+      command is not null &&
+      command.CommandType == typeof(FrameworkRetryCommand).AssemblyQualifiedName &&
+      command.PayloadFingerprint == CommandRequestSnapshotFingerprint(marker, scenario, lookupKey)
+        ? throw CommitAcknowledgementLossException(scenario)
+        : Task.CompletedTask;
+  }
+
   public async Task<Result<string>> Handle(FrameworkRetryCommand request, CancellationToken cancellationToken)
   {
+    var scenarioMarker = request.LookupKey ?? $"framework-{request.Marker}";
     var state = States.GetOrAdd(request.Marker, _ => new RetryState());
     var attempt = Interlocked.Increment(ref state.Attempts);
     if (attempt == 1)
@@ -55,14 +82,54 @@ public class FrameworkRetryHandler(AppDbContext dbContext) : Server.SharedKernel
       state.FirstAttempt.TrySetResult(true);
     }
 
-    var username = $"framework-{request.Marker}";
+    var username = request.Scenario == "non-idempotent-ack-lost-once"
+        ? scenarioMarker
+        : $"framework-{request.Marker}";
     var author = new Author(Guid.NewGuid(), username, "framework retry verification author", image: null);
 
-    dbContext.Authors.Add(author);
-    await dbContext.SaveChangesAsync(cancellationToken);
+    if (request.Scenario == "non-idempotent-ack-lost-once")
+    {
+      // Use an existing durable value: a blind replay must be visible as a
+      // second increment, not merely as a second row hidden by a unique key.
+      var counterAuthor = await dbContext.Authors.SingleAsync(
+          author => author.Username == scenarioMarker,
+          cancellationToken);
+      counterAuthor.Update(
+          counterAuthor.Username,
+          new string('x', counterAuthor.Bio.Length + 1),
+          counterAuthor.Image);
+      await dbContext.SaveChangesAsync(cancellationToken);
+    }
+    else
+    {
+      dbContext.Authors.Add(author);
+      await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    if (request.Scenario == "concurrent-duplicate" && attempt == 1)
+    {
+      state.FirstAttemptFlushed.TrySetResult(true);
+      await state.ReleaseFirstAttempt.Task.WaitAsync(cancellationToken);
+    }
 
     switch (request.Scenario)
     {
+      case "concurrent-duplicate":
+        break;
+      case "commit-ack-lost-once":
+        if (attempt == 1)
+        {
+          ArmCommitAcknowledgementLoss(request.Marker, request.Scenario);
+        }
+
+        break;
+      case "non-idempotent-ack-lost-once":
+        if (attempt == 1)
+        {
+          ArmCommitAcknowledgementLoss(request.Marker, request.Scenario, request.LookupKey);
+        }
+
+        break;
       case "transient-once":
       case "cancel-after-transient":
         if (attempt == 1)
@@ -118,4 +185,14 @@ public class FrameworkRetryHandler(AppDbContext dbContext) : Server.SharedKernel
 
     return Result<string>.Success(username);
   }
+
+  private static string CommandRequestSnapshotFingerprint(string marker, string scenario, string? lookupKey = null) =>
+      Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+          CommandRequestSnapshot.Serialize(new FrameworkRetryCommand(marker, scenario, lookupKey))))
+        .ToLowerInvariant();
+
+  private static Exception CommitAcknowledgementLossException(string scenario) =>
+      scenario == "non-idempotent-ack-lost-once"
+          ? new TransientRetryException("DevOnly lost retryable commit acknowledgement")
+          : new IOException("DevOnly lost commit acknowledgement");
 }

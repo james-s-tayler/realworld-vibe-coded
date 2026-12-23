@@ -6,4 +6,4 @@
 /// cancellation (HTTP 499), not as a critical error.
 /// </summary>
 /// <param name="Marker">Unique token for this scenario run.</param>
-public record FrameworkCancellationCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>;
+public record FrameworkCancellationCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>, Server.SharedKernel.MediatR.IPreTenantCommand;

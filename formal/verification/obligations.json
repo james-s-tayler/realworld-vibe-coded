@@ -118,15 +118,27 @@
     },
     {
       "id": "audit-attempt-identity",
-      "title": "Entity events carry no attempt identity (finding 4/8)",
+      "title": "Entity events must carry independent attempt identity (finding 4/8)",
       "class": "production-defect",
-      "status": "confirmed-unresolved",
+      "status": "corrected-and-enforced",
       "decision": null,
       "spec_property": "TransactionAudit::AuditAttemptIsolation; EntityEventsAttemptTagged knob; RetryProtocol::AuditAttemptCompleteness",
-      "implementation": "Audit scope correlation (retried attempts share the correlation id); the dedicated retry model checks audit completeness but entity events still lack attempt identity.",
-      "executable_evidence": "AuditAttemptIsolation control (AuditControlIsolation.cfg / audit-control-isolation) models the gap; RetryControlAudit rejects AuditAttemptCompleteness when the audit trail is omitted.",
+      "implementation": "CommandExecutionAuditScopeFactory copies CommandExecutionAttemptContext.AttemptId into every Audit.NET scope as a custom field; transaction and entity events therefore share the current attempt identity without sharing a correlation id.",
+      "executable_evidence": "The focused TestServer run at 2026-12-23T03:28Z executed RetryScenarios_EntityEventsCarryDistinctAttemptIdentities through the production MediatR pipeline against SQL Server: two transient attempts produced two transaction records and entity events with two distinct non-empty GUID attempt identities, and every transaction identity was observed in the entity-event set. AuditControlIsolation and RetryControlAudit retain the intended negative controls.",
       "resolution_criteria": "Per-attempt identity on entity events is implemented and independently observed now that retries are enabled.",
-      "notes": "Round-7 retries are enabled, so the former single-attempt deferral no longer applies. The model's audit-completeness property is not represented as proof of entity-event identity."
+      "notes": "Round-8 closure evidence. The functional test reads newly written Audit.NET JSON as an independent observation rather than inferring identity from the coordinator.",
+      "enforcement": {
+        "targets": [
+          "TestServer",
+          "TestTlaPlus"
+        ],
+        "artifacts": [
+          "App/Server/src/Server.Infrastructure/Data/CommandExecutionAuditScopeFactory.cs",
+          "App/Server/tests/Server.FunctionalTests/FrameworkTest/FrameworkVerificationTests.cs",
+          "formal/TransactionAudit.tla",
+          "formal/RetryProtocol.tla"
+        ]
+      }
     },
     {
       "id": "ambiguous-commit-safety",
@@ -548,12 +560,12 @@
       "id": "non-idempotent-recovery",
       "title": "SQL Server non-idempotent lost-acknowledgement recovery remains a target obligation",
       "class": "architectural-gap",
-      "status": "confirmed-unresolved",
+      "status": "partially-corrected",
       "spec_property": "RetryProtocol::NonIdempotentEffectSafety; AtMostOnceLogicalCommit; AmbiguousCommitSafety; the round-7 non-idempotent recovery contract",
-      "implementation": "The current trace uses an Author insert and synthetic AckLostTransactionProxy fault injection; it does not increment an existing durable value or perform a genuine provider acknowledgement-loss/reconciliation lifecycle.",
-      "executable_evidence": "RetryControlBlindReplay and RetryControlUniqueEffect reject NonIdempotentEffectSafety for the intended reason; no non-idempotent SQL Server recovery trace is claimed.",
+      "implementation": "The DevOnly non-idempotent-ack-lost-once scenario increments the Bio length of the registered tenant's existing Author row through the real ORM and production pipeline. It injects a retryable TransientRetryException after the actual SQL Server commit and recovers the original Result through the durable command journal. A blind replay would increment the same durable value again and be visible.",
+      "executable_evidence": "NonIdempotentCommitAcknowledgementLoss_RecoversOriginalOutcomeWithoutDuplicateEffect passed against the real SQL Server pipeline in the focused TestServer run at 2026-12-23T03:18Z. The scenario observed one handler attempt, exactly one increment of the durable Bio value, the original successful username, and the original successful ResultJSON by independent raw-SQL read-back. RetryControlBlindReplay and RetryControlUniqueEffect reject NonIdempotentEffectSafety for the intended reason.",
       "resolution_criteria": "A durable non-idempotent value is incremented, its commit acknowledgement is lost, retry or reconciliation recovers the original outcome, and independent SQL Server observation proves exactly one increment and the recovered outcome.",
-      "notes": "Round-7 independent adversarial finding. Synthetic TransientRetryException and IOException fault injection establish framework behavior only; they are not represented as genuine provider acknowledgement loss.",
+      "notes": "Round-7 independent adversarial finding. The SQL Server scenario now establishes both the durable non-idempotent increment and recovery after a controlled retryable exception injected after an actual durable commit. It remains controlled fault injection, not genuine provider acknowledgement loss; the provider acknowledgement-loss lifecycle and a negative control that removes unique reservation/reconciliation remain outstanding.",
       "enforcement": {
         "targets": [
           "TestTlaPlus",
@@ -568,14 +580,14 @@
     },
     {
       "id": "concurrent-deduplication",
-      "title": "Concurrent logical-command deduplication is not yet implemented or claimed",
+      "title": "Concurrent logical-command deduplication requires independent concurrent evidence",
       "class": "architectural-gap",
-      "status": "confirmed-unresolved",
-      "spec_property": "RetryProtocol::ConcurrentDeduplication (target property; not presently modeled as a production guarantee)",
-      "implementation": "No concurrent command journal or cross-request idempotency mechanism is present. The DevOnly per-marker fault-state test proves scenario isolation only.",
-      "executable_evidence": "RetryScenarios_AreIsolatedPerLogicalCommand proves independent fault state; it is not evidence of concurrent business-effect deduplication.",
-      "resolution_criteria": "Two concurrent requests carrying the same logical command identity produce one durable business effect and one recovered outcome, with a negative control showing duplicate effects when deduplication is removed.",
-      "notes": "Explicitly deferred rather than hidden by the sequential NonIdempotentEffectSafety invariant.",
+      "status": "partially-corrected",
+      "spec_property": "RetryProtocol::ConcurrentDeduplication (target property; CommandJournal now models independent commands, durable reservation, replay and negative controls)",
+      "implementation": "The production journal uses a composite tenant/command key, a unique reservation, bounded duplicate-key reconciliation, and recovery of the original result. The DevOnly functional scenario now pauses the first handler after its mutation flush, starts a second admission with the same Idempotency-Key, releases the first attempt, and observes one handler execution and one durable author.",
+      "executable_evidence": "ConcurrentResubmission_WithTheSameLogicalIdentity_ProducesOneEffect passed against the real SQL Server pipeline. The independent CommandJournal model now checks replay, reservation, tenant isolation and multi-command witness behavior; its missing-reservation control rejects NoEffectWithoutReservation with TLC2110 for the intended reason. The full TestServer run at 2026-12-23T04:25Z passed 7 integration, 267 unit and 191 functional tests. These are observed concurrency and bounded-model evidence, not exhaustive provider interleaving coverage.",
+      "resolution_criteria": "Retain the independent multi-command TLA+ model and its negative controls, and add a model negative control showing duplicate effects when unique reservation is removed; retain the real concurrent functional scenario as implementation correspondence.",
+      "notes": "The model now supplies the independent multi-command state that was previously absent. The functional concurrent test still uses a 200 ms scheduling allowance after the second request starts and must not be represented as exhaustive interleaving coverage. A separate reservation-removal mutant remains a useful additional control.",
       "enforcement": {
         "targets": [
           "TestServer",
@@ -583,27 +595,39 @@
         ],
         "artifacts": [
           "App/Server/tests/Server.FunctionalTests/FrameworkTest/FrameworkVerificationTests.cs",
-          "formal/RetryProtocol.tla"
+          "formal/RetryProtocol.tla",
+          "formal/CommandJournal.tla",
+          "formal/CommandJournalControlMissingReservation.cfg"
         ]
       }
     },
     {
       "id": "command-identity-and-tenant-isolation",
-      "title": "Durable command journal and tenant/request identity mapping remain target work",
+      "title": "Durable command journal and tenant/request identity mapping require correspondence proof",
       "class": "architectural-gap",
       "status": "partially-corrected",
       "spec_property": "RetryProtocol::AttemptIdentityUniqueness; CommandIdentityIntegrity; TenantIsolation; AtomicCommandOutcome",
-      "implementation": "The model has bounded attempt identities and defect controls for payload mismatch and cross-tenant replay. Production still lacks a durable logical-command/outcome journal and explicit tenant/request identity mapping.",
-      "executable_evidence": "Retry model stages check the bounded identities and defect controls; they do not establish a production command journal or tenant-isolation proof.",
-      "resolution_criteria": "A durable command journal binds logical command, payload, tenant, request, attempt and outcome identities; replay and tenant-isolation controls fail when those bindings are removed.",
-      "notes": "The model's boolean defect controls are not represented as production guarantees.",
+      "implementation": "Production now has a durable CommandExecutionRecord journal keyed by tenant and logical command, bound to command type, payload fingerprint, principal, request, correlation, attempt, state, and serialized result. CommandExecutionContextFactory accepts one non-empty GUID Idempotency-Key or generates a new logical identity; replay checks principal before payload identity and returns the original result.",
+      "executable_evidence": "The full TestServer run at 2026-12-23T04:20Z passed 7 integration, 267 unit and 191 functional tests, including the caller-cancellation and reconciliation regressions. The independent CommandJournal model passed its bounded safety exploration, produced two distinct committed commands in its witness, and rejected payload, principal, cross-tenant and missing-reservation controls with their intended invariant diagnostics. The transaction scenario completed mechanically with only the operator correspondence review pending. Resubmission_WithTheSameLogicalIdentity_RecoversTheOriginalOutcome passes against SQL Server. DbMigrationsGenerateIdempotentScript regenerated idempotent.sql with the CommandExecutionRecords table and composite (TenantId, CommandId) primary key; DbMigrationsVerifyIdempotentScript confirmed the script matches current migrations, and DbMigrationsVerifyApply applied both contexts successfully to a disposable SQL Server database.",
+      "resolution_criteria": "Model independent logical commands and durable journal state, add replay, payload-mismatch, principal-mismatch, and cross-tenant negative controls, and establish explicit implementation correspondence rather than treating model flags as production proof.",
+      "notes": "The independent model and negative controls now exist, and the migration/entity are present. The obligation remains partially corrected because bounded model exploration and controlled functional scenarios do not establish exhaustive implementation correspondence or genuine provider failure coverage.",
       "enforcement": {
         "targets": [
-          "TestTlaPlus"
+          "TestServer",
+          "TestTlaPlus",
+          "DbMigrationsGenerateIdempotentScript",
+          "DbMigrationsVerifyIdempotentScript",
+          "DbMigrationsVerifyApply"
         ],
         "artifacts": [
           "formal/RetryProtocol.tla",
-          "formal/verification/requirements.json"
+          "formal/CommandJournal.tla",
+          "formal/CommandJournal.cfg",
+          "formal/CommandJournalWitness.cfg",
+          "formal/verification/requirements.json",
+          "App/Server/tests/Server.UnitTests/Infrastructure/CommandExecutionIdentityTests.cs",
+          "App/Server/src/Server.Infrastructure/Data/Migrations/idempotent.sql",
+          "App/Server/src/Server.Infrastructure/Data/Migrations/20261222032144_AddCommandExecutionJournal.cs"
         ]
       }
     },

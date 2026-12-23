@@ -211,6 +211,15 @@
       "config": "RetryWitnessRetried.cfg"
     },
     {
+      "id": "retry-witness-rolled-back",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryWitnessRolledBack.cfg"
+    },
+    {
       "id": "retry-no-progress",
       "kind": "tlc",
       "timeout_seconds": 240,
@@ -218,6 +227,48 @@
         "RetryProtocol.tla"
       ],
       "config": "RetryNoProgress.cfg"
+    },
+    {
+      "id": "command-journal-model",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournal.cfg"
+    },
+    {
+      "id": "command-journal-control-payload",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlPayload.cfg"
+    },
+    {
+      "id": "command-journal-control-principal",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlPrincipal.cfg"
+    },
+    {
+      "id": "command-journal-control-tenant",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlTenant.cfg"
+    },
+    {
+      "id": "command-journal-control-missing-reservation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlMissingReservation.cfg"
+    },
+    {
+      "id": "command-journal-witness",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalWitness.cfg"
     },
     {
       "id": "transaction-trace",
@@ -230,6 +281,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -250,6 +303,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -273,6 +328,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -298,6 +355,8 @@
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/TransientRetryException.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -321,6 +380,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -344,6 +405,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -367,6 +430,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -390,6 +455,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -413,6 +480,8 @@
       "timeout_seconds": 240,
       "sources": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "TransactionTrace.cs",
         "ImplicitUsings.cs"
@@ -465,6 +534,8 @@
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs",
         "../App/Server/src/Server.SharedKernel/MediatR/TransientRetryException.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
         "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
         "../App/Server/src/Server.Infrastructure/Data/AppDbContext.cs",
         "../App/Server/src/Server.Infrastructure/Data/AppDbContextExtensions.cs",

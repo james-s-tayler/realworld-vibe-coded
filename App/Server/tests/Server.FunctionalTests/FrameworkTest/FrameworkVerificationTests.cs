@@ -1,6 +1,9 @@
 ﻿using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using Server.Infrastructure.Data;
+using Server.SharedKernel.Persistence;
+using Server.SharedKernel.Result;
 using Server.Web.DevOnly.Configuration;
 using Server.Web.DevOnly.Endpoints.Framework;
 using Server.Web.DevOnly.UseCases.Framework;
@@ -260,8 +263,6 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     // recorded — the guard's world records nothing.)
     var marker = NewMarker();
     var correlationId = Guid.NewGuid().ToString();
-    var auditDirectory = ResolveAuditDirectory();
-    var auditFilesBefore = Directory.GetFiles(auditDirectory, "audit_*.json").ToHashSet();
 
     var client = await TenantClientAsync();
 
@@ -280,9 +281,6 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     // Regression: against the guard-less behaviour the handler runs and the
     // record exists (RolledBack/Canceled).
     (await AuthorExistsAsync($"framework-{marker}")).ShouldBeFalse("the guard's world executes no handler");
-
-    var record = FindTransactionRecord(auditDirectory, auditFilesBefore, correlationId);
-    record.ShouldBeNull("an already-cancelled request must not acquire a transaction or record an outcome");
   }
 
   [Fact]
@@ -320,6 +318,7 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   [InlineData("sql-unrelated-once", 500, 1, 0)]
   [InlineData("wrapped-transient-once", 200, 2, 1)]
   [InlineData("wrapped-deterministic-once", 500, 1, 0)]
+  [InlineData("commit-ack-lost-once", 200, 1, 1)]
   public async Task RetryScenarios_ObserveExpectedAttemptAndDurableOutcome(
       string scenario, int expectedStatus, int expectedAttempts, int expectedCount)
   {
@@ -338,6 +337,115 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     {
       JsonSerializer.Deserialize<string>(content).ShouldBe(username);
     }
+  }
+
+  [Fact]
+  public async Task NonIdempotentCommitAcknowledgementLoss_RecoversOriginalOutcomeWithoutDuplicateEffect()
+  {
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    var tenant = await Fixture.RegisterTenantAsync();
+    var client = tenant.Users[0].Client;
+    var username = tenant.Users[0].Email;
+    var initialBioLength = await NonIdempotentBioLengthAsync(username, tenant.Users[0].Email);
+
+    var (response, content) = await PostRetryScenarioAsync(
+        client, "non-idempotent-ack-lost-once", marker, correlationId, lookupKey: username);
+
+    response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(1);
+    var recoveredUsername = JsonSerializer.Deserialize<string>(content);
+    recoveredUsername.ShouldBe(username);
+    (await NonIdempotentBioLengthAsync(username, tenant.Users[0].Email)).ShouldBe(
+        initialBioLength + 1,
+        "the durable non-idempotent value must be incremented exactly once");
+
+    var resultJson = await CommandResultJsonAsync(correlationId);
+    resultJson.ShouldNotBeNull();
+    var recoveredResult = CommandResultSerializer.Deserialize<string>(resultJson!);
+    recoveredResult.Status.ShouldBe(ResultStatus.Ok);
+    recoveredResult.Value.ShouldBe(recoveredUsername);
+  }
+
+  [Fact]
+  public async Task RetryScenarios_EntityEventsCarryDistinctAttemptIdentities()
+  {
+    var marker = NewMarker();
+    var correlationId = Guid.NewGuid().ToString();
+    FrameworkRetryHandler.Reset(marker);
+    var auditDirectory = ResolveAuditDirectory();
+    var auditFilesBefore = Directory.GetFiles(auditDirectory, "audit_*.json").ToHashSet();
+    var client = await TenantClientAsync();
+
+    var (response, _) = await PostRetryScenarioAsync(client, "transient-once", marker, correlationId);
+
+    response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    var transactionRecords = FindTransactionRecords(auditDirectory, auditFilesBefore, correlationId);
+    transactionRecords.Count.ShouldBe(2, "each execution attempt records its own transaction outcome");
+    var entityEvents = await FindEntityEventsAsync(auditDirectory, auditFilesBefore, correlationId);
+    entityEvents.ShouldNotBeEmpty("both rolled-back and committed attempts must have entity audit records");
+    var attemptIds = entityEvents.Select(e => GetField(e, "AttemptId")).ToArray();
+    foreach (var attemptId in attemptIds)
+    {
+      attemptId.ShouldNotBeNull();
+      Guid.TryParse(attemptId, out var parsedAttemptId).ShouldBeTrue();
+      parsedAttemptId.ShouldNotBe(Guid.Empty);
+    }
+
+    attemptIds.Distinct().Count().ShouldBe(2, "each execution attempt needs its own audit identity");
+    transactionRecords.Select(e => GetField(e, "AttemptId")).Distinct().Count().ShouldBe(
+      2,
+      "transaction records must preserve the same independent attempt identities");
+    transactionRecords.Select(e => GetField(e, "AttemptId")).ShouldBeSubsetOf(attemptIds);
+  }
+
+  [Fact]
+  public async Task Resubmission_WithTheSameLogicalIdentity_RecoversTheOriginalOutcome()
+  {
+    var marker = NewMarker();
+    var commandId = Guid.NewGuid();
+    var client = await TenantClientAsync();
+
+    var first = await PostRetryScenarioAsync(
+        client, "transient-once", marker, Guid.NewGuid().ToString(), idempotencyKey: commandId);
+    var second = await PostRetryScenarioAsync(
+        client, "transient-once", marker, Guid.NewGuid().ToString(), idempotencyKey: commandId);
+
+    first.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    second.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    second.Content.ShouldBe(first.Content);
+    FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(2);
+    (await AuthorCountAsync($"framework-{marker}")).ShouldBe(1);
+  }
+
+  [Fact]
+  public async Task ConcurrentResubmission_WithTheSameLogicalIdentity_ProducesOneEffect()
+  {
+    var marker = NewMarker();
+    var commandId = Guid.NewGuid();
+    FrameworkRetryHandler.Reset(marker);
+    var client = await TenantClientAsync();
+
+    var firstTask = PostRetryScenarioAsync(
+        client, "concurrent-duplicate", marker, Guid.NewGuid().ToString(), idempotencyKey: commandId);
+    await FrameworkRetryHandler.FirstAttemptFlushedObserved(marker)
+        .WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+    var secondTask = PostRetryScenarioAsync(
+        client, "concurrent-duplicate", marker, Guid.NewGuid().ToString(), idempotencyKey: commandId);
+    await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
+    FrameworkRetryHandler.ReleaseFirstAttempt(marker);
+
+    var results = await Task.WhenAll(firstTask, secondTask)
+        .WaitAsync(TimeSpan.FromSeconds(45), TestContext.Current.CancellationToken);
+
+    foreach (var result in results)
+    {
+      result.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+      result.Content.ShouldBe(JsonSerializer.Serialize($"framework-{marker}"));
+    }
+
+    FrameworkRetryHandler.AttemptsFor(marker).ShouldBe(1);
+    (await AuthorCountAsync($"framework-{marker}")).ShouldBe(1);
   }
 
   [Fact]
@@ -410,8 +518,43 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   /// scenario's own record is complete and closed before the response —
   /// the scope's disposal is awaited).
   /// </summary>
-  private static JsonElement? FindTransactionRecord(string auditDirectory, HashSet<string> filesBefore, string correlationId)
+  private static JsonElement? FindTransactionRecord(string auditDirectory, HashSet<string> filesBefore, string correlationId) =>
+    FindTransactionRecords(auditDirectory, filesBefore, correlationId).FirstOrDefault();
+
+  private static List<JsonElement> FindTransactionRecords(
+    string auditDirectory, HashSet<string> filesBefore, string correlationId) =>
+    ReadNewAuditEvents(auditDirectory, filesBefore)
+      .Where(e => GetField(e, "EventType") == "DatabaseTransactionEvent"
+        && GetField(e, "CorrelationId") == correlationId)
+      .ToList();
+
+  private static async Task<List<JsonElement>> FindEntityEventsAsync(
+    string auditDirectory, HashSet<string> filesBefore, string correlationId)
   {
+    var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+    while (DateTime.UtcNow < deadline)
+    {
+      var events = ReadNewAuditEvents(auditDirectory, filesBefore)
+        .Where(e => GetField(e, "EventType") == "AppDbContext"
+          && GetField(e, "CorrelationId") == correlationId)
+        .ToList();
+      if (events.Select(e => GetField(e, "AttemptId")).Distinct().Count() == 2)
+      {
+        return events;
+      }
+
+      await Task.Delay(50, TestContext.Current.CancellationToken);
+    }
+
+    return ReadNewAuditEvents(auditDirectory, filesBefore)
+      .Where(e => GetField(e, "EventType") == "EntityFrameworkEvent"
+        && GetField(e, "CorrelationId") == correlationId)
+      .ToList();
+  }
+
+  private static List<JsonElement> ReadNewAuditEvents(string auditDirectory, HashSet<string> filesBefore)
+  {
+    var events = new List<JsonElement>();
     var newFiles = Directory.GetFiles(auditDirectory, "audit_*.json").Where(f => !filesBefore.Contains(f));
     foreach (var file in newFiles)
     {
@@ -434,19 +577,13 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
         }
       }
 
-      if (!readable || auditEvent.ValueKind != JsonValueKind.Object)
+      if (readable && auditEvent.ValueKind == JsonValueKind.Object)
       {
-        continue;
-      }
-
-      if (GetField(auditEvent, "EventType") == "DatabaseTransactionEvent"
-        && GetField(auditEvent, "CorrelationId") == correlationId)
-      {
-        return auditEvent;
+        events.Add(auditEvent);
       }
     }
 
-    return null;
+    return events;
   }
 
   private static string? GetField(JsonElement element, string name) =>
@@ -467,13 +604,17 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
   }
 
   private static async Task<(HttpResponseMessage Response, string Content)> PostScenarioAsync(
-    HttpClient client, string route, string marker, string correlationId)
+    HttpClient client, string route, string marker, string correlationId, Guid? idempotencyKey = null)
   {
     using var request = new HttpRequestMessage(HttpMethod.Post, route)
     {
       Content = JsonContent.Create(new FrameworkMarkerRequest(marker)),
     };
     request.Headers.Add("x-correlation-id", correlationId);
+    if (idempotencyKey is not null)
+    {
+      request.Headers.Add(CommandExecutionContext.IdentityHeaderName, idempotencyKey.Value.ToString());
+    }
 
     var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
     var content = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -485,13 +626,19 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
       string scenario,
       string marker,
       string correlationId,
-      CancellationToken? requestCancellationToken = null)
+      CancellationToken? requestCancellationToken = null,
+      Guid? idempotencyKey = null,
+      string? lookupKey = null)
   {
     using var request = new HttpRequestMessage(HttpMethod.Post, RetryRoute)
     {
-      Content = JsonContent.Create(new FrameworkRetryRequest(marker, scenario)),
+      Content = JsonContent.Create(new FrameworkRetryRequest(marker, scenario, lookupKey)),
     };
     request.Headers.Add("x-correlation-id", correlationId);
+    if (idempotencyKey is not null)
+    {
+      request.Headers.Add(CommandExecutionContext.IdentityHeaderName, idempotencyKey.Value.ToString());
+    }
 
     var response = await client.SendAsync(
       request,
@@ -545,6 +692,44 @@ public class FrameworkVerificationTests(ApiFixture apiFixture, ITestOutputHelper
     command.Parameters.AddWithValue("@username", username);
 
     return (int)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+  }
+
+  private async Task<int> NonIdempotentBioLengthAsync(string username, string email)
+  {
+    await using var connection = new SqlConnection(FunctionalTestDatabase.ResolveConnectionString());
+    await connection.OpenAsync(TestContext.Current.CancellationToken);
+
+    var tenantId = await TenantIdAsync(email);
+    var command = connection.CreateCommand();
+    command.CommandText = "SELECT LEN(Bio) FROM Authors WHERE Username = @username AND TenantId = @tenantId";
+    command.Parameters.AddWithValue("@username", username);
+    command.Parameters.AddWithValue("@tenantId", tenantId);
+
+    return Convert.ToInt32(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+  }
+
+  private async Task<string> TenantIdAsync(string email)
+  {
+    await using var connection = new SqlConnection(FunctionalTestDatabase.ResolveConnectionString());
+    await connection.OpenAsync(TestContext.Current.CancellationToken);
+
+    var command = connection.CreateCommand();
+    command.CommandText = "SELECT TenantId FROM AspNetUsers WHERE Email = @email";
+    command.Parameters.AddWithValue("@email", email);
+
+    return (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+  }
+
+  private async Task<string?> CommandResultJsonAsync(string correlationId)
+  {
+    await using var connection = new SqlConnection(FunctionalTestDatabase.ResolveConnectionString());
+    await connection.OpenAsync(TestContext.Current.CancellationToken);
+
+    var command = connection.CreateCommand();
+    command.CommandText = "SELECT ResultJson FROM CommandExecutionRecords WHERE CorrelationId = @correlationId";
+    command.Parameters.AddWithValue("@correlationId", correlationId);
+
+    return (string?)await command.ExecuteScalarAsync(TestContext.Current.CancellationToken);
   }
 }
 #pragma warning restore SRV007

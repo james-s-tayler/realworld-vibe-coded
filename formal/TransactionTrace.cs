@@ -85,9 +85,16 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Server.Core.AuthorAggregate;
+using Server.Infrastructure.Services;
+using Server.UseCases.Interfaces;
 using Server.SharedKernel.DomainEvents;
 using Server.SharedKernel.Persistence;
 using Server.Infrastructure.Data;
@@ -125,17 +132,6 @@ public sealed class TestCommandHandler : ICommandHandler<TestCommand, string>
     var author = new Author(Guid.NewGuid(), "trace-author", "traced", null);
     _dbContext.Authors.Add(author);
     await _dbContext.SaveChangesAsync(cancellationToken);
-
-    if (Program.CommitFailureMode)
-    {
-      // Close the physical connection the transaction was opened on — the
-      // commit issued on the success branch throws on the closed connection
-      // (the failure-path capture, CommitFaultObserved at the CommitAsync
-      // fault point, is the one that fires). EF's own CloseConnectionAsync
-      // is not enough: the execution strategy may simply reopen the
-      // connection, so close the one the transaction holds.
-      _dbContext.Database.GetDbConnection().Close();
-    }
 
     if (Program.ResultFailureMode)
     {
@@ -189,24 +185,20 @@ internal sealed class FixedMultiTenantContextAccessor : IMultiTenantContextAcces
 }
 
 /// <summary>
-/// The ack-lost transaction proxy (round-6 §2): wraps the attempt's real
-/// transaction for the commit statement ONLY. CommitAsync applies the real
-/// commit (the effects land) and then loses the acknowledgement (the fault)
-/// — the lost-acknowledgement world, made deterministic at the bound
-/// statement the correspondence captures bind to (the capture observes the
-/// statement's fault, not whether the effects landed — the model's
-/// CommitAckLost world is the environment's ambiguous commit; the bound
-/// fault capture is its honest observable). The proxy is confined to the
-/// seam call: the unit of work's cleanup rollback and disposal still
-/// address the REAL transaction (the UoW's own locals), so the cleanup's
-/// outcome is the provider's real one (SQLite's rollback-after-commit —
-/// throw or silent no-op: SA1 Q1's indistinguishable worlds).
+/// Commit-boundary transaction proxy. In acknowledgement-loss mode the real
+/// commit applies and then the acknowledgement is lost; in commit-failure
+/// mode the commit itself faults without applying a durable commit.
 /// </summary>
 internal sealed class AckLostTransactionProxy : IDbContextTransaction
 {
   private readonly IDbContextTransaction _inner;
+  private readonly bool _loseAcknowledgement;
 
-  public AckLostTransactionProxy(IDbContextTransaction inner) => _inner = inner;
+  public AckLostTransactionProxy(IDbContextTransaction inner, bool loseAcknowledgement)
+  {
+    _inner = inner;
+    _loseAcknowledgement = loseAcknowledgement;
+  }
 
   public Guid TransactionId => _inner.TransactionId;
 
@@ -216,8 +208,14 @@ internal sealed class AckLostTransactionProxy : IDbContextTransaction
 
   public async Task CommitAsync(CancellationToken cancellationToken)
   {
-    await _inner.CommitAsync(cancellationToken);
-    throw new IOException("commit acknowledgement lost (injected)");
+    if (_loseAcknowledgement)
+    {
+      await _inner.CommitAsync(cancellationToken);
+      throw new IOException("commit acknowledgement lost (injected)");
+    }
+
+    await _inner.RollbackAsync(cancellationToken);
+    throw new IOException("commit failed before durable acknowledgement (injected)");
   }
 
   public void Rollback() => _inner.Rollback();
@@ -264,7 +262,7 @@ internal sealed class TraceUnitOfWork : UnitOfWork
       IDbContextTransaction transaction, CancellationToken cancellationToken)
   {
     await base.CommitOwnedTransactionAsync(
-        new AckLostTransactionProxy(transaction), cancellationToken);
+        new AckLostTransactionProxy(transaction, Program.CommitAcknowledgementLost), cancellationToken);
   }
 }
 
@@ -273,8 +271,14 @@ internal static class Program
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
   internal static bool CommitFailureMode;
 
+  /// <summary>Distinguishes a lost acknowledgement from a failed commit.</summary>
+  internal static bool CommitAcknowledgementLost;
+
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
   internal static bool ResultFailureMode;
+
+  /// <summary>Actual unsuccessful Result retained for terminal observation.</summary>
+  internal static Result<string>? PropagatedFailureResult;
 
   /// <summary>SQL Server retry mode and its observed attempt count.</summary>
   internal static string RetryMode = "";
@@ -292,7 +296,9 @@ internal static class Program
     }
 
     CommitFailureMode = mode == "commit-failure";
+    CommitAcknowledgementLost = mode == "commit-ack-lost";
     ResultFailureMode = mode is "result-failure" or "result-failure-contradiction";
+    PropagatedFailureResult = null;
     RetryMode = mode == "sql-retry" ? mode : "";
     RetryAttempts = 0;
 
@@ -335,8 +341,13 @@ internal static class Program
       // the record is verifiably absent (the mode's containment assertion
       // below is the regression pin).
       Configuration.Setup()
-          .Use(config => config.OnInsert(_ =>
-              throw new IOException("audit persistence failed (injected)")))
+          .Use(config => config.OnInsert(ev =>
+          {
+              if (AuditEvent.FromJson(ev.ToJson()).EventType == "DatabaseTransactionEvent")
+              {
+                  throw new IOException("audit persistence failed (injected)");
+              }
+          }))
           .WithCreationPolicy(EventCreationPolicy.InsertOnEnd);
     }
     else
@@ -355,6 +366,19 @@ internal static class Program
     // trace-only strategy. Other modes retain single-attempt controls.
     var databaseName = $"ConduitTrace{Guid.NewGuid():N}";
     var connectionString = $"Server=dev-dependencies-sqlserver-1,1433;Database={databaseName};User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true";
+    var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+      Args = [],
+      EnvironmentName = Environments.Development,
+      ContentRootPath = AppContext.BaseDirectory,
+    });
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    {
+      ["ConnectionStrings:DefaultConnection"] = connectionString,
+      ["ConnectionStrings:TenantStoreConnection"] = connectionString,
+    });
+    builder.Services.AddServiceConfigs(NullLogger.Instance, builder);
+    var services = builder.Services;
     var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
     if (mode == "sql-retry")
     {
@@ -378,86 +402,126 @@ internal static class Program
     // opening a connection first would fail because the database does not yet exist.
     await dbContext.Database.EnsureCreatedAsync();
 
-    var services = new ServiceCollection();
-
-    // Real MediatR registration: handlers discovered from the workload
-    // assembly (TestCommand + TestCommandHandler), exactly as MediatrConfigs
-    // does for the server assemblies.
+    // Add only the workload's handlers to the production MediatR container.
     services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblies(typeof(TestCommand).Assembly));
 
-    // Phase 6.1 — the behavior order is DERIVED AT RUNTIME from the actual
-    // production registration, not from an independently maintained copy:
-    // the real MediatrConfigs.AddMediatrConfigs runs against a scratch
-    // ServiceCollection, and the registered IPipelineBehavior descriptors
-    // carry the production order (DI preserves registration order; MediatR
-    // invokes first-registered outermost). A production registration
-    // regression flows into this workload's registration instead of
-    // drifting past it: reordering production reorders the trace's recorded
-    // pipeline (behavioural rejection), and omitting a behavior fails the
-    // membership check below (registration-level rejection).
-    var productionServices = new ServiceCollection();
-    productionServices.AddMediatrConfigs();
-    var derivedBehaviorOrder = DeriveProductionBehaviorOrder(productionServices);
+    // Replace only declared trace infrastructure; all command-execution,
+    // pipeline, identity and HTTP registrations come from production.
+    services.RemoveAll<IMultiTenantContextAccessor>();
+    services.AddScoped<IMultiTenantContextAccessor>(_ => multiTenantContextAccessor);
 
-    // The required-behaviors contract — the workload's own behavior type
-    // identities. This array is the MEMBERSHIP contract, not an order copy:
-    // the order comes from the derived production order. (The derived open
-    // generics can carry type identities from a different load context than
-    // the workload's references, so the derived order is mapped onto the
-    // workload's identities by assembly-qualified name.)
-    var requiredBehaviors = new[]
+    // Reuse the production behavior types in their derived registration order.
+    // MediatR 12.5 stores open behaviors in its own registration configuration;
+    // closed descriptors alone are therefore not a complete pipeline list.
+    var productionBehaviors = DeriveProductionBehaviorOrder(services);
+    var knownBehaviorTypes = new[]
+        {
+          typeof(TracingBehavior<,>), typeof(LoggingBehavior<,>),
+          typeof(TransactionBehavior<,>), typeof(ExceptionHandlingBehavior<,>),
+        };
+    var unresolvedBehaviors = productionBehaviors
+        .Where(behavior => !knownBehaviorTypes.Any(candidate => candidate.FullName == behavior.FullName))
+        .ToArray();
+    if (unresolvedBehaviors.Length > 0)
     {
-      typeof(TracingBehavior<,>),
-      typeof(LoggingBehavior<,>),
-      typeof(TransactionBehavior<,>),
-      typeof(ExceptionHandlingBehavior<,>),
-    };
-    var orderedWorkloadBehaviors = new List<Type>();
-    foreach (var derivedBehavior in derivedBehaviorOrder)
+      throw new InvalidOperationException(
+          "Unexpected production pipeline behavior: " +
+          string.Join(", ", unresolvedBehaviors.Select(behavior => behavior.FullName)));
+    }
+
+    var orderedWorkloadBehaviors = productionBehaviors
+        .Select(behavior => Array.Find(
+            knownBehaviorTypes,
+            candidate => candidate.FullName == behavior.FullName))
+        .ToArray();
+    if (orderedWorkloadBehaviors.Length != 4 || orderedWorkloadBehaviors.Any(behavior => behavior is null))
     {
-      var workloadBehavior = Array.Find(
-          requiredBehaviors, w => w.FullName == derivedBehavior.FullName);
-      if (workloadBehavior is not null && !orderedWorkloadBehaviors.Contains(workloadBehavior))
-      {
-        orderedWorkloadBehaviors.Add(workloadBehavior);
-      }
+      throw new InvalidOperationException(
+          "The production behavior order did not resolve all four required behaviors.");
     }
 
     // The workload's requests (command + query) get the derived production
-    // behavior order — closed generics, the same registration mechanism
-    // production uses.
+    // behavior order. Register each closed behavior exactly once.
     foreach (var (requestType, innerType) in new[]
              {
                (typeof(TestCommand), typeof(string)),
                (typeof(TestQuery), typeof(string)),
              })
     {
-      var derivedResultType = typeof(Result<>).MakeGenericType(innerType);
-      var derivedBehaviorInterface = typeof(IPipelineBehavior<,>).MakeGenericType(requestType, derivedResultType);
+      var resultType = typeof(Result<>).MakeGenericType(innerType);
+      var behaviorInterface = typeof(IPipelineBehavior<,>).MakeGenericType(requestType, resultType);
       foreach (var behaviorGenericType in orderedWorkloadBehaviors)
       {
-        services.AddScoped(derivedBehaviorInterface, behaviorGenericType.MakeGenericType(requestType, innerType));
+        services.AddScoped(behaviorInterface, behaviorGenericType!.MakeGenericType(requestType, innerType));
       }
     }
 
     services.AddLogging(builder => builder.AddProvider(NullLoggerProvider.Instance));
 
-    // Round-6 §2 — the ack-lost mode's unit of work: the commit seam wraps
-    // the attempt's transaction in the proxy (the fault happens INSIDE the
-    // bound statement). Every other mode runs the real registration.
-    if (mode == "commit-ack-lost")
+    // Compile the adapter beside the instrumented coordinator so constructor
+    // injection and the production interface registration share one type identity.
+    // Ack-lost mode replaces the unit-of-work after the common production
+    // registrations so its commit proxy remains active.
+    services.RemoveAll<CommandRetryCoordinator>();
+    services.AddScoped<CommandRetryCoordinator>();
+    services.RemoveAll<IUnitOfWork>();
+    services.AddScoped<IUnitOfWork, UnitOfWork>();
+    services.RemoveAll<ICommandRetryCoordinator>();
+    services.AddScoped<ICommandRetryCoordinator, CommandRetryCoordinatorAdapter>();
+    if (mode == "commit-failure" || mode == "commit-ack-lost")
     {
+      services.RemoveAll<IUnitOfWork>();
       services.AddScoped<IUnitOfWork, TraceUnitOfWork>();
     }
-    else
-    {
-      services.AddScoped<IUnitOfWork, UnitOfWork>();
-    }
-
-    services.AddScoped<AppDbContext>(_ => dbContext);
 
     using var serviceProvider = services.BuildServiceProvider();
     using var scope = serviceProvider.CreateScope();
+
+    var resolvedCoordinator = scope.ServiceProvider.GetRequiredService<ICommandRetryCoordinator>();
+    var coordinatorResolutionObserved = resolvedCoordinator.GetType().FullName;
+    if (coordinatorResolutionObserved != "Server.Infrastructure.Data.CommandRetryCoordinatorAdapter")
+    {
+      throw new InvalidOperationException(
+          $"Unexpected command coordinator: {resolvedCoordinator.GetType().AssemblyQualifiedName}");
+    }
+
+    Console.Error.WriteLine("TRACE-COORDINATOR-ASSEMBLY " + resolvedCoordinator.GetType().Assembly.Location);
+    Console.Error.WriteLine("TRACE-COORDINATOR-METHOD " + resolvedCoordinator.GetType().GetMethod("ExecuteAsync")?.DeclaringType?.Assembly.Location);
+    Console.Error.WriteLine("TRACE-COORDINATOR-TYPE " + resolvedCoordinator.GetType().AssemblyQualifiedName);
+    Console.Error.WriteLine("TRACE-COORDINATOR-INTERFACE " + resolvedCoordinator.GetType().GetInterfaces().Select(type => type.AssemblyQualifiedName).ToArray().Length);
+    var concreteCoordinatorType = typeof(CommandRetryCoordinator);
+    Console.Error.WriteLine("TRACE-CONCRETE-COORDINATOR " + concreteCoordinatorType.AssemblyQualifiedName + " assembly=" + concreteCoordinatorType.Assembly.Location);
+    Console.Error.WriteLine("TRACE-ADAPTER-CONSTRUCTOR " + resolvedCoordinator.GetType().GetConstructors().Single().GetParameters().Single().ParameterType.AssemblyQualifiedName);
+
+    var resolvedTransactionBehaviors = scope.ServiceProvider
+        .GetServices<IPipelineBehavior<TestCommand, Result<string>>>()
+        .Select(behavior => behavior.GetType().AssemblyQualifiedName)
+        .ToArray();
+    if (resolvedTransactionBehaviors.Any(name => name is null || !name.Contains("Capture, Version=")))
+    {
+      throw new InvalidOperationException(
+          "Non-instrumented transaction behavior resolved: " + string.Join(" | ", resolvedTransactionBehaviors));
+    }
+
+    // Temporary workload diagnostic: prove the Audit.NET provider is active
+    // before entering the production pipeline, without replacing its output.
+    // The audit-failure mode deliberately makes every insert throw, so the
+    // diagnostic scope is skipped: its disposal is not the transaction scope
+    // whose containment this workload is intended to test.
+    if (mode != "audit-failure")
+    {
+      using (var diagnosticScope = await AuditScope.CreateAsync(
+                 new AuditScopeOptions { EventType = "TraceProviderDiagnostic" }, CancellationToken.None))
+      {
+        diagnosticScope.SetCustomField("Mode", mode);
+      }
+    }
+
+    var resolvedHandlers = scope.ServiceProvider.GetServices<IRequestHandler<TestCommand, Result<string>>>()
+        .Select(handler => handler.GetType().AssemblyQualifiedName)
+        .ToArray();
+    Console.Error.WriteLine("TRACE-HANDLERS " + string.Join(" | ", resolvedHandlers));
+    Console.Error.WriteLine("TRACE-BEHAVIORS " + string.Join(" | ", resolvedTransactionBehaviors));
 
     if (mode is "healthy" or "missing-disposal" or "sql-retry")
     {
@@ -508,6 +572,7 @@ internal static class Program
       // Program.Main, and two statements with the same text would be
       // ambiguous (SP001).
       var failureResult = await mediator.Send(new TestCommand());
+      PropagatedFailureResult = failureResult;
       if (failureResult.IsSuccess)
       {
         throw new InvalidOperationException(
@@ -618,31 +683,28 @@ internal static class Program
     }
     else if (mode == "commit-ack-lost")
     {
-      // Lost-acknowledgement mode (round-6 §2): the handler mutates and
-      // flushes (the effects land in the open transaction) and succeeds;
+      // Lost-acknowledgement mode: the handler mutates and flushes (the effects land in the open transaction) and succeeds;
       // the commit statement applies the real commit and then loses the
-      // acknowledgement (the proxy — the fault INSIDE the bound statement).
-      // The unit of work's catch preserves the uncertainty: the record
-      // carries no TransactionStatus, the CommitIssued fact and the
-      // Exception field (verified below); the injected fault escapes the
-      // pipeline (InfraExceptionsEscape routing — the same escape
-      // commit-failure expects).
+      // acknowledgement. The coordinator reconciles the durable journal and
+      // returns the recovered successful Result. The workload must observe
+      // that recovery rather than requiring the old exception-escape behavior.
       var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-      bool escaped = false;
+      Result<string>? recoveredResult = null;
       try
       {
-        await mediator.Send(new TestCommand());
+        recoveredResult = await mediator.Send(new TestCommand());
       }
-      catch (Exception)
-      {
-        escaped = true;
-      }
-
-      if (!escaped)
+      catch (Exception exception)
       {
         throw new InvalidOperationException(
-            "Commit-ack-lost mode: the injected acknowledgement loss did not escape the pipeline — " +
-            "expected the unit of work's catch branch to rethrow.");
+            "Commit-ack-lost mode: the coordinator did not recover the durable outcome.", exception);
+      }
+
+      if (recoveredResult is null || !recoveredResult.IsSuccess)
+      {
+        throw new InvalidOperationException(
+            "Commit-ack-lost mode: the recovered Result was not successful — " +
+            $"status={recoveredResult?.Status.ToString() ?? "<null>"}.");
       }
 
       // The database fact: the real commit applied through the proxy — the
@@ -754,9 +816,11 @@ internal static class Program
     // the observed evidence, not a mode-supplied expectation; the expected
     // status above belongs to the verification assertion).
     string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);
+    string commandResultStatus = ResultFailureMode ? PropagatedFailureResult!.Status.ToString() : persistedStatus;
 
     TraceRuntime.Complete(args[0]);
     if (mode == "missing-disposal") OmitDisposalEvents(args[0]);
+    if (mode == "corrupt") OmitCoordinatorEvents(args[0]);
 
     // Terminal presence AND position — the correspondence claim's terminal
     // obligation is MECHANICALLY required, not merely matched (§7 gap 1,
@@ -773,6 +837,39 @@ internal static class Program
     RequireTerminalObservation(args[0], mode);
   }
 
+  private static void OmitCoordinatorEvents(string tracePath)
+  {
+    var trace = JsonNode.Parse(File.ReadAllText(tracePath))?.AsObject()
+        ?? throw new InvalidOperationException("trace is not a JSON object");
+    if (trace["events"] is not JsonArray events)
+      throw new InvalidOperationException("trace has no events array");
+
+    var retained = events
+        .Where(eventNode => eventNode?["step"]?.GetValue<string>() is not string step ||
+            !step.StartsWith("ConduitTransaction::", StringComparison.Ordinal) ||
+            step is "ConduitTransaction::HandlerCompleted" or
+                "ConduitTransaction::HandlerOutcomeObserved" or
+                "ConduitTransaction::CommitIssued" or
+                "ConduitTransaction::CommitConfirmed" or
+                "ConduitTransaction::DisposeTransaction" or
+                "ConduitTransaction::CommandSettled")
+        .Select(eventNode => eventNode!.AsObject())
+        .ToArray();
+    long next = 0;
+    foreach (var eventObject in retained)
+    {
+      eventObject["sequence"] = ++next;
+      eventObject["predecessors"] = next == 1
+          ? new JsonArray()
+          : new JsonArray(JsonValue.Create(next - 1));
+      eventObject["causes"] = new JsonArray();
+    }
+    events.Clear();
+    foreach (var eventObject in retained) events.Add(eventObject);
+    trace["event_count"] = events.Count;
+    File.WriteAllText(tracePath, trace.ToJsonString());
+  }
+
   private static void OmitDisposalEvents(string tracePath)
   {
     var trace = JsonNode.Parse(File.ReadAllText(tracePath))?.AsObject()
@@ -784,17 +881,51 @@ internal static class Program
         .Where(eventNode => eventNode?["step"]?.GetValue<string>() != "ConduitTransaction::DisposeTransaction")
         .Select(eventNode => eventNode!.AsObject())
         .ToArray();
+    var predecessorsByEvent = new Dictionary<long, long[]>();
+    foreach (var eventObject in retained)
+    {
+      predecessorsByEvent[eventObject["sequence"]!.GetValue<long>()] =
+          eventObject["predecessors"]!.AsArray()!
+              .Select(predecessor => predecessor!.GetValue<long>())
+              .ToArray();
+    }
+
+    var operationLast = new Dictionary<string, long>();
+    var threadLast = new Dictionary<long, long>();
     long next = 0;
     foreach (var eventObject in retained)
     {
-      // The workload is single-threaded and linear. Re-number after removing
-      // the disposal event and preserve a contiguous predecessor chain so the
-      // negative control reaches the intended model rejection, not TL510.
-      eventObject["sequence"] = ++next;
-      eventObject["predecessors"] = next == 1
+      // Re-number after removing disposal, then recompute the causal graph
+      // from TlaLink's operation and managed-thread identities. A linear
+      // predecessor chain is not equivalent: removing an event can change
+      // which earlier event caused each subsequent capture.
+      var oldSequence = eventObject["sequence"]!.GetValue<long>();
+      var operationKey = JsonSerializer.Serialize(new object?[]
+      {
+        eventObject["connection"], eventObject["actor"], eventObject["operation"], eventObject["entity"],
+      });
+      var thread = eventObject["thread"]!.GetValue<long>();
+      var predecessors = new SortedSet<long>();
+      if (operationLast.TryGetValue(operationKey, out var previousOperation))
+      {
+        predecessors.Add(previousOperation);
+      }
+
+      if (threadLast.TryGetValue(thread, out var previousThread))
+      {
+        predecessors.Add(previousThread);
+      }
+
+      predecessors.UnionWith(predecessorsByEvent[oldSequence]
+          .Where(predecessor => predecessorsByEvent.ContainsKey(predecessor)));
+      var newSequence = ++next;
+      eventObject["sequence"] = newSequence;
+      eventObject["predecessors"] = predecessors.Count == 0
           ? new JsonArray()
-          : new JsonArray(JsonValue.Create(next - 1));
+          : new JsonArray(predecessors.Select(predecessor => JsonValue.Create(predecessor)).ToArray());
       eventObject["causes"] = new JsonArray();
+      operationLast[operationKey] = newSequence;
+      threadLast[thread] = newSequence;
     }
     events.Clear();
     foreach (var eventObject in retained) events.Add(eventObject);

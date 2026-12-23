@@ -127,6 +127,7 @@
         "ConduitPipeline::RequestCompleted",
         "ConduitPipeline::SendQueryRequest",
         "ConduitPipeline::QueryTransactionEntry",
+        "ConduitPipeline::AttemptTransactionEntry",
         "ConduitPipeline::QueryHandlerResultCaptured",
         "ConduitPipeline::QueryRequestCompleted"
       ]

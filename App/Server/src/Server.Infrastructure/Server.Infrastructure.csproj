@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <Sdk Name="Microsoft.Build.CentralPackageVersions" Version="2.1.3" />
 
   <ItemGroup>
@@ -29,5 +29,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Server.UnitTests" />
+    <InternalsVisibleTo Include="Server.Web.DevOnly" />
   </ItemGroup>
 </Project>

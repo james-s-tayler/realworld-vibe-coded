@@ -6,7 +6,7 @@ namespace Server.SharedKernel.Persistence;
 /// Defines a unit of work pattern for managing database transactions.
 /// Implementations should leverage EF Core execution strategies for automatic retries.
 /// </summary>
-public interface IUnitOfWork
+public interface IUnitOfWork : IUnitOfWorkOutcomeCompletion
 {
   /// <summary>
   /// Executes a function within a transaction context using EF Core execution strategy.

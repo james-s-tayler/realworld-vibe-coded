@@ -1,5 +1,6 @@
 ﻿using Audit.Core;
 using Microsoft.EntityFrameworkCore.Storage;
+using Server.Core.CommandExecutionAggregate;
 using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
 
@@ -30,6 +31,38 @@ namespace Server.Infrastructure.Data;
 /// </summary>
 public class UnitOfWork : IUnitOfWork
 {
+  private CommandExecutionContext? _command;
+  private Guid _attemptId;
+  private readonly CommandExecutionAttemptContext? _attemptContext;
+
+  public void ReserveCommand(CommandExecutionContext command, Guid attemptId)
+  {
+    _command = command;
+    _attemptId = attemptId;
+    if (_attemptContext is not null)
+    {
+      _attemptContext.AttemptId = attemptId;
+    }
+  }
+
+  public void CompleteCommand<T>(CommandExecutionContext command, Guid attemptId, Result<T> result)
+  {
+    if (_command != command || _attemptId != attemptId)
+    {
+      throw new InvalidOperationException("the command outcome belongs to a different attempt");
+    }
+
+    new CommandExecutionJournal(_dbContext).Complete(command, attemptId, result);
+  }
+
+  public void ReserveCommandInJournal()
+  {
+    if (_command is not null)
+    {
+      new CommandExecutionJournal(_dbContext).Reserve(_command, _attemptId);
+    }
+  }
+
   /// <summary>
   /// The bounded cancellation policy for transaction CLEANUP (D-X):
   /// rollback — which must run to settle the attempt — uses an independent
@@ -48,6 +81,9 @@ public class UnitOfWork : IUnitOfWork
   /// path); production keeps <see cref="DefaultCleanupTimeout"/>.
   /// </summary>
   private static readonly TimeSpan DefaultCleanupTimeout = TimeSpan.FromSeconds(30);
+
+  /// <summary>DevOnly commit fault injection, keyed by logical command id.</summary>
+  internal static Func<CommandExecutionContext?, IDbContextTransaction, CancellationToken, Task>? CommitFaultInjection { get; set; }
 
   internal TimeSpan CleanupTimeout { get; set; } = DefaultCleanupTimeout;
 
@@ -90,10 +126,14 @@ public class UnitOfWork : IUnitOfWork
   private readonly AppDbContext _dbContext;
   private readonly ILogger<UnitOfWork> _logger;
 
-  public UnitOfWork(AppDbContext dbContext, ILogger<UnitOfWork> logger)
+  public UnitOfWork(
+      AppDbContext dbContext,
+      ILogger<UnitOfWork> logger,
+      CommandExecutionAttemptContext? attemptContext = null)
   {
     _dbContext = dbContext;
     _logger = logger;
+    _attemptContext = attemptContext;
   }
 
   public async Task<Result<T>> ExecuteInTransactionAsync<T>(
@@ -104,31 +144,30 @@ public class UnitOfWork : IUnitOfWork
     // deliberately not used for the initial attempt: UnitOfWork's public
     // contract admits an already-cancelled direct caller. The explicit guard
     // below is the retry-admission boundary and keeps cleanup tokens independent.
-    var strategy = _dbContext.Database.CreateExecutionStrategy();
+    // Logical command retry is coordinated outside the handler scope. A
+    // provider retry here would replay the same scoped handler and multiply
+    // the two-attempt budget, so production uses EF's non-retrying strategy.
+    IExecutionStrategy strategy = _command is null
+        ? _dbContext.Database.CreateExecutionStrategy()
+        : new CommandAttemptExecutionStrategy(_dbContext);
     var attempt = 0;
 
     return await strategy.ExecuteAsync(async () =>
     {
       ThrowIfRetryCancelled(cancellationToken, attempt);
       attempt++;
+      Console.Error.WriteLine($"TRACE-UOW-ENTRY command={_command is not null} attempt={attempt}");
 
-      // A retry is a new attempt, not a continuation of the failed attempt's
-      // tracked state. Clear stale entities before opening the fresh transaction.
-      _dbContext.ChangeTracker.Clear();
+      // A provider retry is a new attempt, not a continuation of the failed
+      // attempt's tracked state. The initial direct-caller attempt must retain
+      // the caller's pending entities; only an actual retry clears stale state.
+      if (attempt > 1)
+      {
+        _dbContext.ChangeTracker.Clear();
+      }
 
-      // Begin transaction — resource allocation is NOT governed by the
-      // request's cancellation (D-X): an already-cancelled request still
-      // opens the transaction so the attempt enters the protocol, the
-      // handler observes the request token, and cleanup settles the owned
-      // state (the model's attempt lifecycle has no "cancelled before
-      // begin" state — TransactionCreated is the entry). The commit — the
-      // operation's outcome — keeps the request token below.
-      //
-      // Round-5 §2's admission boundary lives one layer out: the pipeline's
-      // transaction behavior guards an already-cancelled request BEFORE
-      // entering this unit of work (no attempt, no record). A direct caller
-      // with a cancelled token still enters the protocol — the attempt's
-      // owned state must settle — and the handler observes the token.
+      // The execution strategy owns the transaction boundary. A manually
+      // begun transaction is rejected by SQL Server's retrying strategy.
       var transaction = await _dbContext.Database.BeginTransactionAsync(CancellationToken.None);
 
       // Round-6 §2 — the commit-phase flag. The commit is the attempt's
@@ -183,6 +222,10 @@ public class UnitOfWork : IUnitOfWork
       try
       {
         scope = await AuditScope.CreateAsync(new AuditScopeOptions { EventType = "DatabaseTransactionEvent" }, CancellationToken.None);
+        if (_attemptId != Guid.Empty)
+        {
+          scope.SetCustomField("AttemptId", _attemptId);
+        }
       }
       catch
       {
@@ -196,6 +239,15 @@ public class UnitOfWork : IUnitOfWork
       try
       {
         _logger.LogDebug("Transaction started");
+        ReserveCommandInJournal();
+        if (_command is not null)
+        {
+          // The journal reservation and the business outcome must be flushed
+          // before the transaction can commit atomically. In particular, a
+          // handler may throw after its own SaveChanges; the reservation still
+          // has to reach the same transaction rather than remain tracked-only.
+          await _dbContext.SaveChangesAsync(CancellationToken.None);
+        }
 
         // Execute the operation
         var result = await operation(cancellationToken);
@@ -209,6 +261,16 @@ public class UnitOfWork : IUnitOfWork
         // Check if the result is successful
         if (result.IsSuccess)
         {
+          if (_command is not null)
+          {
+            CompleteCommand(_command, _attemptId, result);
+
+            // EF's CommitAsync does not flush tracked changes. Persist the
+            // journal outcome and any remaining business changes in the same
+            // transaction before issuing the commit.
+            await _dbContext.SaveChangesAsync(CancellationToken.None);
+          }
+
           // Commit transaction on success. Round-6 §2: from this point the
           // attempt's outcome is only CONFIRMED if the commit returns — an
           // issued-but-unconfirmed commit leaves the classification absent
@@ -298,8 +360,23 @@ public class UnitOfWork : IUnitOfWork
         if (commitIssued)
         {
           // The commit was issued and did not confirm: the outcome is not
-          // established — preserve the uncertainty (no definitive
-          // classification) and record the attempt.
+          // established. Mark the reservation uncertain when the original
+          // transaction can still be flushed; a failed transaction keeps its
+          // prior committed reservation, which reconciliation can inspect.
+          if (_command is not null && _dbContext.Database.CurrentTransaction is not null)
+          {
+            var journal = new CommandExecutionJournal(_dbContext);
+            var record = _dbContext.CommandExecutionRecords.Local.SingleOrDefault(
+                x => x.TenantId == _command.TenantId && x.CommandId == _command.CommandId);
+            if (record is not null && record.State == CommandExecutionState.Committed)
+            {
+              record.State = CommandExecutionState.Uncertain;
+              record.ResultJson = string.Empty;
+              record.CommittedAtUtc = null;
+              await _dbContext.SaveChangesAsync(CancellationToken.None);
+            }
+          }
+
           scope.SetCustomField("CommitIssued", "true");
         }
         else if (cleanupConfirmed)
@@ -350,6 +427,10 @@ public class UnitOfWork : IUnitOfWork
   protected virtual async Task CommitOwnedTransactionAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
   {
     await transaction.CommitAsync(cancellationToken);
+    if (CommitFaultInjection is not null)
+    {
+      await CommitFaultInjection(_command, transaction, cancellationToken);
+    }
   }
 
   /// <summary>

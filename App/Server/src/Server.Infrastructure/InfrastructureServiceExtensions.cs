@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Builder;
+﻿using Audit.Core;
+using Audit.EntityFramework;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
 using Server.Infrastructure.Authentication;
 using Server.Infrastructure.Data;
@@ -16,6 +18,20 @@ namespace Server.Infrastructure;
 
 public static class InfrastructureServiceExtensions
 {
+  /// <summary>Registers the command-execution services shared by production and verification workloads.</summary>
+  public static IServiceCollection AddCommandExecutionServices(this IServiceCollection services)
+  {
+    services.AddHttpContextAccessor();
+    return services
+      .AddScoped<IUnitOfWork, UnitOfWork>()
+      .AddScoped<CommandExecutionAttemptContext>()
+      .AddScoped<IAuditScopeFactory, CommandExecutionAuditScopeFactory>()
+      .AddScoped<CommandRetryCoordinator>()
+      .AddScoped<ICommandRetryCoordinator, CommandRetryCoordinatorAdapter>()
+      .AddScoped<ICommandExecutionContextFactory, CommandExecutionContextFactory>()
+      .AddScoped<IUserContext, UserContext>();
+  }
+
   public static IServiceCollection AddInfrastructureServices(
     this IServiceCollection services,
     WebApplicationBuilder builder,
@@ -45,7 +61,9 @@ public static class InfrastructureServiceExtensions
     services.AddDbContext<AppDbContext>((serviceProvider, options) =>
     {
       options.UseResilientSqlServer(connectionString);
-      options.AddInterceptors(serviceProvider.GetRequiredService<AuditableEntityInterceptor>());
+      options.AddInterceptors(
+        serviceProvider.GetRequiredService<AuditableEntityInterceptor>(),
+        new AuditSaveChangesInterceptor());
 
       if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
       {
@@ -59,9 +77,8 @@ public static class InfrastructureServiceExtensions
            .AddScoped(typeof(IReadRepository<>), typeof(EfRepository<>))
            .AddScoped(typeof(IRepository<Server.Core.TenantInfoAggregate.TenantInfo>), typeof(TenantStoreRepository<Server.Core.TenantInfoAggregate.TenantInfo>))
            .AddScoped(typeof(IReadRepository<Server.Core.TenantInfoAggregate.TenantInfo>), typeof(TenantStoreRepository<Server.Core.TenantInfoAggregate.TenantInfo>))
-           .AddScoped<IUnitOfWork, UnitOfWork>()
+           .AddCommandExecutionServices()
            .AddScoped<IPasswordHasher, BcryptPasswordHasher>()
-           .AddScoped<IUserContext, UserContext>()
            .AddScoped<IUserEmailChecker, UserEmailChecker>()
            .AddScoped<IQueryApplicationUsers, ApplicationUsersQuery>();
 

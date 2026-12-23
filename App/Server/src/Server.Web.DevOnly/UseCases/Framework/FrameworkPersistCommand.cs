@@ -6,4 +6,4 @@
 /// real pipeline.
 /// </summary>
 /// <param name="Marker">Unique token for this scenario run.</param>
-public record FrameworkPersistCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>;
+public record FrameworkPersistCommand(string Marker) : Server.SharedKernel.MediatR.ICommand<string>, Server.SharedKernel.MediatR.IPreTenantCommand;

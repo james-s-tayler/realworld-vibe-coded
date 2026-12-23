@@ -341,7 +341,7 @@ Init ==
    knob on, fresh transactional state (RetryIsolation); the mutant carries
    the previous attempt's state over.
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitTransaction::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting transaction for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitTransaction::BeginAttempt1","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::BeginAttempt1","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting journaled command execution for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitTransaction::BeginAttempt1","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 BeginAttempt1 ==
     /\ ProtocolEnabled
     /\ attemptNo = 0
@@ -387,7 +387,7 @@ RetryAttemptHidden == \E n \in AttemptNums : RetryAttempt(n)
    and propagates to the strategy as an exception (the attempt ends; with
    retries live it is retryable).
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitTransaction::TransactionCreated","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogDebug(\"Transaction started\");"}}],"capture":[{"binding":"ConduitTransaction::TransactionCreated","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::TransactionCreated","source":{"symbol":"M:Server.Infrastructure.Data.CommandRetryCoordinator.ExecuteAsync``1(Server.SharedKernel.Persistence.CommandExecutionContext,System.Func{System.IServiceProvider,System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"unitOfWork.ReserveCommand(command, attemptId);"}}],"capture":[{"binding":"ConduitTransaction::TransactionCreated","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 TransactionCreated ==
     /\ txState = "Opening"
     /\ txState' = "Open"
@@ -409,7 +409,7 @@ TransactionCreationFails ==
                    ownedTx, auditDiscarded,
                    observedOutcome>>
 
-(* @link {"bind":[{"id":"ConduitTransaction::HandlerRunning","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerRunning","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerRunning","source":{"symbol":"M:Server.Infrastructure.Data.CommandRetryCoordinator.ExecuteAsync``1(Server.SharedKernel.Persistence.CommandExecutionContext,System.Func{System.IServiceProvider,System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogDebug(\"Logical command transaction started for {CommandId} on attempt {Attempt}\", command.CommandId, attempt);"}}],"capture":[{"binding":"ConduitTransaction::HandlerRunning","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 HandlerRunning ==
     /\ txState = "Open"
     /\ handlerResult = "Pending"
@@ -429,7 +429,7 @@ HandlerRunning ==
    longer retroactively determine — or the hidden branch substitute — the
    handler's result: an implementation that commits an unsuccessful Result
    is rejected because the observed status contradicts the commit branch. *)
-(* @link {"bind":[{"id":"ConduitTransaction::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"var result = await operation(cancellationToken);"}}],"capture":[{"binding":"ConduitTransaction::HandlerCompleted","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The operation declaration's completion — shared by every outcome; the actual returned Result status is observed independently by HandlerOutcomeObserved at the statement that follows."}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::HandlerCompleted","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"string observedStatus = result.Status . ToString ( ) ;"}}],"capture":[{"binding":"ConduitTransaction::HandlerCompleted","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The unit of work observes the actual returned Result before choosing commit or rollback."}]} *)
 HandlerCompleted ==
     /\ txState = "Handler"
     /\ txState' = "Deciding"
@@ -873,31 +873,16 @@ SettleCommand ==
                    observedOutcome>>
 
 (* The command's TERMINAL observation: the persisted outcome record's
-   TransactionStatus — the honest classification of the attempt — captured
-   by the workload after the audit scope disposed and the record was read
-   back from disk (disposal precedes the unit of work's return, so the
-   read-back observes a completed lifecycle). The classification must agree
-   with the model's settled outcome: a confirmed commit settles as
-   "Committed", a confirmed rollback as "RolledBack", and the commit-failure
-   path's record — persisted WITHOUT a stamp because the catch branch's
-   rollback threw before stamping — settles as "Absent". This closes the
-   prefix gap: the trace now ends at the terminal classification instead
-   of the decision. The cross-check: a stamped classification agrees with
-   the settled outcome (a stamped commit settles committed; a stamped
-   rollback settles rolled back), while "Absent" is compatible with the
-   unsettled (ambiguous) case AND with the pre-commit-failure case — the
-   model classifies that attempt as rolled back, but the implementation's
-   catch-branch rollback threw before the stamp, so the persisted record
-   honestly carries no classification. Cleanup ordering (disposal precedes
-   the unit of work's return, so the read-back observes a completed
-   lifecycle) is modeled explicitly by DisposeTransaction before this terminal observation. *)
-(* @link {"bind":[{"id":"ConduitTransaction::CommandSettled","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string persistedStatus = ReadPersistedTransactionStatus(auditDirectory);"}}],"capture":[{"binding":"ConduitTransaction::CommandSettled","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["persistedStatus"],"reason":"The persisted outcome record's TransactionStatus — the honest terminal classification, read back after disposal; must agree with the model's settled outcome."}]} *)
+   TransactionStatus, or — on an unsuccessful Result — the returned status
+   propagated to the caller. The observation is read back after disposal. *)
+(* @link {"bind":[{"id":"ConduitTransaction::CommandSettled","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string commandResultStatus = ResultFailureMode ? PropagatedFailureResult!.Status.ToString() : persistedStatus;"}}],"capture":[{"binding":"ConduitTransaction::CommandSettled","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["commandResultStatus"],"reason":"Actual terminal observation: unsuccessful Results propagate their status; durable outcomes use the persisted record read back after disposal."}]} *)
 CommandSettled(status) ==
     /\ txState = "AttemptDone"
     /\ (status = "Committed" <=> committedOutcome = "Committed")
     /\ (status = "RolledBack" => committedOutcome = "RolledBack")
     /\ (status = "Absent" => committedOutcome \in {"None", "RolledBack"})
     /\ (status = "NoRecord" => committedOutcome = "None")
+    /\ (status = "Invalid" <=> observedOutcome = "Failure")
     /\ UNCHANGED <<attemptNo, txState, handlerResult, dbOutcome, committedOutcome,
                    committedAttempts, rolledBackAttempts, cancelled,
                    cancelDuringCleanup, effects1Commits, effects2Commits,

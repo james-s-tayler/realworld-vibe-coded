@@ -20,7 +20,8 @@ public class FrameworkRetryRequestValidator : Validator<FrameworkRetryRequest>
     RuleFor(x => x.Scenario)
       .Must(scenario => scenario is null or "transient-once" or "transient-always"
           or "deterministic-once" or "sql-deadlock-once" or "sql-unrelated-once"
-          or "cancel-after-transient" or "wrapped-transient-once" or "wrapped-deterministic-once")
+          or "cancel-after-transient" or "wrapped-transient-once" or "wrapped-deterministic-once"
+          or "concurrent-duplicate" or "commit-ack-lost-once" or "non-idempotent-ack-lost-once")
       .WithMessage("Unsupported DevOnly retry scenario.");
   }
 }

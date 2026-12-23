@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
 
 namespace Server.SharedKernel.MediatR;
@@ -16,14 +17,23 @@ public class LoggingBehavior<TRequest, T> : IPipelineBehavior<TRequest, Result<T
   where TRequest : IResultRequest<T>
 {
   private readonly ILogger<LoggingBehavior<TRequest, T>> _logger;
+  private readonly CommandExecutionAttemptContext _attemptContext;
 
-  public LoggingBehavior(ILogger<LoggingBehavior<TRequest, T>> logger)
+  public LoggingBehavior(
+    ILogger<LoggingBehavior<TRequest, T>> logger,
+    CommandExecutionAttemptContext attemptContext)
   {
     _logger = logger;
+    _attemptContext = attemptContext;
   }
 
   public async Task<Result<T>> Handle(TRequest request, RequestHandlerDelegate<Result<T>> next, CancellationToken cancellationToken)
   {
+    if (_attemptContext.IsAttemptFor(request))
+    {
+      return await next(cancellationToken);
+    }
+
     if (_logger.IsEnabled(LogLevel.Debug))
     {
       _logger.LogDebug("Handling {RequestName}: {@Request}", typeof(TRequest).Name, request);

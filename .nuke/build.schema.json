@@ -179,6 +179,10 @@
           "type": "string",
           "description": "DbContext name for migrations (e.g., AppDbContext, TenantStoreDbContext)"
         },
+        "Filter": {
+          "type": "string",
+          "description": "Run only tests matching this test-case filter"
+        },
         "Force": {
           "type": "boolean",
           "description": "Force operation without confirmation"
