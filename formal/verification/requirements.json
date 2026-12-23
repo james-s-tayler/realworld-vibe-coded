@@ -248,7 +248,7 @@
       "scenario": "transaction",
       "stage": "command-journal-model",
       "expected": "passed",
-      "config_sha256": "399b5b3b42409b1263d70994752bff101a87de7fc025209e9a2d1fdaa85e292e"
+      "config_sha256": "d9113f2823a1d4ccb350c071f25fd1bb77f8fe107e8f2af9363984d659a71af0"
     },
     {
       "id": "command-journal-control-payload",
@@ -257,7 +257,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
-      "config_sha256": "8cfdff795832433b06b4deba88fbaf54dc6d7c4133a09cedc262af72706bf61f"
+      "config_sha256": "d717630bab85e6a79550b230f22b68181ef816a3ed9b502deb069828fea6ed17"
     },
     {
       "id": "command-journal-control-principal",
@@ -266,7 +266,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant CommandIdentityIntegrity is violated.",
-      "config_sha256": "52e0601d15acd37a335fda54569caef397b317a01eb08d52c84a1d2365dc770e"
+      "config_sha256": "94e106de643f5bcd3624c1b777e6e7e0cca2d0def32aa2ef86b725356416c1e0"
     },
     {
       "id": "command-journal-control-tenant",
@@ -275,7 +275,7 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant TenantIsolation is violated.",
-      "config_sha256": "09f5f867dde1679d3326926cd4ffaba8d997b6a34a6bfac28b32e217d618aa48"
+      "config_sha256": "b4fad8cf9f6a57ddc0a8feb51e23385648aeedbf7959086e30ae731aa0312938"
     },
     {
       "id": "command-journal-control-missing-reservation",
@@ -284,14 +284,25 @@
       "expected": "rejected",
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant NoEffectWithoutReservation is violated.",
-      "config_sha256": "e34d1357f33acac88d128135f7bc0a5bc32ba8b271d4d8be598d90a4e69d4092"
+      "config_sha256": "77fa5a96fe625e09cc4bdf8d448507b1e917b86dc9be7953921e5c1b9c9535c0"
+    },
+    {
+      "id": "command-journal-control-duplicate-reservation",
+      "scenario": "transaction",
+      "stage": "command-journal-control-duplicate-reservation",
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoDuplicateEffects is violated.",
+      "config_sha256": "3e2a1ec257ebcd970eed54891b1db24749485083bd8ee6e6aca820fe22a2300d"
     },
     {
       "id": "command-journal-witness",
       "scenario": "transaction",
       "stage": "command-journal-witness",
-      "expected": "passed",
-      "config_sha256": "970756f0ca4e1d38cf981a9dadb19136f63f4bc9e74a9d57718e51dbb256d9ef"
+      "expected": "rejected",
+      "diagnostic": "TLC2110",
+      "diagnostic_text": "Invariant NoTwoLogicalCommandsWitness is violated.",
+      "config_sha256": "f2a89106704c5d87a001febf161abc74e72eab4f1c36d23040303daf97755b51"
     },
     {
       "id": "transaction-trace",
@@ -316,10 +327,8 @@
       "id": "transaction-trace-missing-disposal",
       "scenario": "transaction",
       "stage": "transaction-trace-missing-disposal",
-      "expected": "rejected",
-      "diagnostic": "TL511",
-      "diagnostic_text": "The complete recorded execution has no witness in the selected model and hidden-step assumptions.",
-      "config_sha256": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a"
+      "expected": "passed",
+      "config_sha256": "4f7ce56c059cdc55228e5a9cd4ddf49d2a60714c05f575135c5af9f4b30570c3"
     },
     {
       "id": "transaction-trace-sql-retry",

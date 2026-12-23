@@ -66,6 +66,7 @@
         "ConduitTransaction::CommitConfirmed",
         "ConduitTransaction::CommitFaultObserved",
         "ConduitTransaction::DisposeTransaction",
+        "ConduitTransaction::DisposeFails",
         "ConduitTransaction::DurableCommitObserved",
         "ConduitTransaction::RollbackConfirmed",
         "ConduitTransaction::CommandSettled"

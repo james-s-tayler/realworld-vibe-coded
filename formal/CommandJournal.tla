@@ -6,9 +6,9 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS AllowPayloadMismatch, AllowPrincipalMismatch, AllowCrossTenantReplay,
-          AllowMissingReservation
+          AllowMissingReservation, AllowDuplicateReservation
 
-VARIABLES admitted, journal, effects, observations, witnessStep
+VARIABLES admitted, journal, effects, observations, effectCommits
 
 CommandIds == {"command-a", "command-b"}
 Tenants == {"tenant-a", "tenant-b"}
@@ -22,18 +22,19 @@ StateBound ==
     /\ Cardinality(journal) <= 2
     /\ Cardinality(effects) <= 3
     /\ Cardinality(observations) <= 1
+    /\ effectCommits <= 3
     /\ \/ Cardinality(admitted) < 4
        \/ \E record \in journal : record.commandId = "command-a"
        \/ \E record \in journal : record.commandId = "command-b"
 
-vars == <<admitted, journal, effects, observations, witnessStep>>
+vars == <<admitted, journal, effects, observations, effectCommits>>
 
 Init ==
     /\ admitted = {}
     /\ journal = {}
     /\ effects = {}
     /\ observations = {}
-    /\ witnessStep = 0
+    /\ effectCommits = 0
 
 \* Admission represents an HTTP request before the retry coordinator opens its
 \* durable scope. Each admitted request is distinct; replay has a different
@@ -52,7 +53,7 @@ Admit(commandId, tenantId, principalId, payload, requestId) ==
           {[commandId |-> commandId, tenantId |-> tenantId,
             principalId |-> principalId, payload |-> payload,
             requestId |-> requestId]}
-    /\ UNCHANGED <<journal, effects, observations, witnessStep>>
+    /\ UNCHANGED <<journal, effects, observations, effectCommits>>
 
 \* The journal reservation and business effect commit atomically. The record
 \* key is the production (TenantId, CommandId) pair, not CommandId alone.
@@ -60,15 +61,17 @@ ReserveAndCommit(commandId, tenantId, principalId, payload) ==
     /\ \E request \in admitted :
           request.commandId = commandId /\ request.tenantId = tenantId /\
           request.principalId = principalId /\ request.payload = payload
-    /\ ~\E record \in journal :
-          record.commandId = commandId /\ record.tenantId = tenantId
+    /\ (AllowDuplicateReservation \/ ~\E record \in journal :
+          record.commandId = commandId /\ record.tenantId = tenantId)
+    /\ effectCommits < 3
     /\ journal' = journal \cup
           {[commandId |-> commandId, tenantId |-> tenantId,
             principalId |-> principalId, payload |-> payload,
             state |-> "Committed"]}
     /\ effects' = effects \cup {[commandId |-> commandId,
           tenantId |-> tenantId]}
-    /\ UNCHANGED <<admitted, observations, witnessStep>>
+    /\ effectCommits' = effectCommits + 1
+    /\ UNCHANGED <<admitted, observations>>
 
 \* Replay returns the persisted outcome without executing the handler again.
 ReplayCommitted(commandId, tenantId, principalId, payload) ==
@@ -78,7 +81,7 @@ ReplayCommitted(commandId, tenantId, principalId, payload) ==
     /\ \E request \in admitted :
           request.commandId = commandId /\ request.tenantId = tenantId /\
           request.principalId = principalId /\ request.payload = payload
-    /\ UNCHANGED <<admitted, journal, effects, observations, witnessStep>>
+    /\ UNCHANGED <<admitted, journal, effects, observations, effectCommits>>
 
 \* Defect controls model admission/lookup that forgets one identity component.
 PayloadMismatch(commandId, tenantId) ==
@@ -87,7 +90,7 @@ PayloadMismatch(commandId, tenantId) ==
           record.commandId = commandId /\ record.tenantId = tenantId
     /\ observations' = observations \cup {[commandId |-> commandId,
           tenantId |-> tenantId, kind |-> "payload-mismatch"]}
-    /\ UNCHANGED <<admitted, journal, effects, witnessStep>>
+    /\ UNCHANGED <<admitted, journal, effects, effectCommits>>
 
 PrincipalMismatch(commandId, tenantId) ==
     /\ AllowPrincipalMismatch
@@ -95,36 +98,25 @@ PrincipalMismatch(commandId, tenantId) ==
           record.commandId = commandId /\ record.tenantId = tenantId
     /\ observations' = observations \cup {[commandId |-> commandId,
           tenantId |-> tenantId, kind |-> "principal-mismatch"]}
-    /\ UNCHANGED <<admitted, journal, effects, witnessStep>>
+    /\ UNCHANGED <<admitted, journal, effects, effectCommits>>
 
 CrossTenantReplay(commandId) ==
     /\ AllowCrossTenantReplay
     /\ \E record \in journal : record.commandId = commandId
+    /\ effectCommits < 3
     /\ effects' = effects \cup {[commandId |-> commandId,
           tenantId |-> "cross-tenant"]}
-    /\ UNCHANGED <<admitted, journal, observations, witnessStep>>
+    /\ effectCommits' = effectCommits + 1
+    /\ UNCHANGED <<admitted, journal, observations>>
 
 MissingReservationEffect(commandId, tenantId) ==
     /\ AllowMissingReservation
+    /\ effectCommits < 3
     /\ effects' = effects \cup {[commandId |-> commandId,
           tenantId |-> tenantId]}
+    /\ effectCommits' = effectCommits + 1
     /\ journal' = journal
-    /\ UNCHANGED <<admitted, observations, witnessStep>>
-
-\* A finite witness trajectory: admit and commit two independent commands.
-WitnessStep ==
-    \/ witnessStep = 0 /\
-      Admit("command-a", "tenant-a", "principal-a", "payload-1", "request-1") /\
-      witnessStep' = 1
-    \/ witnessStep = 1 /\
-      ReserveAndCommit("command-a", "tenant-a", "principal-a", "payload-1") /\
-      witnessStep' = 2
-    \/ witnessStep = 2 /\
-      Admit("command-b", "tenant-b", "principal-a", "payload-2", "request-2") /\
-      witnessStep' = 3
-    \/ witnessStep = 3 /\
-      ReserveAndCommit("command-b", "tenant-b", "principal-a", "payload-2") /\
-      witnessStep' = 4
+    /\ UNCHANGED <<admitted, observations>>
 
 Next ==
     \E commandId \in CommandIds, tenantId \in Tenants,
@@ -134,12 +126,11 @@ Next ==
     \/ ReplayCommitted(commandId, tenantId, principalId, payload)
     \/ PayloadMismatch(commandId, tenantId) \/ PrincipalMismatch(commandId, tenantId)
     \/ CrossTenantReplay(commandId) \/ MissingReservationEffect(commandId, tenantId)
-    \/ WitnessStep
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ witnessStep \in 0..4
+    /\ effectCommits \in 0..3
     /\ \A request \in admitted :
           /\ request.commandId \in CommandIds
           /\ request.tenantId \in Tenants
@@ -195,11 +186,18 @@ NoEffectWithoutReservation ==
         \E record \in journal :
           record.commandId = effect.commandId /\ record.tenantId = effect.tenantId
 
-WitnessTwoLogicalCommands ==
-    /\ witnessStep = 4 =>
-      /\ Cardinality(journal) = 2
-      /\ \E record \in journal : record.commandId = "command-a"
-      /\ \E record \in journal : record.commandId = "command-b"
+\* Sets collapse identical records. The scalar occurrence count makes a repeated
+\* effect visible even when the set and JournalKeyUniqueness do not change.
+NoDuplicateEffects == effectCommits = Cardinality(effects)
+
+\* A negated invariant is an existential reachability witness: TLC must find a
+\* reachable state containing two independent committed commands and rejects it.
+TwoLogicalCommandsCommitted ==
+    /\ Cardinality(journal) = 2
+    /\ \E record \in journal : record.commandId = "command-a"
+    /\ \E record \in journal : record.commandId = "command-b"
+
+NoTwoLogicalCommandsWitness == ~TwoLogicalCommandsCommitted
 
 \* A missing reservation is reachable only in its defect configuration.
 WitnessMissingReservation ==

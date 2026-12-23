@@ -243,6 +243,46 @@ internal sealed class AckLostTransactionProxy : IDbContextTransaction
   public ValueTask DisposeAsync() => _inner.DisposeAsync();
 }
 
+/// <summary>Transaction proxy that faults the actual disposal statement when
+/// the missing-disposal control is active. The proxy substitutes the resource
+/// at the same production seam used by the commit-fault workload.</summary>
+internal sealed class DisposalFailingTransactionProxy : IDbContextTransaction
+{
+  private readonly IDbContextTransaction _inner;
+  private readonly bool _failDisposal;
+
+  public DisposalFailingTransactionProxy(IDbContextTransaction inner, bool failDisposal)
+  {
+    _inner = inner;
+    _failDisposal = failDisposal;
+  }
+
+  public Guid TransactionId => _inner.TransactionId;
+  public bool SupportsSavepoints => _inner.SupportsSavepoints;
+  public void Commit() => _inner.Commit();
+  public Task CommitAsync(CancellationToken cancellationToken) => _inner.CommitAsync(cancellationToken);
+  public void Rollback() => _inner.Rollback();
+  public Task RollbackAsync(CancellationToken cancellationToken) => _inner.RollbackAsync(cancellationToken);
+  public void CreateSavepoint(string name) => _inner.CreateSavepoint(name);
+  public Task CreateSavepointAsync(string name, CancellationToken cancellationToken) => _inner.CreateSavepointAsync(name, cancellationToken);
+  public void RollbackToSavepoint(string name) => _inner.RollbackToSavepoint(name);
+  public Task RollbackToSavepointAsync(string name, CancellationToken cancellationToken) => _inner.RollbackToSavepointAsync(name, cancellationToken);
+  public void ReleaseSavepoint(string name) => _inner.ReleaseSavepoint(name);
+  public Task ReleaseSavepointAsync(string name, CancellationToken cancellationToken) => _inner.ReleaseSavepointAsync(name, cancellationToken);
+
+  public void Dispose()
+  {
+    if (_failDisposal) throw new IOException("transaction disposal failed (injected)");
+    _inner.Dispose();
+  }
+
+  public async ValueTask DisposeAsync()
+  {
+    if (_failDisposal) throw new IOException("transaction disposal failed (injected)");
+    await _inner.DisposeAsync();
+  }
+}
+
 /// <summary>
 /// The ack-lost unit of work (round-6 §2): the commit seam wraps the
 /// attempt's transaction in the proxy, so the fault happens INSIDE the
@@ -261,8 +301,20 @@ internal sealed class TraceUnitOfWork : UnitOfWork
   protected override async Task CommitOwnedTransactionAsync(
       IDbContextTransaction transaction, CancellationToken cancellationToken)
   {
-    await base.CommitOwnedTransactionAsync(
-        new AckLostTransactionProxy(transaction, Program.CommitAcknowledgementLost), cancellationToken);
+    if (Program.CommitFailureMode || Program.CommitAcknowledgementLost)
+    {
+      await base.CommitOwnedTransactionAsync(
+          new AckLostTransactionProxy(transaction, Program.CommitAcknowledgementLost), cancellationToken);
+      return;
+    }
+
+    await base.CommitOwnedTransactionAsync(transaction, cancellationToken);
+  }
+
+  protected override async Task DisposeOwnedTransactionAsync(IDbContextTransaction transaction)
+  {
+    await base.DisposeOwnedTransactionAsync(
+        new DisposalFailingTransactionProxy(transaction, Program.MissingDisposalMode));
   }
 }
 
@@ -273,6 +325,9 @@ internal static class Program
 
   /// <summary>Distinguishes a lost acknowledgement from a failed commit.</summary>
   internal static bool CommitAcknowledgementLost;
+
+  /// <summary>Faults the real transaction DisposeAsync statement in this mode.</summary>
+  internal static bool MissingDisposalMode;
 
   /// <summary>Set from the workload mode before the pipeline runs.</summary>
   internal static bool ResultFailureMode;
@@ -297,6 +352,7 @@ internal static class Program
 
     CommitFailureMode = mode == "commit-failure";
     CommitAcknowledgementLost = mode == "commit-ack-lost";
+    MissingDisposalMode = mode == "missing-disposal";
     ResultFailureMode = mode is "result-failure" or "result-failure-contradiction";
     PropagatedFailureResult = null;
     RetryMode = mode == "sql-retry" ? mode : "";
@@ -468,7 +524,7 @@ internal static class Program
     services.AddScoped<IUnitOfWork, UnitOfWork>();
     services.RemoveAll<ICommandRetryCoordinator>();
     services.AddScoped<ICommandRetryCoordinator, CommandRetryCoordinatorAdapter>();
-    if (mode == "commit-failure" || mode == "commit-ack-lost")
+    if (mode is "commit-failure" or "commit-ack-lost" or "missing-disposal")
     {
       services.RemoveAll<IUnitOfWork>();
       services.AddScoped<IUnitOfWork, TraceUnitOfWork>();
@@ -819,7 +875,6 @@ internal static class Program
     string commandResultStatus = ResultFailureMode ? PropagatedFailureResult!.Status.ToString() : persistedStatus;
 
     TraceRuntime.Complete(args[0]);
-    if (mode == "missing-disposal") OmitDisposalEvents(args[0]);
     if (mode == "corrupt") OmitCoordinatorEvents(args[0]);
 
     // Terminal presence AND position — the correspondence claim's terminal
@@ -863,69 +918,6 @@ internal static class Program
           ? new JsonArray()
           : new JsonArray(JsonValue.Create(next - 1));
       eventObject["causes"] = new JsonArray();
-    }
-    events.Clear();
-    foreach (var eventObject in retained) events.Add(eventObject);
-    trace["event_count"] = events.Count;
-    File.WriteAllText(tracePath, trace.ToJsonString());
-  }
-
-  private static void OmitDisposalEvents(string tracePath)
-  {
-    var trace = JsonNode.Parse(File.ReadAllText(tracePath))?.AsObject()
-        ?? throw new InvalidOperationException("trace is not a JSON object");
-    if (trace["events"] is not JsonArray events)
-      throw new InvalidOperationException("trace has no events array");
-
-    var retained = events
-        .Where(eventNode => eventNode?["step"]?.GetValue<string>() != "ConduitTransaction::DisposeTransaction")
-        .Select(eventNode => eventNode!.AsObject())
-        .ToArray();
-    var predecessorsByEvent = new Dictionary<long, long[]>();
-    foreach (var eventObject in retained)
-    {
-      predecessorsByEvent[eventObject["sequence"]!.GetValue<long>()] =
-          eventObject["predecessors"]!.AsArray()!
-              .Select(predecessor => predecessor!.GetValue<long>())
-              .ToArray();
-    }
-
-    var operationLast = new Dictionary<string, long>();
-    var threadLast = new Dictionary<long, long>();
-    long next = 0;
-    foreach (var eventObject in retained)
-    {
-      // Re-number after removing disposal, then recompute the causal graph
-      // from TlaLink's operation and managed-thread identities. A linear
-      // predecessor chain is not equivalent: removing an event can change
-      // which earlier event caused each subsequent capture.
-      var oldSequence = eventObject["sequence"]!.GetValue<long>();
-      var operationKey = JsonSerializer.Serialize(new object?[]
-      {
-        eventObject["connection"], eventObject["actor"], eventObject["operation"], eventObject["entity"],
-      });
-      var thread = eventObject["thread"]!.GetValue<long>();
-      var predecessors = new SortedSet<long>();
-      if (operationLast.TryGetValue(operationKey, out var previousOperation))
-      {
-        predecessors.Add(previousOperation);
-      }
-
-      if (threadLast.TryGetValue(thread, out var previousThread))
-      {
-        predecessors.Add(previousThread);
-      }
-
-      predecessors.UnionWith(predecessorsByEvent[oldSequence]
-          .Where(predecessor => predecessorsByEvent.ContainsKey(predecessor)));
-      var newSequence = ++next;
-      eventObject["sequence"] = newSequence;
-      eventObject["predecessors"] = predecessors.Count == 0
-          ? new JsonArray()
-          : new JsonArray(predecessors.Select(predecessor => JsonValue.Create(predecessor)).ToArray());
-      eventObject["causes"] = new JsonArray();
-      operationLast[operationKey] = newSequence;
-      threadLast[thread] = newSequence;
     }
     events.Clear();
     foreach (var eventObject in retained) events.Add(eventObject);

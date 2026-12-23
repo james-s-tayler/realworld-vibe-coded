@@ -825,7 +825,7 @@ CancelBeforeEntry ==
    outcome. With DisposalCanFail the disposal does not complete and the
    ownership lingers — TransactionCleanup must catch it.
    ----------------------------------------------------------------------- *)
-(* @link {"bind":[{"id":"ConduitTransaction::DisposeTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await DisposeSecondaryAsync(transaction, \"transaction\");"}}],"capture":[{"binding":"ConduitTransaction::DisposeTransaction","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The transaction-owned disposal completes before durable observation and terminal settlement; the audit-scope disposal remains a separate contained cleanup path."}]} *)
+(* @link {"bind":[{"id":"ConduitTransaction::DisposeTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.DisposeOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction)","syntax":"ExpressionStatement","tokens":"await transaction.DisposeAsync();"}}],"capture":[{"binding":"ConduitTransaction::DisposeTransaction","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","reason":"The actual transaction DisposeAsync statement completed normally; containment of a later exception does not manufacture this success observation."}]} *)
 DisposeTransaction ==
     /\ txState = "Disposing"
     /\ disposed' = TRUE
@@ -837,6 +837,7 @@ DisposeTransaction ==
                    auditDiscarded,
                    observedOutcome>>
 
+(* @link {"bind":[{"id":"ConduitTransaction::DisposeFails","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.DisposeOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction)","syntax":"ExpressionStatement","tokens":"await transaction.DisposeAsync();"}}],"capture":[{"binding":"ConduitTransaction::DisposeFails","actor":"\"pipeline\"","operation":"\"transaction\"","point":"fault","classification":"transition","reason":"The actual transaction DisposeAsync statement faulted; the surrounding catch contains the failure but leaves ownership unresolved in this model."}]} *)
 DisposeFails ==
     /\ DisposalCanFail
     /\ txState = "Disposing"
@@ -941,7 +942,7 @@ StrategyProgress ==
     \/ CancelRequest \/ CancelBeforeEntry \/ CancelDuringCleanupAction
     \/ DisposeTransaction \/ DisposeFails \/ SettleCommand \/ StrategyRetries
 
-CleanupSettles == RollbackConfirmed \/ RollbackFails \/ DisposeTransaction
+CleanupSettles == RollbackConfirmed \/ RollbackFails \/ DisposeTransaction \/ DisposeFails
 
 Liveness ==
     Spec

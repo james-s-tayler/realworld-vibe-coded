@@ -405,7 +405,7 @@ public class UnitOfWork : IUnitOfWork
         // read-back). Order: scope first, then transaction — the
         // reverse-declaration order the model's disposal sequence assumes.
         await DisposeSecondaryAsync(scope, "audit scope");
-        await DisposeSecondaryAsync(transaction, "transaction");
+        await DisposeOwnedTransactionAsync(transaction);
       }
     });
   }
@@ -434,7 +434,27 @@ public class UnitOfWork : IUnitOfWork
   }
 
   /// <summary>
-  /// Disposes a secondary resource (audit scope, transaction) whose failure
+  /// Disposes the attempt-owned transaction through a dedicated seam. The
+  /// correspondence captures bind to the actual DisposeAsync statement, so
+  /// normal completion and a contained disposal fault are distinct observations.
+  /// </summary>
+  /// <param name="transaction">The attempt's owned transaction.</param>
+  protected virtual async Task DisposeOwnedTransactionAsync(IDbContextTransaction transaction)
+  {
+    try
+    {
+      await transaction.DisposeAsync();
+    }
+    catch (Exception ex)
+    {
+      _logger.LogWarning(
+          ex,
+          "Transaction disposal failed — the secondary failure does not override the attempt's outcome");
+    }
+  }
+
+  /// <summary>
+  /// Disposes a secondary resource (the audit scope) whose failure
   /// must not override the attempt's outcome (round-5 §3): the disposal's
   /// exception is logged — the database outcome, the application Result and
   /// the original failure provenance stand. The record's absence stays the

@@ -361,6 +361,8 @@ The new `TransactionRealisticCleanup.cfg` correctly demonstrates that `Transacti
 
 Introduce an implementation-level fault-injection workload demonstrating that a swallowed disposal exception cannot produce a trace asserting successful disposal.
 
+**Resolution in this pass:** `UnitOfWork` now disposes the owned transaction through `DisposeOwnedTransactionAsync`, which awaits `transaction.DisposeAsync()` inside a try/catch and logs and contains disposal failures. `DisposeSecondaryAsync` remains used for the audit scope. The model binds `DisposeTransaction` to normal completion and `DisposeFails` to the fault point of that same statement; `DisposeFails` leaves `disposed = FALSE` and `ownedTx = TRUE`, while `CleanupSettles` includes both disposal transitions. The `missing-disposal` workload now preserves a successful commit and injects `IOException("transaction disposal failed (injected)")` only during disposal. The workload emits the actual sequence `... CommitConfirmed -> DisposeFails -> CommandSettled("Committed")`. An initial run with `Transaction.cfg` exposed a correspondence-mapping defect: both formal endpoints selected the same native statement, so event 8 was mapped to `DisposeTransaction`. The annotations were split so each formal action binds to that statement independently. A new `TransactionTraceDisposalFailure.cfg` enables `DisposalCanFail`, and the corrected `transaction-trace-missing-disposal` validation now maps event 8 to `DisposeFails`; its TLC witness reaches `AttemptDone` with `disposed = FALSE` and `ownedTx = TRUE`, followed by a committed command settlement. The separate `TransactionControlCleanup.cfg` safety control still rejects `TransactionCleanup` when `DisposalCanFail = TRUE`, and the isolated liveness experiment with `DisposeFails` included in cleanup fairness completed without a temporal violation. Trace acceptance and human correspondence review remain separate from this mechanical conformance result.
+
 ---
 
 ### P1 — Durable-state observation can still manufacture model history
@@ -1880,125 +1882,109 @@ Do not silently omit a finding.
 
 ### 27.2 Retry architecture
 
-The production coordinator uses the caller-supplied logical command identity, a durable `(TenantId, CommandId)` journal reservation, fresh DI/DbContext scopes for each execution attempt, and bounded reconciliation. A committed journal record recovers the serialized original result; an unresolved reservation produces an explicit unavailable outcome rather than blindly executing the handler again. The MediatR execution strategy has its provider retry disabled so the coordinator owns the bounded retry contract. Audit attempt identity is propagated through the execution-attempt context, and caller cancellation is distinguished from the independent reconciliation deadline.
+The implemented mechanism is coordinator-owned, durable, and bounded; it is not a claim of unrestricted distributed exactly-once execution.
 
-Describe the actual implemented production architecture.
+- **Logical command identity:** `CommandExecutionContextFactory` accepts exactly one non-empty GUID in `Idempotency-Key`, generates a new identity when the header is absent, and rejects malformed headers. Tenant, principal, command type, correlation, and a SHA-256 payload fingerprint are captured from trusted services and the admitted request. The journal key is `(TenantId, CommandId)`.
+- **Attempt identity:** each attempt receives a new `Guid`. `CommandExecutionAttemptContext` carries that identity and the current request reference; reference identity prevents a nested, different command from being treated as the same attempt.
+- **Retry ownership:** `CommandRetryCoordinator` permits at most two attempts. `CommandAttemptExecutionStrategy` uses `maxRetryCount: 0` and `ShouldRetryOn => false`, so EF provider retries do not create a second, uncoordinated attempt inside a journaled command.
+- **Attempt isolation:** every attempt creates a fresh DI scope and deserializes a fresh request from `CommandRequestSnapshot`. The snapshot is taken once at admission; the scoped request reference is cleared in `finally`.
+- **Durable outcomes and atomicity:** `CommandExecutionJournal.Reserve` requires an owned transaction, and `Complete` requires the same tracked reservation, attempt identity, and transaction. The reservation, business changes, and serialized outcome therefore share the unit-of-work commit boundary.
+- **Recovery and reconciliation:** existing rows are looked up before execution and again after failures. Principal, command-type, and payload identity are validated before recovery. Committed rows deserialize the original `Result<T>`; uncertain rows and unresolved reservations produce `Result<T>.Unavailable` with `commandOutcomeUncertain` rather than a blind handler replay.
+- **Concurrent duplicates:** the composite unique key supplies the durable reservation boundary. Duplicate-key conflicts enter bounded reconciliation. The real concurrent functional scenario observed one handler execution and one durable author, but this is not exhaustive proof of every SQL Server interleaving.
+- **Tenant and authorization boundaries:** tenant is part of the key and lookup. Principal mismatch returns `Forbidden`; command-type or payload mismatch returns `Conflict`. A cross-tenant model control rejects `TenantIsolation`.
+- **Cancellation and budgets:** caller cancellation is checked at attempt entry and propagated during reservation polling. Reconciliation has an independent 30-second bound; reservation polling uses a 50 ms interval and a linked token. Scope creation is also bounded, with late disposal of a scope that completes after the wait is cancelled.
+- **External effects:** no outbox or arbitrary distributed exactly-once guarantee is claimed. Domain events currently dispatch inside `SaveChangesAsync` before the final commit decision, and the ledger records the conditional hazard that no modelled flow emits an irreversible external side effect today.
+- **Audit attribution:** the attempt identity flows through the transaction audit scope, `AuditSaveChangesInterceptor`, and the global Audit.NET scope action. Attempt-identity tests inspect the persisted Audit.NET JSON and require distinct attempt identities.
+- **Resource cleanup:** transaction/audit disposal failures are contained and logged rather than replacing the primary outcome. A late scope created after a cancelled wait is disposed by a continuation.
 
-Include:
-
-- Logical command identity.
-- Attempt identity.
-- Retry ownership.
-- Attempt isolation.
-- Durable command outcomes.
-- Database transaction atomicity.
-- Reconciliation.
-- Result recovery.
-- Concurrent duplicate execution.
-- Tenant and authorization boundaries.
-- Cancellation.
-- Retry and reconciliation budgets.
-- External effects.
-- Audit attribution.
-- Resource cleanup.
-
-Explain the architectural alternatives considered and why the implemented mechanism was selected.
+The alternatives were provider-only `EnableRetryOnFailure`, a business-entity unique-key insertion, permanently disabled retries, and global command serialization. Provider retry eligibility alone does not establish logical replay safety; a unique business key does not protect every non-idempotent effect; permanent disabling does not implement the authorized contract; and global serialization would unnecessarily restrict independent commands. The durable coordinator was selected because it binds reservation, outcome recovery, attempt isolation, and uncertainty at the actual production execution boundary.
 
 ### 27.3 Before-and-after counterexample
 
-The corrected DevOnly `non-idempotent-ack-lost-once` scenario uses the registered tenant's existing Author and increments its durable `Bio` length through the real ORM and production MediatR pipeline. The controlled failure is injected after the actual SQL Server commit. Recovery returns the original successful result while independent raw-SQL read-back proves exactly one durable increment and the original outcome. This is controlled fault injection, not a claim that the SQL Server provider spontaneously lost an acknowledgement.
+The original defective architecture allowed EF's provider retry to execute the handler again after a commit fault when no durable command outcome had been recovered. The corrected coordinator instead looks up the durable `(TenantId, CommandId)` record, reconciles ambiguous failures, and recovers the committed result instead of blindly replaying the handler.
 
-Provide actual executable evidence for the ambiguous-commit replay counterexample.
+The corrected DevOnly `non-idempotent-ack-lost-once` scenario supplies the following executable evidence through the real ORM and production MediatR pipeline:
 
-Report:
+| Stage | Observed evidence |
+|---|---|
+| Initial durable state | The scenario uses the registered tenant's existing Author row and its current durable `Bio` value; it does not rely on a unique-key insertion as a substitute for a non-idempotent effect. |
+| First attempt | The handler loads that row, increases the `Bio` length through the ORM, and saves it. |
+| Commit outcome | The SQL Server commit applies the durable increment. |
+| Injected failure | DevOnly fault injection raises `TransientRetryException` after the actual commit. This is controlled fault injection, not a claim that the provider spontaneously lost an acknowledgement. |
+| Provider retry eligibility | The coordinator classifies the injected exception as retryable; the journaled EF execution strategy itself has provider retries disabled. |
+| Subsequent attempt count | The functional test observed one handler attempt rather than a blind second handler execution. |
+| Reconciliation behavior | The coordinator finds the committed journal record, validates its identity, and recovers the serialized original result. |
+| Final durable state | Independent raw-SQL read-back proves exactly one durable `Bio` increment. |
+| Returned application outcome | The original successful username and original serialized `ResultJSON` are recovered. |
+| Persisted audit evidence | `RetryScenarios_EntityEventsCarryDistinctAttemptIdentities` independently reads Audit.NET JSON and checks distinct attempt identities; this is separate evidence, not an assertion that every audit event in every scenario was inspected. |
+| Formal trace conformance | The transaction, pipeline, and audit scenarios completed their mechanical runs in the pre-commit gate. Their acceptance reports remain `not-accepted` because the required correspondence reviews are pending with WF015; pending is not represented as accepted correspondence. |
 
-- Initial durable database state.
-- First attempt behavior.
-- Commit outcome.
-- Injected failure.
-- Provider retry eligibility.
-- Subsequent attempt count.
-- Reconciliation behavior.
-- Final durable database state.
-- Returned application outcome.
-- Persisted audit evidence.
-- Formal trace conformance.
-
-Compare the original defective implementation with the corrected implementation.
-
-The central evidence should establish that the corrected implementation does not duplicate the non-idempotent durable business effect.
+The central durable-business-effect assertion is therefore supported by independent SQL Server observation. The formal controls `RetryControlBlindReplay` and `RetryControlUniqueEffect` additionally reject `NonIdempotentEffectSafety` for their intended reasons, while the real scenario establishes implementation-level behavior for the supported contract.
 
 ### 27.4 Formal assurance inventory
 
-The independent `CommandJournal` model now represents multiple logical commands, durable tenant-scoped journal records, business effects, replay and negative controls. Its bounded safety exploration completed without an invariant violation, and its explicit witness trajectory reached two committed commands for different logical identities. The payload, principal, cross-tenant and missing-reservation controls reject their intended invariants. These are bounded model results, not exhaustive proof of every production interleaving or provider failure.
+The independent `CommandJournal` model represents multiple logical commands, durable tenant-scoped journal records, business effects, replay, and negative controls. Its bounded safety exploration completed without an invariant violation. The dedicated `command-journal-witness` stage rejects `NoTwoLogicalCommandsWitness` with TLC2110 after a real four-step trajectory that admits and commits command-a and command-b; the previous implication-style witness had passed vacuously. `command-journal-control-duplicate-reservation` uses `AllowDuplicateReservation = TRUE` with unrelated defect knobs disabled and rejects `NoDuplicateEffects` with TLC2110 after two identical effect occurrences increment the scalar commit count while the effect set remains collapsed. The missing-reservation control still rejects `NoEffectWithoutReservation` for its intended reason. These are bounded model results, not exhaustive proof of every production interleaving or provider failure.
 
-For every significant retry property, identify:
+| Property family | Exact specification and positive evidence | Negative controls | Implementation correspondence and regression evidence | Remaining limitation |
+|---|---|---|---|---|
+| Journal uniqueness and reservation correspondence | `CommandJournal::JournalKeyUniqueness`, `NoEffectWithoutReservation`, `EffectJournalCorrespondence`, and `NoDuplicateEffects`; `CommandJournal.cfg` passed bounded TLC exploration. `CommandJournalWitness.cfg` rejects `NoTwoLogicalCommandsWitness` after a genuine two-command trajectory. | `CommandJournalControlMissingReservation.cfg` rejects `NoEffectWithoutReservation` with TLC2110; `CommandJournalControlDuplicateReservation.cfg` enables unique-reservation removal and rejects `NoDuplicateEffects` with TLC2110. | Composite-key migration, `CommandExecutionJournal`, and real concurrent/recovery functional scenarios. | Bounded state space and pending implementation-correspondence acceptance; not every provider interleaving is explored. |
+| Command identity integrity | `CommandJournal::CommandIdentityIntegrity`; the positive journal model passed. | Payload and principal controls reject `CommandIdentityIntegrity` with TLC2110. | `CommandExecutionContextFactory`, payload fingerprinting, and `CommandRetryCoordinator.ValidateIdentity`; unit and SQL Server recovery tests. | Generic `Result<T>` serialization and full production correspondence remain partially established. |
+| Tenant isolation | `CommandJournal::TenantIsolation`; the positive model passed. | `CommandJournalControlTenant.cfg` rejects `TenantIsolation` with TLC2110. | `(TenantId, CommandId)` key and lookup, plus tenant-specific functional read-back. | Cross-tenant behavior is not an exhaustive authorization proof for every endpoint. |
+| Non-idempotent effect safety | `RetryProtocol::NonIdempotentEffectSafety` and `AtMostOnceLogicalCommit`; `retry-model` passed. | `retry-control-blind-replay` and `retry-control-unique-effect` reject `NonIdempotentEffectSafety` with TLC2110. | Coordinator reconciliation and the real non-idempotent SQL Server scenario. | The provider failure is controlled injection, not genuine spontaneous acknowledgement loss. |
+| Retry eligibility, isolation, cancellation, and audit completeness | `RetryProtocol::RetryEligibility`, `RetryIsolation`, `CancellationStopsRetry`, `AuditAttemptCompleteness`, and `AttemptIdentityUniqueness`; positive retry model and reachability controls are pinned in `requirements.json`. | Deterministic-retry, cancellation, and audit controls reject their named invariants with TLC2110/TLC2116 as declared. | Fresh scopes and request snapshots, attempt contexts, cancellation regression tests, and Audit.NET JSON inspection. | Environmental timing and arbitrary external-side-effect behavior remain assumptions. |
+| Pipeline and audit correspondence | `RequestPipeline.tla` and `TransactionAudit.tla`, with pipeline/audit models, witnesses, and correspondence traces in the declared inventory. | Pipeline controls reject ordering, routing, query-transaction, mapping, and propagation defects; audit controls reject soundness, isolation, false-outcome, correlation, and uniqueness defects for their named invariants. | Production MediatR order, `UnitOfWork`, `TransactionBehavior`, and Audit.NET scope propagation; TlaLink trace workloads. | WF015 human correspondence acceptance remains outstanding; trace conformance is not human acceptance. |
 
-- Exact specification.
-- Model assumptions.
-- Positive verification result.
-- Reachability evidence.
-- Negative controls.
-- Implementation correspondence.
-- Implementation-level regression evidence.
-- Remaining limitations.
-
-Explicitly distinguish a property verified only in a target architecture from one established for the actual production implementation.
+The complete stage inventory and expected diagnostics remain pinned in `formal/verification/requirements.json`; this table summarizes the significant families rather than replacing that inventory.
 
 ### 27.5 Production configuration assessment
 
-Production retries are enabled through the coordinator-owned bounded retry mechanism, with the database execution strategy's own retry count set to zero. The durable journal prevents a blind replay from applying the same logical command twice, while reconciliation can recover a committed outcome or report an uncertain outcome when no definitive result can be established. Fresh request snapshots and attempt contexts prevent mutable scoped state from leaking between attempts. Tenant, principal, payload and audit-attempt identity are checked or propagated explicitly. The remaining unestablished guarantees are genuine provider acknowledgement-loss coverage, exhaustive provider interleaving coverage, external-effect/outbox coverage, and operator acceptance of the current correspondence reviews.
+Production retries are enabled through the coordinator-owned bounded retry mechanism, with the database execution strategy's own retry count set to zero for journaled commands. The durable journal prevents a blind replay from applying the same logical command twice when the supported reservation and recovery path is available, while reconciliation can recover a committed outcome or report an uncertain outcome when no definitive result can be established. Fresh request snapshots and attempt contexts prevent mutable scoped state from leaking between attempts. Tenant, principal, payload, and audit-attempt identity are checked or propagated explicitly. The remaining unestablished guarantees are genuine provider acknowledgement-loss coverage, exhaustive provider interleaving coverage, external-effect/outbox coverage, and operator acceptance of the current correspondence reviews.
 
-Answer explicitly:
-
-1. Are production retries enabled?
-2. Which production execution boundaries have retries enabled?
-3. Can a retry-eligible commit fault blindly replay a command?
-4. Can a non-idempotent durable effect be applied twice for the same logical command?
-5. What happens when a commit lands but acknowledgement is lost?
-6. What happens when reconciliation cannot establish the outcome?
-7. Can a retry inherit mutable scoped state?
-8. Can concurrent submissions of the same logical command both commit their effects?
-9. Can a recovered command return an inconsistent Result?
-10. Can one tenant retrieve another tenant's command outcome?
-11. Can an entity audit event be attributed to the wrong execution attempt?
-12. Can retry activation occur while a required safety mechanism is absent?
-13. Which guarantees depend on environmental assumptions?
-14. Which guarantees are not yet established?
-
-Reference actual source, formal properties and executable evidence.
-
-Unsupported assurances are not acceptable.
+1. **Are production retries enabled?** Yes, for the journaled logical-command path, with at most two coordinator attempts. The EF strategy used for those commands has `maxRetryCount: 0` and `ShouldRetryOn => false`.
+2. **Which production execution boundaries have retries enabled?** `CommandRetryCoordinator.ExecuteAsync` wraps `IUnitOfWork.ExecuteInTransactionAsync` for `ICommand<T>` through `TransactionBehavior`. Queries bypass the command coordinator. This statement does not claim that every unrelated provider operation in the application has retries disabled.
+3. **Can a retry-eligible commit fault blindly replay a command?** Not when the durable reservation and committed outcome are available: the coordinator reconciles and recovers the original result. A retryable failure with no recoverable durable outcome can still consume the bounded retry budget, and an unresolved outcome becomes `Unavailable` rather than being presented as success.
+4. **Can a non-idempotent durable effect be applied twice for the same logical command?** The supported journaled SQL Server path prevents a blind duplicate, and the real scenario observed exactly one increment. The model also rejects blind replay and unique-effect removal. This is not a universal guarantee for external effects or every possible failure/interleaving.
+5. **What happens when a commit lands but acknowledgement is lost?** The coordinator reconciles the durable journal and recovers the original serialized result when the committed record is present. The DevOnly scenario demonstrates this with a controlled post-commit retryable exception; genuine provider acknowledgement loss remains unproven.
+6. **What happens when reconciliation cannot establish the outcome?** The retryable/unresolved path returns `Result<T>.Unavailable` with `commandOutcomeUncertain` after the applicable reconciliation or retry bound. Deterministic failures retain their established exception classification.
+7. **Can a retry inherit mutable scoped state?** Not for the request payload or scoped DbContext/DI state: each attempt gets a fresh scope and a deserialized snapshot. Singleton, static, and external state are outside that guarantee.
+8. **Can concurrent submissions of the same logical command both commit their effects?** The composite unique key prevents two committed journal reservations for the same tenant/command, and duplicate-key conflicts enter reconciliation. The real concurrent scenario observed one handler execution and one durable author; exhaustive provider interleaving coverage is not claimed.
+9. **Can a recovered command return an inconsistent Result?** For the supported serialized command contract, recovery deserializes the original result, with serializer round-trip and recovery tests. Arbitrary unsupported payload types and full generic serialization coverage remain limitations.
+10. **Can one tenant retrieve another tenant's command outcome?** The journal lookup filters by both tenant and command identity, and the tenant model control rejects a cross-tenant effect. This is not an exhaustive authorization proof for every endpoint.
+11. **Can an entity audit event be attributed to the wrong execution attempt?** The implemented attempt identity is propagated through the audit scopes and checked by persisted-JSON tests requiring distinct attempt identities. Arbitrary Audit.NET storage failure and events created outside the scoped mechanism are not guaranteed complete.
+12. **Can retry activation occur while a required safety mechanism is absent?** For the registered command pipeline, missing coordinator dependencies fail explicitly instead of silently selecting an unjournaled transaction, and the production container analyzer checks registration. Other execution boundaries are outside this guarantee.
+13. **Which guarantees depend on environmental assumptions?** They depend on SQL Server uniqueness and transaction atomicity, durable storage availability, transient-error classification, bounded reconciliation timing, Audit.NET availability for complete audit delivery, the absence of unmodelled irreversible external effects before commit, and the query-read-only assumption.
+14. **Which guarantees are not yet established?** Genuine provider acknowledgement loss, exhaustive provider interleavings, external-effect/outbox behavior, mechanical query read-only enforcement, complete generic `Result<T>` serialization, exhaustive implementation correspondence, and accepted human correspondence reviews are not established.
 
 ### 27.6 Code review skill improvements
 
-The current verification pass applied the formal-verification, TLA-modeling and verification-integrity lenses to the new journal model. The principal generalizable corrections were explicit next-state frames, witness trajectories that perform real transitions, negative controls rejected for their intended invariant, and filtered test runs that fail when they match zero tests. The NUKE regression suite and the full server suite provide executable regression protection for those mechanisms; comparative skill-evaluation evidence remains incomplete.
+The current verification pass applied the existing `formal-verification-engineering`, `tla-modeling`, `tlalink-container`, `code-review-failure-handling`, `code-review-verification-integrity`, and `factory-doctrine` lenses. The principal generalizable failure modes extracted were incomplete next-state frames, witness trajectories that stutter instead of performing real transitions, negative controls rejected for unintended reasons, zero-test filtered runs passing vacuously, encoding/line-ending lint failures, stale review fingerprints after formatting, and generated compiler references being treated as dirty source identity.
 
-Describe:
-
-- Which skills or rules were updated.
-- Which generalizable failure modes were extracted.
-- How the revised methodology addresses them.
-- What historical regression cases were evaluated.
-- What novel holdout or transfer cases were evaluated.
-- Baseline versus revised detection performance.
-- Remaining methodological weaknesses.
-- Whether improvements were experimentally established or remain proposed.
+- **Skills or rules updated:** the executable repository mechanisms and this report were updated; no comparative shared-skill evaluation is claimed by this pass.
+- **How the revised methodology addresses them:** each failure mode now has a model control, regression test, lint gate, or review-fingerprint mechanism rather than only a prose instruction.
+- **Historical regression cases evaluated:** TLC parser and semantic failures, empty witness transitions, the missing-reservation control, nonexistent test filters, NUKE encoding errors, and stale correspondence reviews.
+- **Novel holdout or transfer cases evaluated:** the independent multi-command journal model, non-idempotent SQL Server recovery, caller-cancellation and reconciliation-timeout regressions, and concurrent duplicate submission.
+- **Baseline versus revised detection performance:** direct controls demonstrate that the revised mechanisms reject the intended defects, but no quantitative baseline-versus-revised skill evaluation has been completed; no performance percentage is invented.
+- **Remaining methodological weaknesses:** comparative skill evaluation in both harnesses, Stage C/D adversarial reviews, and durable propagation of the lessons into shared skill files remain incomplete.
+- **Experimentally established versus proposed:** the executable controls and regression tests establish the listed mechanisms; the claim that the review skills themselves have been comparatively improved remains proposed rather than experimentally established.
 
 ### 27.7 Remaining decisions and limitations
 
-Round 8 remains incomplete until the outstanding implementation and review obligations are resolved. The final full `TestServer` run at 2026-12-23T04:31Z passed 7 integration, 267 unit and 191 functional tests, and `LintNukeVerify` passed all 50 NUKE tests. Strict acceptance still requires genuine operator review, and no coherent final commit has been made. The independent model is bounded, the SQL Server failure is controlled rather than a genuine provider acknowledgement loss, and the filtered-test and NUKE mechanisms have source-level regression coverage plus direct behavioral controls.
+Round 8 remains incomplete until the outstanding implementation and review obligations are resolved. Implementation commit `e2d53e65f973fbcdabc32f73927e60a71e0c1999` was made and pushed, but that does not satisfy the remaining closure criteria or include the corrections in this pass. The full `TestServer` run at 2026-12-23T04:31Z passed 7 integration, 267 unit and 191 functional tests, and `LintNukeVerify` passed all 50 NUKE tests; the final pre-commit formal gate also completed with expected WF015 pending-review outcomes. These are historical evidence points, not a claim that every applicable target has been executed again after the final documentation edit.
 
-Identify all remaining:
+The focused corrections in this pass have separate, newer evidence. The journal model, witness, and reservation controls were rerun after adding `AllowDuplicateReservation`; the duplicate control rejects `NoDuplicateEffects` for the intended repeated-effect reason, and the base journal model passes bounded exploration. The canonical `TestTlaPlusScenario --TlaScenario transaction --agent` run completed successfully with the corrected disposal annotations, dedicated `DisposalCanFail = TRUE` configuration, and scope declaration. All 46 transaction requirements matched their pinned outcomes: 13 conforming/passing results and 33 intentional rejections, including the negative trace controls. `transaction-trace-missing-disposal` emitted `DisposeFails` before `CommandSettled("Committed")`, and its TLC witness reached `AttemptDone` with `disposed = FALSE` and `ownedTx = TRUE`. The canonical full `TestTlaPlus --agent` aggregate also completed successfully: all 86 requirements across smoke, transaction, pipeline, and audit matched their pinned outcomes (26 passing/conforming results and 60 intentional rejections). Its acceptance reports are `accepted` for smoke and `not-accepted` for transaction, pipeline, and audit solely because the three correspondence reviews are honestly recorded as pending with WF015; no stale-review failure remains. The canonical `TestServer --agent` run at 2026-12-23T13:20Z passed all 7 integration, 267 unit, and 191 functional tests, with zero failures in each TRX report. The focused `TestServer` run at 2026-12-23T12:18Z also passed 26 unit tests covering `UnitOfWorkTests` and `ObligationsLedgerTests`. The Liquid report warning remains nonfatal. These are mechanical verification results, not correspondence acceptance or human approval.
 
-- Production defects.
-- Conditional guarantees.
-- Unenforced assumptions.
-- Tooling limitations.
-- Environmental limitations.
-- Architectural decisions.
-- Outstanding correspondence reviews.
-- Authorized deferrals.
+Strict acceptance remains `not-accepted` for transaction, pipeline, and audit correspondence. The pending review markers are agent-recorded pending dispositions, not human acceptance. The canonical development targets `TestServer`, `TestTlaPlusScenario --TlaScenario transaction`, and `TestTlaPlus` have now been executed successfully after the substantive corrections; the strict `TestTlaPlusAcceptance` target has not been rerun because its required human reviews remain pending. The final documentation-only edits after those runs do not change executable behavior, but they do require the normal final review and commit checks.
+
+The remaining limitations are:
+
+- **Production defects and partially corrected obligations:** `two-sources-of-500` still requires an explicit provenance-unification decision; `non-idempotent-recovery`, `concurrent-deduplication`, and `command-identity-and-tenant-isolation` remain `partially-corrected` because provider, concurrency, and correspondence evidence is not exhaustive.
+- **Conditional guarantees:** ambiguous-commit safety and domain-event ordering remain conditional on the stated transaction and external-effect assumptions. No outbox or arbitrary distributed exactly-once mechanism is claimed.
+- **Unenforced assumptions:** query handlers are not mechanically prevented from writing durable state; the query-read-only property remains an explicit assumption.
+- **Tooling limitations:** TLC exploration is bounded, TlaLink trace conformance has documented capture and prefix limitations, the Liquid report generator still emits a missing-`liquid` warning, and comparative code-review skill evaluation is incomplete.
+- **Environmental limitations:** the SQL Server acknowledgement-loss scenario uses controlled fault injection rather than a genuine provider acknowledgement loss, and concurrent coverage is observed rather than exhaustive.
+- **Architectural decisions:** infrastructure-exception provenance unification and the external-effect/outbox strategy still require explicit decisions; global serialization and permanent retry disabling were not selected.
+- **Outstanding correspondence reviews:** transaction, pipeline, and audit correspondence reviews have fresh pending markers after formatting, but strict acceptance remains `not-accepted`; the operator has designated human acceptance out of scope for the current goal without converting those markers into acceptance.
+- **Authorized deferrals:** no outbox was added and no behavior change was forced for infrastructure-exception provenance unification; these deferrals remain visible in the obligations ledger.
 
 Do not conceal limitations behind aggregate verification success.
 

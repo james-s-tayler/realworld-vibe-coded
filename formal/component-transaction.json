@@ -264,6 +264,13 @@
       "config": "CommandJournalControlMissingReservation.cfg"
     },
     {
+      "id": "command-journal-control-duplicate-reservation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": ["CommandJournal.tla"],
+      "config": "CommandJournalControlDuplicateReservation.cfg"
+    },
+    {
       "id": "command-journal-witness",
       "kind": "tlc",
       "timeout_seconds": 240,
@@ -337,7 +344,7 @@
       "models": [
         "TransactionProtocol.tla"
       ],
-      "config": "Transaction.cfg",
+      "config": "TransactionTraceDisposalFailure.cfg",
       "arguments": [
         "missing-disposal"
       ]
@@ -522,7 +529,7 @@
   "obligations": [
     {
       "id": "transaction-correspondence",
-      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome; commit-ack-lost: the commit statement applies and then loses the acknowledgement — the fault capture fires at the SAME bound statement, the record claims no classification with the CommitIssued fact, and the workload independently observes the committed effect surviving) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 §2 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token — the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE — no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
+      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome; commit-ack-lost: the commit statement applies and then loses the acknowledgement — the fault capture fires at the SAME bound statement, the record claims no classification with the CommitIssued fact, and the workload independently observes the committed effect surviving; missing-disposal: the commit completes normally and the actual transaction disposal faults, producing DisposeFails with disposed = FALSE and ownedTx = TRUE before the committed outcome settles) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 §2 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token — the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE — no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
       "assumptions": [
         "One request per workload execution; the trace is prefix-validated (TLMatch) — steps after the last recorded event are not required.",
         "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report §5).",
