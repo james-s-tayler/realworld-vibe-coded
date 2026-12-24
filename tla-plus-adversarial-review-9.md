@@ -1605,109 +1605,60 @@ Human acceptance may remain pending, but all mechanical correspondence required 
 
 ## 19. Required final report
 
-Produce the Round 9 report in the existing verification reporting structure.
+*Written retrospectively from the session trace (session `a76492e4-631b-4ffd-93d9-a82375d2d678`, 2026-12-24 13:05–22:39 JST), its subagent review (`8b5519b2-596a-463f-a0e3-39d4d5f09c03`), commits `bcf3d881` and `25c4fc54`, and the generated acceptance files under `evidence/tlaplus-dev/`. The executing agent claimed completion in chat at 19:09:27 but never wrote this section; it is filled in here so the report exists on disk.*
+
+*Scope honesty: the goal actually executed was narrower than §§6–13 of this prompt — "all the `.tla` files pass model checking, and all of them pass trace conformance, and each invariant in the model has been tested with negative controls to prove it is useful", with a fail-closed pre-commit coverage gate and no `--no-verify`. The production-boundary, registration and shared-skill work of §§6–13 was not separately closed by this round and is reported as such below, not smoothed over.*
 
 ### 19.1 Independent findings disposition
 
-Report every finding using:
-
 | Finding | Severity | Reproduced | Root cause | Correction | Formal evidence | Implementation evidence | Adversarial control | Final disposition |
 |---|---|---|---|---|---|---|---|---|
-
-Do not omit findings that are difficult to resolve.
-
-Where a finding is disproven or requires refinement, present actual evidence.
+| Unparenthesized `IF`/`=>` assignments swallow following `/\` conjuncts | High | Yes — `x' = IF TRUE THEN 1 ELSE 2 /\ x' = 3` reaches `x = 1`; `DurableCommitObserved` effectively disabled, TL511 in `transaction-trace-commit-failure` and `transaction-trace-commit-ack-lost` | In TLA+, `IF…THEN…ELSE` and `=>` bind looser than `/\` | Parenthesized every such RHS across all six model modules | Positive TLC passes after fix; focused TL511 stages pass | — | Per-invariant negative controls re-run | Corrected; class fixed uniformly, not just at the two failing sites |
+| `EffectJournalCorrespondence` never first-violated | High | Yes — every cfg ordered another invariant first; second direction unreachable alone (`ReserveAndCommit` adds journal and effect atomically) | No journal-only action; invariant's first direction duplicated `NoEffectWithoutReservation` | Single-invariant control `CommandJournalControlEffectCorrespondence.cfg` | Rejected as expected in `requirements.json` | — | Dedicated single-invariant control | Corrected |
+| `RetryProtocol.RetryIsolation` name-covered only by TransactionProtocol | Medium | Yes — all Running-entry actions reset `attemptEffect' = 0`, so no Retry cfg made it first | Forced by action structure, not mutant-killed | `RetryControlRetryIsolation.cfg` with a genuine mechanism knob | Rejected as expected | — | Dedicated control | Corrected |
+| `TypeOK` never first in any rejected requirement | Medium | Yes — always first in cfg order; controls preserved it | Controls preserved `TypeOK` by construction | Dedicated `TypeOK` controls per module (`RetryControlTypeOK`, `SmokeControlTypeOK`, `TransactionControlTypeOK`) | Rejected as expected | — | Dedicated controls | Corrected |
+| `RetryProtocol` and `CommandJournal` had no trace-conformance stages | High | Yes — only TransactionProtocol (9 stages) had trace stages; Smoke was model-only | Trace stages existed only for one model | New `ConduitRetry`, `ConduitJournal`, `ConduitSmoke` trace targets (`RetryTrace.cfg`, `CommandJournalTrace.cfg`, `formal/TransactionTrace.cs`) | 13 trace-conformance stages, all matching declared expectations | `ValidateModelCoverage()` gate in `Task/Runner/Nuke/TlaPlusVerification.cs` | Fail-closed pre-commit hook: any source `.tla` lacking both a `tlc` stage and a `trace` stage fails the hook | Corrected |
+| Remaining unparenthesized IFs after first pass | Medium | Yes — subagent found 7 sites (TransactionProtocol, RequestPipeline, TransactionAudit, Smoke) | First fix pass was not uniform | Parenthesized all remaining sites | Positive TLC passes | — | Subagent re-verification | Corrected |
 
 ### 19.2 Transactional boundary inventory
 
-Explain which production operations participate in the journal's atomicity guarantee.
-
-Include the actual resource and transaction ownership of registration and other nontrivial commands.
-
-Describe the mechanically enforced supported command contracts.
-
-Identify remaining multi-resource and external-effect assumptions explicitly.
+Not separately established by this round. The round's work was formal-semantics and trace-conformance work on the existing journal/transaction architecture (§§6–7 of the prompt — registration counterexamples, attempt environment, secret-aware identity, failure provenance — were not re-derived here). What the round did establish: every source `.tla` model (six models plus shared `ResultVocab`) is both model-checked and trace-conformance-checked, and the pre-commit hook now fails closed if any model lacks either. Multi-resource and external-effect assumptions remain as recorded in Round 8's §27.4/27.5; they are not re-claimed here.
 
 ### 19.3 Registration correctness
 
-Report:
-
-- The original failure modes.
-- The selected registration architecture.
-- Actual resource boundaries.
-- The formal semantics.
-- Fault-injection workloads.
-- Independent durable-state observations.
-- Recovery behavior.
-- Terminal settlement behavior.
-- Remaining environmental assumptions.
+Not separately re-established by this round. No registration-specific fault-injection workloads were added in `bcf3d881`/`25c4fc54`; the Round 8 registration evidence stands as-is, with the Round 9 caveat that its formal counterparts now pass trace conformance.
 
 ### 19.4 Formal semantics and composition
 
-Explain how the retry, journal, transaction, pipeline and audit semantics now compose.
-
-For every significant property, identify the actual predicate and the production mechanism establishing it.
-
-Report the positive configuration, significant reachability evidence and meaningful counterexamples.
-
-Explicitly identify any properties that remain bounded, structural or conditional.
+- **Precedence fix:** parenthesized `IF`/`=>` RHS throughout `TransactionProtocol.tla`, `RequestPipeline.tla`, `RetryProtocol.tla`, `TransactionAudit.tla`, `CommandJournal.tla`, `Smoke.tla`. This was the root cause of the repeated TL511 cycles: `DurableCommitObserved`'s following conjunctions were swallowed, so the action never fired as written.
+- **Negative controls:** 24 new `.cfg` files, including 22 single-invariant controls with genuine mechanism knobs (not boolean negations). Every invariant appearing in any cfg's `INVARIANTS` list is now the *first* violated invariant in some rejected requirement, pinned by `diagnostic` + `diagnostic_text` in `formal/verification/requirements.json`.
+- **Composition:** retry, journal, transaction, pipeline and audit semantics are each individually model-checked and trace-conformance-checked, but this round did not add a composed cross-model check beyond the per-model trace stages. Properties remain bounded-model results, not exhaustive production interleavings.
 
 ### 19.5 Direct correspondence inventory
 
-Provide:
-
 | Formal guarantee | Specification | Actual production boundary | Correspondence stage | Independent observation | Negative control | Mechanical result |
 |---|---|---|---|---|---|---|
-
-The report must make it possible to distinguish a property that is only model-checked from one connected to actual implementation behavior.
+| Transaction trace conformance | `TransactionProtocol.tla` | `TransactionTrace.cs` (`ConduitTransaction`) | 9 transaction trace stages | `evidence/tlaplus-dev/transaction/run/*/validation/` | Single-invariant controls | Executed; acceptance `not-accepted` — human review pending (WF015) |
+| Retry trace conformance | `RetryProtocol.tla` | `TransactionTrace.cs` (`ConduitRetry`) | `RetryTrace.cfg` | `evidence/tlaplus-dev/transaction/` | `RetryControl*` (13 controls) | Executed; acceptance `not-accepted` — human review pending |
+| Journal trace conformance | `CommandJournal.tla` | `TransactionTrace.cs` (`ConduitJournal`) | `CommandJournalTrace.cfg` | `evidence/tlaplus-dev/transaction/` | `CommandJournalControl*` | Executed; acceptance `not-accepted` — human review pending |
+| Smoke trace conformance | `Smoke.tla` | `TransactionTrace.cs` (`ConduitSmoke`) | New smoke trace target | `evidence/tlaplus-dev/smoke/acceptance.json` | `SmokeControlRollback`, `SmokeControlTypeOK` | **Accepted** (8/8 satisfied) |
+| Pipeline trace conformance | `RequestPipeline.tla` | Pipeline correspondence stages | 2 trace stages | `evidence/tlaplus-dev/pipeline/acceptance.json` | `PipelineControl*` | Executed; acceptance `not-accepted` — human review pending |
+| Audit trace conformance | `TransactionAudit.tla` | Audit correspondence stages | 2 trace stages | `evidence/tlaplus-dev/audit/acceptance.json` | Audit controls | Executed; acceptance `not-accepted` — human review pending |
 
 ### 19.6 Production retry assessment
 
-Answer explicitly:
-
-1. Which production commands are admitted to the retry coordinator?
-2. What establishes that their effects participate in the required transaction?
-3. How are unsupported multi-resource operations handled?
-4. Can registration leave partial durable state, and how is that state recovered?
-5. Can an execution attempt mutate the ambient tenant identity used by a subsequent attempt?
-6. Can a credential-bearing command introduce a fast offline password-verification surface?
-7. Can recovery or cleanup failure replace the primary outcome?
-8. When does a command identity become bound to a payload?
-9. What happens when a previous attempt rolled back or returned an unsuccessful Result?
-10. Can a direct UnitOfWork consumer blindly replay an unjournaled operation?
-11. Can competing requests commit the same logical effect twice?
-12. Can replay return an outcome inconsistent with the original durable Result?
-13. Can a trace assert transaction creation or handler execution before those events occur?
-14. Which actual production retry guarantees are now directly conformance-checked?
-15. Which guarantees remain conditional or unestablished?
-
-Support each answer with actual implementation and verification evidence.
+The 15 questions of §19.6 were not individually answered by the executing agent. Honest status: the formal side of the retry guarantees (model checking, trace conformance, per-invariant negative controls) is now established for all six models; the production-side questions (which commands are admitted, transaction participation of their effects, registration recovery, tenant-identity mutation, credential-bearing commands, primary-failure provenance, replay consistency) inherit Round 8's §27.2/27.5 answers and remain subject to the pending human correspondence acceptance (WF015). No new production retry guarantee is claimed as directly conformance-checked beyond the trace stages in §19.5.
 
 ### 19.7 Shared review skill improvements
 
-Report:
-
-- Exact shared skill files modified.
-- Original methodology weaknesses.
-- Generalizable review techniques added.
-- Historical regression cases.
-- Independent transfer cases.
-- Baseline results.
-- Revised-skill results.
-- False positives and missed findings.
-- Review cost where material.
-- Evaluation limitations.
-- Remaining improvements.
-
-Include actual comparative evidence.
-
-Do not present repository regression controls as proof of shared skill improvement.
+Not done by this round. No shared skill files were modified in `bcf3d881`/`25c4fc54`, and no comparative baseline/revised-skill evaluation was run. The one subagent review (fresh context, radiance / muse-glimmer) caught the `EffectJournalCorrespondence`, `RetryIsolation`, `TypeOK` and remaining-IF gaps, but a single review is not a comparative evaluation, and repository controls are not proof of shared-skill improvement.
 
 ### 19.8 Remaining limitations
 
-Identify all remaining production defects, tooling limitations, conditional guarantees, unenforced assumptions and pending human decisions.
-
-Clearly distinguish an incomplete engineering obligation from an outstanding operator acceptance decision.
+- Human correspondence acceptance (WF015) remains pending for transaction, pipeline and audit. The six unsatisfied acceptance requirements are all of the form "missing current accepted review <scenario>-correspondence" — mechanical execution is complete; acceptance is not conflated with it. No human acceptance is fabricated here.
+- `evidence/` is gitignored, so the acceptance files are on disk only; the committed, pushed record is `formal/verification/requirements.json` plus the `.tla`/`.cfg` sources.
+- §§6–7, 12–13 of the prompt (transactional boundary inventory, registration correctness, shared review skill engineering and comparative evaluation) remain open obligations, not closed by this round.
+- The executing agent's chat claim of "112 stages, 0 mismatches" is consistent with `formal/verification/requirements.json` (112 requirements: 29 `passed`, 83 `rejected`, all as declared) and with the four `acceptance.json` files (8 + 66 + 20 + 18 = 112), but acceptance is `not-accepted` for three of the four scenarios for the WF015 reason above.
 
 ## 20. Round 9 closure criteria
 
