@@ -47,7 +47,9 @@ EXTENDS Integers, FiniteSets
 
 CONSTANTS
     CommitOnFailure,  \* TRUE: the commit path requires handler success.
-    ProtocolEnabled   \* TRUE: protocol attempts enabled; FALSE disables all witnesses.
+    ProtocolEnabled,  \* TRUE: protocol attempts enabled; FALSE disables all witnesses.
+    RollbackKeepsEffects,  \* TRUE: rollback keeps the handler's effect (defect world).
+    AllowEffect2           \* TRUE: handler writes effect 2, outside the modelled domain (defect world).
 
 VARIABLES
     txState,          \* "None"|"Open"|"Committing"|"Committed"|"RolledBack"
@@ -78,7 +80,7 @@ HandlerSuccess ==
     /\ txState = "Open"
     /\ handlerResult = "Pending"
     /\ handlerResult' = "Success"
-    /\ effects' = {1}
+    /\ effects' = (IF AllowEffect2 THEN {2} ELSE {1})
     /\ UNCHANGED txState
 
 HandlerFailure ==
@@ -93,7 +95,7 @@ HandlerFailure ==
    regression fixture: the same model with the gate removed. *)
 Commit ==
     /\ txState = "Open"
-    /\ CommitOnFailure => handlerResult = "Success"
+    /\ (CommitOnFailure => handlerResult = "Success")
     /\ txState' = "Committing"
     /\ UNCHANGED <<handlerResult, effects>>
 
@@ -109,7 +111,7 @@ CommitConfirmed ==
 Rollback ==
     /\ txState = "Open"
     /\ txState' = "RolledBack"
-    /\ effects' = {}
+    /\ effects' = (IF RollbackKeepsEffects THEN effects ELSE {})
     /\ UNCHANGED handlerResult
 
 Next ==

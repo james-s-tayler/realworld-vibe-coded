@@ -157,7 +157,9 @@ CONSTANTS
     ResultDrift,                \* TRUE: a Critical result propagates as Unavailable.
     PrematureResponse,          \* TRUE: success response before commit confirmation.
     ExceptionHandlingOutermost,  \* TRUE: infra exceptions converted, not escaping.
-    WitnessActionsEnabled       \* TRUE: request entry enabled; FALSE disables all request witnesses.
+    WitnessActionsEnabled,       \* TRUE: request entry enabled; FALSE disables all request witnesses.
+    UnconvertedHandlerException,  \* TRUE: a handler exception escapes unconverted (defect world).
+    ResponseDrift                \* TRUE: the propagated result is re-stated as Success (defect world).
 
 VARIABLES
     reqKind,            \* "None"|"Command"|"Query"
@@ -255,8 +257,8 @@ EnterTransaction ==
        \/ (ReorderEntryOrder /\ pos = "ExceptionHandling")
     /\ pos' = "Transaction"
     /\ entered' = Append(entered, "Transaction")
-    /\ txOpened' = IF reqKind = "Query" THEN QueryOpensTransaction ELSE TRUE
-    /\ txOutcome' = IF reqKind = "Command" THEN "Pending" ELSE "None"
+    /\ txOpened' = (IF reqKind = "Query" THEN QueryOpensTransaction ELSE TRUE)
+    /\ txOutcome' = (IF reqKind = "Command" THEN "Pending" ELSE "None")
     /\ UNCHANGED <<reqKind, resultRecorded, resultPropagated, converted,
                    escaped, infraFailed, handlerException, responseSent,
                    queryWrites>>
@@ -387,8 +389,8 @@ HandlerThrows(mapped) ==
     /\ pos = "Handler"
     /\ resultRecorded = "Pending"
     /\ handlerException' = TRUE
-    /\ converted' = TRUE
-    /\ resultRecorded' = IF MapExceptionToSuccess THEN "Success" ELSE mapped
+    /\ converted' = (IF UnconvertedHandlerException THEN FALSE ELSE TRUE)
+    /\ resultRecorded' = (IF MapExceptionToSuccess THEN "Success" ELSE mapped)
     /\ UNCHANGED <<reqKind, pos, entered, resultPropagated, escaped,
                    infraFailed, txOpened, txOutcome, responseSent, queryWrites>>
 
@@ -416,16 +418,16 @@ QueryHandlerWrite ==
 HandlerDone ==
     /\ pos = "Handler"
     /\ resultRecorded # "Pending"
-    /\ pos' = IF ReorderEntryOrder THEN "RetTransaction" ELSE "RetExceptionHandling"
+    /\ pos' = (IF ReorderEntryOrder THEN "RetTransaction" ELSE "RetExceptionHandling")
     /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
                    converted, escaped, infraFailed, handlerException,
                    txOpened, txOutcome, responseSent, queryWrites>>
 
 ExitExceptionHandling ==
     /\ pos = "RetExceptionHandling"
-    /\ pos' = IF ReorderEntryOrder THEN "RetLogging"
-              ELSE IF reqKind = "Query" THEN "RetLogging"
-              ELSE "RetTransaction"
+    /\ pos' = (IF ReorderEntryOrder THEN "RetLogging"
+              ELSE (IF reqKind = "Query" THEN "RetLogging"
+              ELSE "RetTransaction"))
        \* The query's unwind goes AROUND the transaction exit: the query
        \* opened no transaction (the pass-through), so there is no
        \* transaction to exit — the transaction behavior's unwind is
@@ -447,7 +449,7 @@ DecideTransaction ==
     /\ reqKind = "Command"
     /\ resultRecorded # "Pending"
     /\ txOutcome = "Pending"
-    /\ txOutcome' = IF IsSuccess(resultRecorded) THEN "Committed" ELSE "RolledBack"
+    /\ txOutcome' = (IF IsSuccess(resultRecorded) THEN "Committed" ELSE "RolledBack")
     /\ UNCHANGED <<reqKind, pos, entered, resultRecorded, resultPropagated,
                    converted, escaped, infraFailed, handlerException,
                    txOpened, responseSent, queryWrites>>
@@ -456,9 +458,9 @@ DecideTransaction ==
 ExitFromTransaction ==
     /\ pos = "RetTransaction"
     /\ (reqKind = "Query" \/ txOutcome # "Pending")
-    /\ pos' = IF SkipLogging THEN "RetTracing"
-              ELSE IF ReorderEntryOrder THEN "RetExceptionHandling"
-              ELSE "RetLogging"
+    /\ pos' = (IF SkipLogging THEN "RetTracing"
+              ELSE (IF ReorderEntryOrder THEN "RetExceptionHandling"
+              ELSE "RetLogging"))
     /\ UNCHANGED <<reqKind, entered, resultRecorded, resultPropagated,
                    converted, escaped, infraFailed, handlerException,
                    txOpened, txOutcome, responseSent, queryWrites>>
@@ -477,8 +479,9 @@ ExitTracing ==
     /\ pos = "RetTracing"
     /\ pos' = "PipelineDone"
     /\ resultPropagated' =
-        IF ResultDrift /\ resultRecorded = "Critical" THEN "Unavailable"
-        ELSE resultRecorded
+        (IF ResponseDrift THEN "Success"
+         ELSE IF ResultDrift /\ resultRecorded = "Critical" THEN "Unavailable"
+         ELSE resultRecorded)
     /\ UNCHANGED <<reqKind, entered, resultRecorded, converted, escaped,
                    infraFailed, handlerException, txOpened, txOutcome,
                    responseSent, queryWrites>>
@@ -526,14 +529,14 @@ InfraExceptionAt(kind) ==
        \/ (kind = "rollback" /\ pos = "RetTransaction" /\ resultRecorded # "Pending"
            /\ ~IsSuccess(resultRecorded))
     /\ infraFailed' = TRUE
-    /\ IF ExceptionHandlingOutermost
+    /\ (IF ExceptionHandlingOutermost
        THEN /\ converted' = TRUE
             /\ resultRecorded' = "Critical"
             /\ UNCHANGED <<escaped, pos, txOutcome>>
        ELSE /\ escaped' = TRUE
             /\ pos' = "Escaped"
             /\ txOutcome' = "Escaped"
-            /\ UNCHANGED <<converted, resultRecorded>>
+            /\ UNCHANGED <<converted, resultRecorded>>)
     /\ UNCHANGED <<reqKind, entered, resultPropagated, handlerException,
                    txOpened, responseSent, queryWrites>>
 

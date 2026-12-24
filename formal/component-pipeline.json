@@ -140,11 +140,87 @@
         "query"
       ]
     },
-    { "id": "pipeline-witness-query-completed", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessQueryCompleted.cfg" },
-    { "id": "pipeline-witness-committed-success", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessCommittedSuccess.cfg" },
-    { "id": "pipeline-witness-committed-without-response", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessCommittedWithoutResponse.cfg" },
-    { "id": "pipeline-witness-escaped-error", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessEscapedError.cfg" },
-    { "id": "pipeline-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["RequestPipeline.tla"], "config": "PipelineWitnessDisabled.cfg" }
+    {
+      "id": "pipeline-witness-query-completed",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineWitnessQueryCompleted.cfg"
+    },
+    {
+      "id": "pipeline-witness-committed-success",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineWitnessCommittedSuccess.cfg"
+    },
+    {
+      "id": "pipeline-witness-committed-without-response",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineWitnessCommittedWithoutResponse.cfg"
+    },
+    {
+      "id": "pipeline-witness-escaped-error",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineWitnessEscapedError.cfg"
+    },
+    {
+      "id": "pipeline-witness-disabled",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineWitnessDisabled.cfg"
+    },
+    {
+      "id": "pipeline-control-bypass",
+      "kind": "tlc",
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineControlBypass.cfg",
+      "depends_on": [
+        "pipeline-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "pipeline-control-unconverted",
+      "kind": "tlc",
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineControlUnconverted.cfg",
+      "depends_on": [
+        "pipeline-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "pipeline-control-response-consistency",
+      "kind": "tlc",
+      "models": [
+        "RequestPipeline.tla"
+      ],
+      "config": "PipelineControlResponseConsistency.cfg",
+      "depends_on": [
+        "pipeline-model"
+      ],
+      "timeout_seconds": 240
+    }
   ],
   "check_obligations": [
     {
@@ -167,9 +243,9 @@
   "obligations": [
     {
       "id": "pipeline-correspondence",
-      "claim": "The recorded execution of the real pipeline corresponds to the RequestPipeline model: each behavior's entry/exit is anchored at its first/last observable statement (e.g. EnterLogging at Stopwatch.StartNew() in LoggingBehavior.Handle), the handler's completion is bound outcome-agnostic (HandlerCompleted — the result branches are hidden; the decision and response path discriminate the outcome), and the recorded phase lifecycle (SendCommandRequest -> EnterLogging -> EnterTransaction -> InvokeHandler -> HandlerCompleted -> DecideTransaction -> ExitFromTransaction -> ExitLogging) conforms. Native TLC outcomes alone do not establish this C# correspondence.",
+      "claim": "The recorded execution of the real pipeline corresponds to the RequestPipeline model: each behavior's entry/exit is anchored at its first/last observable statement (e.g. EnterLogging at Stopwatch.StartNew() in LoggingBehavior.Handle), the handler's completion is bound outcome-agnostic (HandlerCompleted \u2014 the result branches are hidden; the decision and response path discriminate the outcome), and the recorded phase lifecycle (SendCommandRequest -> EnterLogging -> EnterTransaction -> InvokeHandler -> HandlerCompleted -> DecideTransaction -> ExitFromTransaction -> ExitLogging) conforms. Native TLC outcomes alone do not establish this C# correspondence.",
       "assumptions": [
-        "Behavior entry/exit anchors are the first/last observable statement of each behavior — intermediate statements are not capture sites (documented TlaLink capability limit); a behavior's lifecycle is represented by its entry and exit moments.",
+        "Behavior entry/exit anchors are the first/last observable statement of each behavior \u2014 intermediate statements are not capture sites (documented TlaLink capability limit); a behavior's lifecycle is represented by its entry and exit moments.",
         "The pipeline model's exit action covers both commit and rollback exits; ExitFromTransaction is bound to the actual return response; statement, so no database-outcome claim is inferred from application-result telemetry.",
         "One request per workload execution; the trace is prefix-validated (TLMatch)."
       ],

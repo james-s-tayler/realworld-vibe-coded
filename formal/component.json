@@ -3,15 +3,93 @@
   "kind": "project-component",
   "id": "smoke",
   "stages": [
-    { "id": "smoke-model", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "Smoke.cfg" },
-    { "id": "smoke-control", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeControl.cfg" },
-    { "id": "smoke-witnesses", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeLiveness.cfg" },
-    { "id": "smoke-witness-committed", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeWitnessCommitted.cfg" },
-    { "id": "smoke-witness-disabled", "kind": "tlc", "timeout_seconds": 120, "models": ["Smoke.tla"], "config": "SmokeWitnessDisabled.cfg" }
+    {
+      "id": "smoke-model",
+      "kind": "tlc",
+      "timeout_seconds": 120,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "Smoke.cfg"
+    },
+    {
+      "id": "smoke-control",
+      "kind": "tlc",
+      "timeout_seconds": 120,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeControl.cfg"
+    },
+    {
+      "id": "smoke-witnesses",
+      "kind": "tlc",
+      "timeout_seconds": 120,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeLiveness.cfg"
+    },
+    {
+      "id": "smoke-witness-committed",
+      "kind": "tlc",
+      "timeout_seconds": 120,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeWitnessCommitted.cfg"
+    },
+    {
+      "id": "smoke-witness-disabled",
+      "kind": "tlc",
+      "timeout_seconds": 120,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeWitnessDisabled.cfg"
+    },
+    {
+      "id": "smoke-control-rollback",
+      "kind": "tlc",
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeControlRollback.cfg",
+      "depends_on": [
+        "smoke-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "smoke-control-typeok",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "SmokeControlTypeOK.cfg",
+      "depends_on": [
+        "smoke-model"
+      ]
+    }
   ],
   "check_obligations": [
-    { "id": "smoke-safety", "kind": "safety", "scenario": "smoke", "requirements": ["smoke-model"] },
-    { "id": "smoke-progress", "kind": "progress", "scenario": "smoke", "requirements": ["smoke-witnesses"] }
+    {
+      "id": "smoke-safety",
+      "kind": "safety",
+      "scenario": "smoke",
+      "requirements": [
+        "smoke-model"
+      ]
+    },
+    {
+      "id": "smoke-progress",
+      "kind": "progress",
+      "scenario": "smoke",
+      "requirements": [
+        "smoke-witnesses"
+      ]
+    }
   ],
   "obligations": []
 }

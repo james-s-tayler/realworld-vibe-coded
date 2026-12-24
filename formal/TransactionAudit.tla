@@ -413,11 +413,11 @@ WriteOutcomeRecord(status) ==
                                                \* The audit-failure trace stage
                                                \* checks with the knob on.
     /\ outcomeRecordCount' =
-        IF status \in {"Committed", "RolledBack"}
-        THEN outcomeRecordCount + IF DuplicateOutcomeRecord THEN 2 ELSE 1
-        ELSE outcomeRecordCount
+        (IF status \in {"Committed", "RolledBack"}
+        THEN outcomeRecordCount + (IF DuplicateOutcomeRecord THEN 2 ELSE 1)
+        ELSE outcomeRecordCount)
     /\ outcomeStatus' =
-        IF status \in {"Committed", "RolledBack"} THEN status ELSE outcomeStatus
+        (IF status \in {"Committed", "RolledBack"} THEN status ELSE outcomeStatus)
     /\ outcomeRecordMissing' = (status \in {"Absent", "NoRecord"})
     /\ phase' = "Settled"
     /\ UNCHANGED <<attemptNo, handlerResult, dbOutcome, entityEventCount,
@@ -485,11 +485,11 @@ LoseOutcomeRecord ==
 ReadAudit ==
     /\ phase \in {"Settled", "Died"}
     /\ verdict' =
-        IF outcomeStatus = "Committed" THEN "Success"
-        ELSE IF outcomeStatus = "RolledBack" THEN "RolledBack"
-        ELSE IF outcomeRecordMissing THEN
-            IF MisreadMissingAsSuccess THEN "Success" ELSE "Unknown"
-        ELSE verdict
+        (IF outcomeStatus = "Committed" THEN "Success"
+        ELSE (IF outcomeStatus = "RolledBack" THEN "RolledBack"
+        ELSE (IF outcomeRecordMissing THEN
+            (IF MisreadMissingAsSuccess THEN "Success" ELSE "Unknown")
+        ELSE verdict)))
     /\ UNCHANGED <<attemptNo, phase, handlerResult, dbOutcome,
                    entityEventCount, entityEventsUntagged, correlationOk,
                    outcomeStatus, outcomeRecordCount, outcomeRecordMissing,

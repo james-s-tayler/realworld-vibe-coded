@@ -6,7 +6,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS AllowPayloadMismatch, AllowPrincipalMismatch, AllowCrossTenantReplay,
-          AllowMissingReservation, AllowDuplicateReservation
+          AllowMissingReservation, AllowDuplicateReservation, AllowJournalOnlyCommit
 
 VARIABLES admitted, journal, effects, observations, effectCommits
 
@@ -68,9 +68,11 @@ ReserveAndCommit(commandId, tenantId, principalId, payload) ==
           {[commandId |-> commandId, tenantId |-> tenantId,
             principalId |-> principalId, payload |-> payload,
             state |-> "Committed"]}
-    /\ effects' = effects \cup {[commandId |-> commandId,
-          tenantId |-> tenantId]}
-    /\ effectCommits' = effectCommits + 1
+    /\ effects' = (IF AllowJournalOnlyCommit THEN effects
+                   ELSE effects \cup {[commandId |-> commandId,
+                          tenantId |-> tenantId]})
+    /\ effectCommits' = (IF AllowJournalOnlyCommit THEN effectCommits
+                         ELSE effectCommits + 1)
     /\ UNCHANGED <<admitted, observations>>
 
 \* Replay returns the persisted outcome without executing the handler again.
@@ -109,6 +111,17 @@ CrossTenantReplay(commandId) ==
     /\ effectCommits' = effectCommits + 1
     /\ UNCHANGED <<admitted, journal, observations>>
 
+\* Defect-world control: a second effect for the same tenant/command under
+\* a different principal — the journal key collapses only when the principal
+\* is part of the effect identity, so JournalKeyUniqueness must catch it.
+DuplicateEffectRecord(commandId, tenantId, principalId) ==
+    /\ AllowDuplicateReservation
+    /\ effectCommits < 3
+    /\ effects' = effects \cup {[commandId |-> commandId,
+          tenantId |-> tenantId, principalId |-> principalId]}
+    /\ effectCommits' = effectCommits + 1
+    /\ UNCHANGED <<admitted, journal, observations>>
+
 MissingReservationEffect(commandId, tenantId) ==
     /\ AllowMissingReservation
     /\ effectCommits < 3
@@ -126,6 +139,7 @@ Next ==
     \/ ReplayCommitted(commandId, tenantId, principalId, payload)
     \/ PayloadMismatch(commandId, tenantId) \/ PrincipalMismatch(commandId, tenantId)
     \/ CrossTenantReplay(commandId) \/ MissingReservationEffect(commandId, tenantId)
+    \/ DuplicateEffectRecord(commandId, tenantId, principalId)
 
 Spec == Init /\ [][Next]_vars
 

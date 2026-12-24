@@ -241,49 +241,63 @@
       "id": "command-journal-model",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournal.cfg"
     },
     {
       "id": "command-journal-control-payload",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalControlPayload.cfg"
     },
     {
       "id": "command-journal-control-principal",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalControlPrincipal.cfg"
     },
     {
       "id": "command-journal-control-tenant",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalControlTenant.cfg"
     },
     {
       "id": "command-journal-control-missing-reservation",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalControlMissingReservation.cfg"
     },
     {
       "id": "command-journal-control-duplicate-reservation",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalControlDuplicateReservation.cfg"
     },
     {
       "id": "command-journal-witness",
       "kind": "tlc",
       "timeout_seconds": 240,
-      "models": ["CommandJournal.tla"],
+      "models": [
+        "CommandJournal.tla"
+      ],
       "config": "CommandJournalWitness.cfg"
     },
     {
@@ -510,11 +524,255 @@
         "pre-cancelled"
       ]
     },
-    { "id": "transaction-witness-committed", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessCommitted.cfg" },
-    { "id": "transaction-witness-rolled-back", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessRolledBack.cfg" },
-    { "id": "transaction-witness-retried", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessRetried.cfg" },
-    { "id": "transaction-witness-ambiguous", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessAmbiguous.cfg" },
-    { "id": "transaction-witness-disabled", "kind": "tlc", "timeout_seconds": 240, "models": ["TransactionProtocol.tla"], "config": "TransactionWitnessDisabled.cfg" }
+    {
+      "id": "transaction-witness-committed",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessCommitted.cfg"
+    },
+    {
+      "id": "transaction-witness-rolled-back",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessRolledBack.cfg"
+    },
+    {
+      "id": "transaction-witness-retried",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessRetried.cfg"
+    },
+    {
+      "id": "transaction-witness-ambiguous",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessAmbiguous.cfg"
+    },
+    {
+      "id": "transaction-witness-disabled",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessDisabled.cfg"
+    },
+    {
+      "id": "retry-control-budget",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlBudget.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-attempt-identity",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlAttemptIdentity.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-ambiguous",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlAmbiguous.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-at-most-once",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlAtMostOnce.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-atomic",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlAtomic.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-no-false-success",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlNoFalseSuccess.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-no-false-failure",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlNoFalseFailure.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-replay-consistency",
+      "kind": "tlc",
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlReplayConsistency.cfg",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "command-journal-control-key-uniqueness",
+      "kind": "tlc",
+      "models": [
+        "CommandJournal.tla"
+      ],
+      "config": "CommandJournalControlKeyUniqueness.cfg",
+      "depends_on": [
+        "command-journal-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "command-journal-control-replay-safety",
+      "kind": "tlc",
+      "models": [
+        "CommandJournal.tla"
+      ],
+      "config": "CommandJournalControlReplaySafety.cfg",
+      "depends_on": [
+        "command-journal-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "transaction-control-single-terminal",
+      "kind": "tlc",
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlSingleTerminal.cfg",
+      "depends_on": [
+        "transaction-model"
+      ],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "retry-control-retry-isolation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlRetryIsolation.cfg",
+      "depends_on": [
+        "retry-model"
+      ]
+    },
+    {
+      "id": "retry-control-typeok",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryControlTypeOK.cfg",
+      "depends_on": [
+        "retry-model"
+      ]
+    },
+    {
+      "id": "command-journal-control-effect-correspondence",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "CommandJournal.tla"
+      ],
+      "config": "CommandJournalControlEffectCorrespondence.cfg",
+      "depends_on": [
+        "command-journal-model"
+      ]
+    },
+    {
+      "id": "transaction-control-typeok",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionControlTypeOK.cfg",
+      "depends_on": [
+        "transaction-model"
+      ]
+    },
+    {
+      "id": "transaction-witness-cancellation",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessCancellation.cfg",
+      "depends_on": [
+        "transaction-model"
+      ]
+    },
+    {
+      "id": "transaction-witness-cleanup",
+      "kind": "tlc",
+      "timeout_seconds": 240,
+      "models": [
+        "TransactionProtocol.tla"
+      ],
+      "config": "TransactionWitnessCleanup.cfg",
+      "depends_on": [
+        "transaction-model"
+      ]
+    }
   ],
   "check_obligations": [
     {
@@ -538,13 +796,13 @@
   "obligations": [
     {
       "id": "transaction-correspondence",
-      "claim": "The recorded executions of the real C# — TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload — correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome; commit-ack-lost: the commit statement applies and then loses the acknowledgement — the fault capture fires at the SAME bound statement, the record claims no classification with the CommitIssued fact, and the workload independently observes the committed effect surviving; missing-disposal: the commit completes normally and the actual transaction disposal faults, producing DisposeFails with disposed = FALSE and ownedTx = TRUE before the committed outcome settles) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 §2 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token — the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE — no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
+      "claim": "The recorded executions of the real C# \u2014 TransactionBehavior.cs + UnitOfWork.cs compiled by TlaLink and driven by the TransactionTrace.cs workload \u2014 correspond to the TransactionProtocol model: the attempt lifecycle (begin -> transaction creation -> handler execution -> outcome-agnostic completion -> result branch -> commit/rollback -> settle) is observed at the bound statements; the result branches are hidden but discriminated by the recorded commit/rollback path and the branch guards; and the failure executions (result-failure: rollback observed at the branch's post-rollback log; commit-failure: commit fault honestly classified as an unknown database outcome; commit-ack-lost: the commit statement applies and then loses the acknowledgement \u2014 the fault capture fires at the SAME bound statement, the record claims no classification with the CommitIssued fact, and the workload independently observes the committed effect surviving; missing-disposal: the commit completes normally and the actual transaction disposal faults, producing DisposeFails with disposed = FALSE and ownedTx = TRUE before the committed outcome settles) are valid model executions. Native TLC outcomes alone do not establish this C# correspondence. Round-5 \u00a72 adds the admission-boundary execution: the pre-cancelled trace drives the real pipeline with an already-cancelled request token \u2014 the guard's early return (CancelBeforeEntry) fires, the handler never runs, and the terminal observation is CommandSettled NoRecord (no attempt, no transaction, no record); the control replays the round-4 defect world (PreCancelledAdmitted = TRUE \u2014 no guard) and must fail the witness PreCancelledSettlesUnrecorded.",
       "assumptions": [
-        "One request per workload execution; the trace is prefix-validated (TLMatch) — steps after the last recorded event are not required.",
-        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report §5).",
+        "One request per workload execution; the trace is prefix-validated (TLMatch) \u2014 steps after the last recorded event are not required.",
+        "Documented TlaLink capability limits: lambda-carrying statements are not capture sites, `await using` declarations are not completion points, `if` statements are not capturable; each binding deviation lands on a semantically equivalent moment (recorded in scope.json's hidden_actions and the verification report \u00a75).",
         "The sql-retry workload invokes the production AppDbContextExtensions.UseResilientSqlServer through the referenced Server.Infrastructure assembly. AppDbContextExtensions.cs and AppDbContext.cs are fingerprinted as review inputs rather than duplicated Roslyn sources, avoiding source/reference type ambiguity.",
-        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard — the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard.",
-        "The commit-ack-lost workload's fault injection (the AckLostTransactionProxy applying the real commit inside the bound statement, then faulting) stands in for SQL Server's timing-dependent real acknowledgement loss: it establishes the FRAMEWORK's reaction (no classification, the CommitIssued fact, the surviving effect), not the provider's behaviour. The bound fault capture (CommitFaultObserved) observes the statement's fault, not whether the effects landed — the model's CommitAckLost world (Ambiguous) is the environment's ambiguous commit; OutcomeSoundness forbids reporting it as a known outcome."
+        "The commit-failure workload closes the physical connection, so the catch branch's rollback throws before Discard \u2014 the persisted record carries no TransactionStatus; the workload asserts that actual behaviour, not the intended discard.",
+        "The commit-ack-lost workload's fault injection (the AckLostTransactionProxy applying the real commit inside the bound statement, then faulting) stands in for SQL Server's timing-dependent real acknowledgement loss: it establishes the FRAMEWORK's reaction (no classification, the CommitIssued fact, the surviving effect), not the provider's behaviour. The bound fault capture (CommitFaultObserved) observes the statement's fault, not whether the effects landed \u2014 the model's CommitAckLost world (Ambiguous) is the environment's ambiguous commit; OutcomeSoundness forbids reporting it as a known outcome."
       ],
       "inputs": [
         "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",

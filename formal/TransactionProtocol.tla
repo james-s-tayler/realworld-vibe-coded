@@ -249,12 +249,14 @@ CONSTANTS
     RetryCarriesState,          \* TRUE: a retry inherits the previous attempt's state.
     ProtocolEnabled,            \* TRUE: requests begin attempts (progress knob).
     PreCancelledAdmitted,       \* TRUE: no entry guard — cancelled requests still begin (defect world).
-    CancelAtEntry               \* TRUE: the environment may cancel before any attempt — the
+    CancelAtEntry,              \* TRUE: the environment may cancel before any attempt — the
                                 \* race the admission guard resolves. FALSE in the liveness
                                 \* world: the attempt narrative assumes the request is not
                                 \* cancelled at entry (the guard path is verified by the trace
                                 \* stage and the pre-cancelled control, not by the
                                 \* attempt-narrative witnesses).
+    AllowDoubleTerminal         \* TRUE: a second durable observation may record a
+                                \* different terminal outcome for the same attempt (defect world).
 
 VARIABLES
     attemptNo,          \* 0 = no attempt begun; 1..MaxAttempts the current attempt
@@ -382,8 +384,8 @@ RetryAttempt(n) ==
     /\ n < MaxAttempts
     /\ attemptNo' = n + 1
     /\ txState' = "Opening"
-    /\ handlerResult' = IF RetryCarriesState THEN handlerResult ELSE "Pending"
-    /\ dbOutcome' = IF RetryCarriesState THEN dbOutcome ELSE "None"
+    /\ handlerResult' = (IF RetryCarriesState THEN handlerResult ELSE "Pending")
+    /\ dbOutcome' = (IF RetryCarriesState THEN dbOutcome ELSE "None")
     /\ actualDbOutcome' = "None"
     /\ observedOutcome' = "Unobserved"   \* the new attempt's handler has not run
     /\ ownedTx' = FALSE
@@ -716,9 +718,9 @@ CommitFaultObserved ==
        durable commit while leaving the application state unchanged. *)
     /\ actualDbOutcome \in {"None", "Committed"}
     /\ dbOutcome' = "Ambiguous"
-    /\ committedOutcome' = IF MisreportAmbiguousAsRolledBack
-                           THEN IF actualDbOutcome = "Committed" THEN "RolledBack" ELSE "None"
-                           ELSE "None"
+    /\ committedOutcome' = (IF MisreportAmbiguousAsRolledBack
+                           THEN (IF actualDbOutcome = "Committed" THEN "RolledBack" ELSE "None")
+                           ELSE "None")
     /\ auditDiscarded' = TRUE
     /\ txState' = "Disposing"
     /\ UNCHANGED <<attemptNo, handlerResult, committedAttempts, rolledBackAttempts,
@@ -751,40 +753,40 @@ CommitFaultRollback ==
 (* @link {"bind":[{"id":"ConduitTransaction::DurableCommitObserved","source":{"symbol":"M:Program.Main(System.String[])","syntax":"LocalDeclarationStatement","tokens":"string durableDatabaseOutcome = durableAuthorCount > 0 ? \"Committed\" : \"RolledBack\";"}}],"capture":[{"binding":"ConduitTransaction::DurableCommitObserved","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition","arguments":["durableDatabaseOutcome"]}]} *)
 DurableCommitObserved(outcome) ==
     /\ txState = "AttemptDone"
-    /\ dbOutcome = "Ambiguous"
+    /\ (AllowDoubleTerminal \/ dbOutcome = "Ambiguous")
     /\ IsSuccess(handlerResult)
     /\ outcome \in {"Committed", "RolledBack"}
     (* A correct read reveals the current attempt's pre-existing durable
        fact.  The durable sets, not the application's Ambiguous knowledge,
        constrain the result; observation therefore cannot manufacture it. *)
-    /\ (~ObservationManufacturesHistory => outcome = actualDbOutcome)
-    /\ (~ObservationManufacturesHistory =>
-           ((outcome = "Committed" <=> attemptNo \in durableCommittedAttempts) /\
-            (outcome = "RolledBack" <=> attemptNo \in durableRolledBackAttempts)))
+    /\ ((~ObservationManufacturesHistory => (AllowDoubleTerminal \/ outcome = actualDbOutcome)))
+    /\ ((~ObservationManufacturesHistory =>
+           ((AllowDoubleTerminal \/ (outcome = "Committed" <=> attemptNo \in durableCommittedAttempts)) /\
+            (AllowDoubleTerminal \/ (outcome = "RolledBack" <=> attemptNo \in durableRolledBackAttempts)))))
     (* The defect world permits a committed read without durable history. *)
-    /\ (ObservationManufacturesHistory /\ outcome = "Committed") =>
-           attemptNo \notin durableCommittedAttempts
+    /\ ((ObservationManufacturesHistory /\ outcome = "Committed") =>
+           attemptNo \notin durableCommittedAttempts)
     /\ dbOutcome' = outcome
-    /\ actualDbOutcome' = IF ObservationManufacturesHistory THEN outcome ELSE actualDbOutcome
-    /\ durableCommittedAttempts' = IF ObservationManufacturesHistory /\ outcome = "Committed"
+    /\ actualDbOutcome' = (IF ObservationManufacturesHistory THEN outcome ELSE actualDbOutcome)
+    /\ durableCommittedAttempts' = (IF ObservationManufacturesHistory /\ outcome = "Committed"
                                    THEN durableCommittedAttempts \cup {attemptNo}
-                                   ELSE durableCommittedAttempts
-    /\ durableRolledBackAttempts' = IF ObservationManufacturesHistory /\ outcome = "RolledBack"
+                                   ELSE durableCommittedAttempts)
+    /\ durableRolledBackAttempts' = (IF ObservationManufacturesHistory /\ outcome = "RolledBack"
                                     THEN durableRolledBackAttempts \cup {attemptNo}
-                                    ELSE durableRolledBackAttempts
+                                    ELSE durableRolledBackAttempts)
     (* Only the defect world may manufacture durable business history. *)
-    /\ effects1Commits' = IF ObservationManufacturesHistory /\ outcome = "Committed" /\
+    /\ effects1Commits' = (IF ObservationManufacturesHistory /\ outcome = "Committed" /\
                                attemptNo \notin durableCommittedAttempts
-                          THEN effects1Commits + 1 ELSE effects1Commits
-    /\ effects2Commits' = IF ObservationManufacturesHistory /\ outcome = "Committed" /\
+                          THEN effects1Commits + 1 ELSE effects1Commits)
+    /\ effects2Commits' = (IF ObservationManufacturesHistory /\ outcome = "Committed" /\
                                attemptNo \notin durableCommittedAttempts
-                          THEN effects2Commits + 1 ELSE effects2Commits
-    /\ committedAttempts' = IF outcome = "Committed"
-                            THEN committedAttempts \cup {attemptNo} ELSE committedAttempts
-    /\ rolledBackAttempts' = IF outcome = "RolledBack"
-                             THEN rolledBackAttempts \cup {attemptNo} ELSE rolledBackAttempts
-    /\ observationChangedEffects' = ObservationManufacturesHistory /\ outcome = "Committed" /\
-                                        attemptNo \notin durableCommittedAttempts
+                          THEN effects2Commits + 1 ELSE effects2Commits)
+    /\ committedAttempts' = (IF outcome = "Committed"
+                            THEN committedAttempts \cup {attemptNo} ELSE committedAttempts)
+    /\ rolledBackAttempts' = (IF outcome = "RolledBack"
+                             THEN rolledBackAttempts \cup {attemptNo} ELSE rolledBackAttempts)
+    /\ observationChangedEffects' = (ObservationManufacturesHistory /\ outcome = "Committed" /\
+                                        attemptNo \notin durableCommittedAttempts)
     /\ UNCHANGED <<txState, attemptNo, handlerResult, committedOutcome, cancelled,
                    cancelDuringCleanup, ownedTx, auditDiscarded, disposed, observedOutcome>>
 
@@ -851,7 +853,7 @@ CancelDuringCleanupAction ==
     /\ txState = "RollingBack"
     /\ cancelled' = TRUE
     /\ cancelDuringCleanup' = TRUE
-    /\ IF CancelAbandonsCleanup
+    /\ (IF CancelAbandonsCleanup
        THEN txState' = "AttemptDone"
             /\ dbOutcome' = "None"
             /\ committedOutcome' = "None"
@@ -867,7 +869,7 @@ CancelDuringCleanupAction ==
                        rolledBackAttempts, durableCommittedAttempts,
                        durableRolledBackAttempts, effects1Commits, effects2Commits,
                        auditDiscarded, actualDbOutcome, observedOutcome,
-                       observationChangedEffects>>
+                       observationChangedEffects>>)
 
 (* The environment's cancellation: the client disconnects (or the request's
    token fires). Round-5 §2: at entry (attemptNo = 0) the cancellation is
@@ -1100,8 +1102,7 @@ TransactionCleanup ==
 (* Cancellation cannot silently abandon required cleanup: an attempt
    whose cleanup raced the token settles with a recorded outcome —
    never with the outcome silently dropped. *)
-CancellationSafety ==
-    (txState = "AttemptDone" /\ cancelDuringCleanup)
+CancellationSafety == (txState = "AttemptDone" /\ cancelDuringCleanup)
         => dbOutcome \in {"Committed", "RolledBack", "Ambiguous"}
 
 (* Retry isolation: an attempt in its opening phase carries fresh
@@ -1127,8 +1128,7 @@ NoDuplicateEffects ==
    attempt's durable record. Effect counters may contain earlier attempts,
    so the per-attempt sets are the sound identity boundary. Independent
    observation updates those sets idempotently. *)
-OutcomeSoundness ==
-    (dbOutcome = "Ambiguous" => committedOutcome = "None") /\
+OutcomeSoundness == (dbOutcome = "Ambiguous" => committedOutcome = "None") /\
     (dbOutcome = "Committed" => attemptNo \in committedAttempts) /\
     (dbOutcome = "RolledBack" => attemptNo \in rolledBackAttempts)
 

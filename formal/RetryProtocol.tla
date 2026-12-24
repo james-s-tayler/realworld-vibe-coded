@@ -16,7 +16,8 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS MaxAttempts, RetryEnabled, BlindReplayAllowed,
           RetryAfterCancellationAllowed, ReconcileAvailable, UniqueEffect,
           AllowPayloadMismatch, AllowCrossTenantReplay, AllowDeterministicRetry,
-          AllowAuditOmission
+          AllowAuditOmission, RetryReusesAttemptId, AllowBlindReconcile,
+          AllowFalseSuccessReconcile, AllowFalseFailureReconcile, AllowOutcomeDrift, RetryCarriesEffect
 
 VARIABLES attemptNo, phase, failureClass, retryCause, cancelled,
           retryAfterCancellation, effectCommits, attemptEffect,
@@ -136,7 +137,7 @@ DeterministicFailure ==
     /\ failureClass = "None"
     /\ phase' = "Terminal"
     /\ failureClass' = "Deterministic"
-    /\ commandOutcome' = IF effectCommits = 0 THEN "RolledBack" ELSE "Ambiguous"
+    /\ commandOutcome' = (IF effectCommits = 0 THEN "RolledBack" ELSE "Ambiguous")
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, reconciledOutcome, attemptIds,
@@ -159,7 +160,7 @@ SettleCancelled ==
     /\ cancelled
     /\ phase' = "Terminal"
     /\ failureClass' = "Cancelled"
-    /\ commandOutcome' = IF effectCommits = 0 THEN "None" ELSE "Ambiguous"
+    /\ commandOutcome' = (IF effectCommits = 0 THEN "None" ELSE "Ambiguous")
     /\ auditAttemptIds' = auditAttemptIds \cup {attemptNo}
     /\ UNCHANGED <<attemptNo, retryCause, cancelled, retryAfterCancellation,
                    effectCommits, attemptEffect, reconciledOutcome, attemptIds,
@@ -175,8 +176,8 @@ Retry ==
     /\ (RetryAfterCancellationAllowed \/ ~cancelled)
     /\ phase' = "Running"
     /\ attemptNo' = attemptNo + 1
-    /\ attemptIds' = attemptIds \cup {attemptNo + 1}
-    /\ attemptEffect' = 0
+    /\ attemptIds' = (IF RetryReusesAttemptId THEN attemptIds ELSE attemptIds \cup {attemptNo + 1})
+    /\ attemptEffect' = (IF RetryCarriesEffect THEN attemptEffect ELSE 0)
     /\ failureClass' = "None"
     /\ retryCause' = "Transient"
     /\ retryAfterCancellation' = (retryAfterCancellation \/ cancelled)
@@ -193,8 +194,8 @@ DeterministicRetry ==
     /\ (RetryAfterCancellationAllowed \/ ~cancelled)
     /\ phase' = "Running"
     /\ attemptNo' = attemptNo + 1
-    /\ attemptIds' = attemptIds \cup {attemptNo + 1}
-    /\ attemptEffect' = 0
+    /\ attemptIds' = (IF RetryReusesAttemptId THEN attemptIds ELSE attemptIds \cup {attemptNo + 1})
+    /\ attemptEffect' = (IF RetryCarriesEffect THEN attemptEffect ELSE 0)
     /\ failureClass' = "None"
     /\ retryCause' = "Deterministic"
     /\ retryAfterCancellation' = (retryAfterCancellation \/ cancelled)
@@ -254,8 +255,8 @@ BlindReplay ==
     /\ attemptNo < MaxAttempts
     /\ phase' = "Running"
     /\ attemptNo' = attemptNo + 1
-    /\ attemptIds' = attemptIds \cup {attemptNo + 1}
-    /\ attemptEffect' = 0
+    /\ attemptIds' = (IF RetryReusesAttemptId THEN attemptIds ELSE attemptIds \cup {attemptNo + 1})
+    /\ attemptEffect' = (IF RetryCarriesEffect THEN attemptEffect ELSE 0)
     /\ failureClass' = "None"
     /\ retryCause' = "Ambiguous"
     /\ UNCHANGED <<cancelled, retryAfterCancellation, effectCommits,
@@ -265,7 +266,7 @@ BlindReplay ==
 ReconcileCommitted ==
     /\ phase = "Ambiguous"
     /\ ReconcileAvailable
-    /\ effectCommits > 0
+    /\ (AllowFalseSuccessReconcile \/ effectCommits > 0)
     /\ phase' = "Reconciled"
     /\ commandOutcome' = "Committed"
     /\ reconciledOutcome' = "Committed"
@@ -276,7 +277,7 @@ ReconcileCommitted ==
 ReconcileRolledBack ==
     /\ phase = "Ambiguous"
     /\ ReconcileAvailable
-    /\ effectCommits = 0
+    /\ (AllowFalseFailureReconcile \/ AllowBlindReconcile \/ effectCommits = 0)
     /\ phase' = "Reconciled"
     /\ commandOutcome' = "RolledBack"
     /\ reconciledOutcome' = "RolledBack"
@@ -335,12 +336,24 @@ AuditOmission ==
                    commandOutcome, reconciledOutcome, attemptIds,
                    payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
+\* Defect-world control: a settled outcome is re-reported without
+\* changing the durable effect count — the outcome, not the effect,
+\* is what the invariants must catch.
+OutcomeDrift ==
+    /\ phase = "Committed"
+    /\ AllowOutcomeDrift
+    /\ commandOutcome' = "RolledBack"
+    /\ UNCHANGED <<attemptNo, phase, failureClass, retryCause, cancelled,
+                   retryAfterCancellation, effectCommits, attemptEffect,
+                   reconciledOutcome, attemptIds, auditAttemptIds,
+                   payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
+
 Next == \E commandId \in LogicalIds, tenantId \in Tenants, principalId \in Principals, payload \in Payloads :
           Admit(commandId, tenantId, principalId, payload) \/ Reserve(commandId, tenantId, principalId, payload) \/ ReplayReserved(commandId, tenantId, principalId)
         \/ Begin \/ TransientFailure \/ DeterministicFailure \/ Cancel \/ SettleCancelled \/ Retry \/ DeterministicRetry
         \/ CommitIssued \/ CommitConfirmed \/ CommitAckLost \/ CommitFaultBeforeEffect \/ BlindReplay
         \/ ReconcileCommitted \/ ReconcileRolledBack \/ ReplayCompleted \/ UnsafeReplay
-        \/ PayloadMismatch \/ CrossTenantReplay \/ AuditOmission
+        \/ PayloadMismatch \/ CrossTenantReplay \/ AuditOmission \/ OutcomeDrift
 
 WitnessStateBound ==
     /\ Cardinality(admittedRequests) <= 1
@@ -389,8 +402,7 @@ RetryBudgetSafety == attemptNo <= MaxAttempts /\ Cardinality(attemptIds) = attem
 
 \* Every ordinary retry has a transient cause; blind replay is labelled separately
 \* so it cannot masquerade as proof of retry eligibility.
-RetryEligibility ==
-    (phase = "Running" /\ attemptNo > 1 /\ retryCause # "Ambiguous") => retryCause = "Transient"
+RetryEligibility == (phase = "Running" /\ attemptNo > 1 /\ retryCause # "Ambiguous") => retryCause = "Transient"
 
 RetryIsolation == (phase = "Running" /\ attemptNo > 1) => attemptEffect = 0
 CancellationStopsRetry == ~retryAfterCancellation
@@ -402,8 +414,7 @@ AmbiguousCommitSafety ==
 
 \* Every ended attempt has an audit identity. Unlike the subset relation in
 \* TypeOK, this property fails when the audit updates are removed.
-AuditAttemptCompleteness ==
-    (phase \in {"Failed", "Terminal", "Committed", "Ambiguous", "Reconciled"}) =>
+AuditAttemptCompleteness == (phase \in {"Failed", "Terminal", "Committed", "Ambiguous", "Reconciled"}) =>
       auditAttemptIds = attemptIds
 
 AtMostOnceLogicalCommit == effectCommits <= 1
@@ -417,8 +428,7 @@ AtomicCommandOutcome ==
 
 NoFalseSuccess == commandOutcome = "Committed" => effectCommits > 0
 NoFalseFailure == commandOutcome = "RolledBack" => effectCommits = 0
-ResultReplayConsistency ==
-    (phase = "Terminal" /\ commandOutcome = "Committed") => effectCommits = 1
+ResultReplayConsistency == (phase = "Terminal" /\ commandOutcome = "Committed") => effectCommits = 1
 AttemptIdentityUniqueness == Cardinality(attemptIds) = attemptNo
 
 CommandIdentityIntegrity == ~payloadMismatch
@@ -429,8 +439,7 @@ WitnessRetried == <>(attemptNo >= 2)
 NoRolledBackWitness == ~(phase = "Reconciled" /\ reconciledOutcome = "RolledBack")
 WitnessRolledBackWitness == <>(phase = "Reconciled" /\ reconciledOutcome = "RolledBack")
 ConditionalProgress == (RetryEnabled /\ MaxAttempts > 1) => WitnessRetried
-ConditionalRolledBackProgress ==
-    (ReconcileAvailable /\ UniqueEffect /\ RetryEnabled /\ ~AllowDeterministicRetry) =>
+ConditionalRolledBackProgress == (ReconcileAvailable /\ UniqueEffect /\ RetryEnabled /\ ~AllowDeterministicRetry) =>
       WitnessRolledBackWitness
 
 =============================================================================
