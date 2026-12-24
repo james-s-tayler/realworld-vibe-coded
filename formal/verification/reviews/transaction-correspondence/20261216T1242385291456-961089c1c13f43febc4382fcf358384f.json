@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "08A6FAA45FDE715B2D76AD3C49F0547F045D5F3AD6DB546C5285B9F37A59F3A0",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 4 defect closure landed: D-X (independent bounded cleanup token; transaction creation decoupled from the request token), D-E (exception path records a truthful outcome instead of discarding; audit scope observes the bounded token), D-H (ResultStatus.Canceled, models carry the classification); the workload enforces terminal presence (negative control recorded). Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T12:42:38.5290791+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "5e1b9a244947ac9d2a238237d6105da43c0a40873d1cdd1ffc728413177b7a19",
+    "TransactionTrace.cs": "c89c43a825f3ab050dc9358244e963f56ecbec9dd100eceaf3d77f3514bdb997",
+    "TransactionProtocol.tla": "0d1ad384ac68513904e833266453fe2fa3cd8ed1dca9dd0c36faea58deb79d98",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "32913b48c7815f710487aed12a27a6dbb83418add519ebd57363fca4844f2f75",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "aa42ecc017486f209a40a14401ba156512f8cb12c789de6d563aeb0de2a44f76",
+    "../Docs/System/FormalVerification/verification-report.md": "e078c6af718ac3cda91ef3eaa08ab4bb89d0076fc837ec155b8fa9354e5960d1",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

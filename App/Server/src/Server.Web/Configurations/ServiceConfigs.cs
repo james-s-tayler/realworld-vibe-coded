@@ -128,7 +128,6 @@ public static class ServiceConfigs
     services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler,
       Server.Web.Authorization.SuppressBearerChallengeAuthorizationMiddlewareResultHandler>();
     services.AddMemoryCache();
-    services.AddHttpContextAccessor();
 
     // Add custom health check that verifies database migrations are applied
     services.AddHealthChecks()

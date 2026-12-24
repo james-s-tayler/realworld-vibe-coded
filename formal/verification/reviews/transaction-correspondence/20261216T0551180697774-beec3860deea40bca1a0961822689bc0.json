@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2425AC9016207952FC6BA3CA08936417D0007A990EB56E6D9EE791C3B8CAF05E",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-6 re-record: transaction correspondence unchanged in claim. CommandSettled terminal cross-check intact. The shared workload pipeline registration is now runtime-derived from MediatrConfigs (6.1) and a query mode was added (6.2); the transaction traces re-ran green against the derived registration. Re-fingerprinted against the changed workload, the TransactionBehavior pass-through, and report 13.8.",
+  "recorded_at": "2026-12-16T05:51:18.0696908+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd516aca9f8bcc16b7c6a405b28683b7e1dfe010bca8f3dd26b5236fc84d40b5",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "TransactionTrace.cs": "508a78d7366f231ca7451e067887f603962ff85199a9a69c68b6496dc81cc93a",
+    "TransactionProtocol.tla": "0b1b0405922318d04628dd1bb68531fb56f26e1cecae92d08f5bd77f49bb006f",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../Docs/System/FormalVerification/verification-report.md": "1d4c9f0d11477afcc6faf444683829ff8d3bcb5695142134e3d4c30c034565b8",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

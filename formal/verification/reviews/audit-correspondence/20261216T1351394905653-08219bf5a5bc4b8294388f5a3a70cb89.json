@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "6B61404F941193E0FF26B04AEA50DCD90A6D338D7E6AE2C48C2905F175E4B4B4",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 4 defect closure (batch-3 final bytes): cleanup-bound semantics pinned (F2); GlobalExceptionHandler classifies commit-phase cancellations as 499 (F3); terminal position check \u002B bindings.json drift guard with position negative control (F4); audit-scope comment corrected at source (F1); obligation evidence appended. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T13:51:39.4904802+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "9b444e1a0d683094f0f0f254d5398c7200728089c0bae48e04bc2be3afb5166d",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "TransactionTrace.cs": "15855203b47d250b65d125a6c8a990479d97ef54691afa07194f2220c00c69c0",
+    "TransactionAudit.tla": "444c8f61ae2fee28345f78236fb80793ae64092748f41364d2f76f3b056f5d2c",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "5cf54c64789a71aa1643a5790e22587faaac4f1ebe53a195708e4b1a647494fa",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "41413b37f8d5a7dc7878c12fb01ec380c8ccc7357ad4c72d22f2c36ef1db49fe",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "89737f6716d80d61ac6aca2d3e8549eef66c59c2e177a6ba96e4427b3c580074",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "c247eadbd9d557271a0f5e2f79779ff33553db4bc3dddac7702e488630acae19"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

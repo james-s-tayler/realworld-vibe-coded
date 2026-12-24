@@ -1,0 +1,39 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "95472FDC34C955E6DE5142E087839D1A96813364A6307A158E9781A7444F9B23",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round 8 pending marker: corrected transaction disposal correspondence and journal controls are mechanically verified; genuine human acceptance remains outstanding.",
+  "recorded_at": "2026-12-23T04:12:14.4147699+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "b3ad17090f414c574f538be1676060482960dc772e093dea9fb8a095efb7dcb8",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "2b2ab6926b76f3d3c033acf42d738bd6a082e470ac97106fde8034aa2c7fac55",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransientRetryException.cs": "63e439fd874262beeeb42054eb739eb42cbbb3904c3a6baa8928943237706ce6",
+    "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs": "bfe4c368b8270a0d1ef80e2f98de2a2885e906401c6dc7c77c739565c8d8f76c",
+    "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs": "8c48dd34c150f8861f757eb17780909de6782c2efe9f3b120f53593f01f898aa",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "cab22a25b3bc6207f2b1ccad9f48b1ba4a54dbf16688dc773c9bcaa945436087",
+    "../App/Server/src/Server.Infrastructure/Data/AppDbContext.cs": "2bc6f1092472925d99de7bbd588f7cc4e1edef2ce4b800752638a671a09c0368",
+    "../App/Server/src/Server.Infrastructure/Data/AppDbContextExtensions.cs": "3d999d0cdb1ef692e176d242ff14987514a07e6cce06dfafda93e7e05b531aa6",
+    "../Task/Runner/Nuke/TlaPlusVerification.cs": "77715c5de6b930a3a09abd67e2dd19839957801072237af17c164c4eb22f15d5",
+    "TransactionTrace.cs": "b1a3fba93c858d7f92bf5c1adeadc563b8210647e7b5d4cd87dfbe0f3aee0fbf",
+    "TransactionProtocol.tla": "62599a7c0cf94bee61c838ad168eaa1fb87b4234874c9e46eb42266be92d754a",
+    "Transaction.cfg": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+    "scope.json": "df8a2b59d34456424ada3fbf2a05b046d7c5eac8ef424bfaa8e9b5ce706acfd1",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "f95039ddaa3e460525b81da22e5c042c142856ad39d4902e0425a0c22dbadb2e",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "1c288ea1e4711e13e80f424ca8b083e968a4221b75e9aa1d55bb8b8065bf581f",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d639ad6818e10bbb00418606b1b500ce50bba53e018ed5d35187af566bfe88b6"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

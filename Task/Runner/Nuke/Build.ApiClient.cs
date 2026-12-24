@@ -11,9 +11,14 @@ public partial class Build
     {
       Log.Information("Generating TypeScript API client from {ServerProject}", ServerProject);
 
+      // The generation run boots the web host to export the Swagger spec.
+      // Port 0 lets Kestrel pick an ephemeral port: the host's default
+      // (launchSettings' http://localhost:5000) can collide with whatever
+      // already owns 5000 (on this host, the MLflow tracking server), and
+      // the generator needs no stable address — it exports and exits.
       var result = ProcessTasks.StartProcess(
         "dotnet",
-        $"run --project {ServerProject} -- --generateclients true",
+        $"run --project {ServerProject} -- --generateclients true --urls http://127.0.0.1:0",
         RootDirectory);
       result.AssertWaitForExit();
       result.AssertZeroExitCode();

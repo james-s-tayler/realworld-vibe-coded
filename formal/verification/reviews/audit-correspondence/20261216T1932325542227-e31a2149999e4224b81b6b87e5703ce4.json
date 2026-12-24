@@ -1,0 +1,32 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "6B61404F941193E0FF26B04AEA50DCD90A6D338D7E6AE2C48C2905F175E4B4B4",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-6 targeted semantic closure \u2014 final bytes (TransactionAudit.tla\u0027s StartCommit/CommitConfirmed bindings re-pointed to the seam; the record carries the CommitIssued fact \u002B Exception for the uncertain-commit paths, pinned by the workload\u0027s null-status verification; report \u00A721 included). The correspondence attests: the persistence failure is contained (logged, never propagated); the record\u0027s absence is the honest forensic fact \u2014 containment is NOT proof of audit completeness; AuditPersistenceObserved\u0027s escape flag remains unconstrained; the correlation enrichment is unchanged. Pending: the human acceptance remains the operator\u0027s.",
+  "recorded_at": "2026-12-16T19:32:32.5541587+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "bc2713efac8e28531f361d54424c844f6045176dcafba3d5a4b04418e0946e2a",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "TransactionTrace.cs": "ea777c1d1fb30cb0b87c8672cdde54baab16c18fbb9850e56165957c628eacbc",
+    "TransactionAudit.tla": "0347c3042bcedfca7cb475f49ca9789c99cbb75616b90d7988c21e698924c74f",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "254f72cb5c79b1e3929d007a6f381747f92c591be74ca46138840178de45c1d3",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "51b205bdba0136a48a1bcbc0abc2f5fec6b89ac54e0217d9522aaa78701b48a1",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "149ec718898461915e624e5e2e48169b09a0008d13f4e6122ebbe5f20a2177a1",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "090724f2602858b4e753cd60e1786d5db4bead2a5ed17cd30e07c5ebd92cd59c",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "6d0f124ed756746f8e970b95d83ceabc28fce8a9f40c8fd264eb70f8048d5a32"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

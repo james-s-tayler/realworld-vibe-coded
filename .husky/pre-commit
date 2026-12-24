@@ -66,9 +66,12 @@ if [ "$migration_changes" -gt 0 ]; then
   echo "✅ Database migrations verification completed successfully."
 fi
 
-# If no relevant changes, skip linting
-if [ "$server_changes" -eq 0 ] && [ "$client_changes" -eq 0 ] && [ "$task_runner_changes" -eq 0 ] && [ "$e2e_test_changes" -eq 0 ] && [ "$migration_changes" -eq 0 ]; then
-  echo "ℹ️  No changes detected in App/Server, App/Client, Task/Runner, Test/e2e, or database migration directories. Skipping linting."
+# Formal verification is delegated to its Nuke target. The target discovers the
+# surface from TlaLink's machine-readable configuration, rejects dirty source
+# identity, and runs the full aggregate only when required.
+if ! ./build.sh GitPreCommitFormal --agent; then
+  echo "❌ Formal pre-commit verification failed. See evidence/tlaplus-dev/<scenario>/{run,acceptance.json} for diagnostics."
+  exit 1
 fi
 
 echo "🎉 Pre-commit hook completed successfully."

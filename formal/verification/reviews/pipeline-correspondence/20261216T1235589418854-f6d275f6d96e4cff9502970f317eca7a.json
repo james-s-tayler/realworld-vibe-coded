@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "1A2C7619553146000B2D274C645AD93A7BAAD9077E1EAD74CAFB0428D3F8B333",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 4: D-X/D-E/D-H landed in production (bounded cleanup token, honest exception-path record, ResultStatus.Canceled); models carry the Canceled classification; the workload gained terminal-presence enforcement. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T12:35:58.9418189+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "28e576e46c8879bbb17cdcbc6476ce492b5ce4ad7420753c9b6efa0fe84dcf36",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "a6c470259a31ed447d3ba312a25a65be23f191e15438070c8cd978589ee49f77",
+    "TransactionTrace.cs": "1e0dd00080adadfcc088a62ac6efdb9d25c963cd614ab4c6b54d099af65bc0c4",
+    "RequestPipeline.tla": "b983562b26b47a8770c7029c63f4d615bae6d51405d1d088b6ac910ac5eb6b10",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "32913b48c7815f710487aed12a27a6dbb83418add519ebd57363fca4844f2f75",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "aa42ecc017486f209a40a14401ba156512f8cb12c789de6d563aeb0de2a44f76",
+    "../Docs/System/FormalVerification/verification-report.md": "e078c6af718ac3cda91ef3eaa08ab4bb89d0076fc837ec155b8fa9354e5960d1",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

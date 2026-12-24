@@ -1,0 +1,35 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "109154C2995CB693B8D0CD9A9C4CD7FA790EB12CE138DEBAB04B0F85FB0EDE6F",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 adversarial hardening: fail-closed Nuke pre-commit enforcement, independent durable commit observation, realistic failure controls, and negated reachability witnesses with disabled controls. Mechanical evidence is current; human correspondence acceptance remains pending.",
+  "recorded_at": "2026-12-21T16:22:21.8038586+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "71bdfa7f74cc98b4f7f3a895ca7da07f241ff7fb8803092bba94552b14294d34",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "1c0ba9d4e0fca32d84b657993efc5795f9eab2447347cc8634e9b9ea4292a583",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "f756a26ab8b48a60ccaa331cf291051758c9786438dadc0dd83becad58decbce",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "TransactionTrace.cs": "f72ffab4ccfd28127f6da87a9111ef8fd00548bf3b863cbc40fe77437ecced35",
+    "RequestPipeline.tla": "13d80aaab7df99c013e9244d9590c01d2e6ef8b3df0c31716277e45b73546465",
+    "RequestPipeline.cfg": "2599f2c322d9b77a0791b3d66db6f8adde3de7341f67e23a245c0d7ef5b7d7ab",
+    "scope.json": "0b5c62c844c9150d3878d5c8cb0a51a42d1a1260e7dabee899d7e607835e9fff",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "4c66b40410147965a72f09e5a69c1d999a4e4bb3e766a622d42b5e0378d8a968",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "61cb4cc7c282ea1d9c25654390c032a29049350686bf24637f8fce09fa100081",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "a25ee59c0cb8b486e097271a3435cf33f6feb840ba491cfd1bebcc67e95a5e72"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using Server.SharedKernel.Persistence;
 using Server.SharedKernel.Result;
 
 namespace Server.SharedKernel.MediatR;
@@ -16,14 +17,23 @@ public class LoggingBehavior<TRequest, T> : IPipelineBehavior<TRequest, Result<T
   where TRequest : IResultRequest<T>
 {
   private readonly ILogger<LoggingBehavior<TRequest, T>> _logger;
+  private readonly CommandExecutionAttemptContext _attemptContext;
 
-  public LoggingBehavior(ILogger<LoggingBehavior<TRequest, T>> logger)
+  public LoggingBehavior(
+    ILogger<LoggingBehavior<TRequest, T>> logger,
+    CommandExecutionAttemptContext attemptContext)
   {
     _logger = logger;
+    _attemptContext = attemptContext;
   }
 
   public async Task<Result<T>> Handle(TRequest request, RequestHandlerDelegate<Result<T>> next, CancellationToken cancellationToken)
   {
+    if (_attemptContext.IsAttemptFor(request))
+    {
+      return await next(cancellationToken);
+    }
+
     if (_logger.IsEnabled(LogLevel.Debug))
     {
       _logger.LogDebug("Handling {RequestName}: {@Request}", typeof(TRequest).Name, request);
@@ -70,6 +80,13 @@ public class LoggingBehavior<TRequest, T> : IPipelineBehavior<TRequest, Result<T
       return _logger.IsEnabled(LogLevel.Debug) ? LogLevel.Debug : LogLevel.Information;
     }
 
-    return result.Status == ResultStatus.Invalid ? LogLevel.Warning : LogLevel.Error;
+    // Round-6 §3: Invalid is a validation outcome and Canceled is an
+    // environmental end (D-H — the client-closed or handler-declared end,
+    // HTTP 499), not an internal failure: both log at Warning. Error
+    // severity belongs to the failure statuses — logging a 499 at Error
+    // misrepresents the classification in the telemetry.
+    return result.Status is ResultStatus.Invalid or ResultStatus.Canceled
+      ? LogLevel.Warning
+      : LogLevel.Error;
   }
 }

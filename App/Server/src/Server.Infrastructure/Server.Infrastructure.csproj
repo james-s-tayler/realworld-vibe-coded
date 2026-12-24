@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <Sdk Name="Microsoft.Build.CentralPackageVersions" Version="2.1.3" />
 
   <ItemGroup>
@@ -25,5 +25,10 @@
     <ProjectReference Include="..\Server.Core\Server.Core.csproj" />
     <ProjectReference Include="..\Server.UseCases\Server.UseCases.csproj" />
     <ProjectReference Include="..\Server.SharedKernel\Server.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Server.UnitTests" />
+    <InternalsVisibleTo Include="Server.Web.DevOnly" />
   </ItemGroup>
 </Project>

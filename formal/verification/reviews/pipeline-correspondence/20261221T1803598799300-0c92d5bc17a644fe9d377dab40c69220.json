@@ -1,0 +1,35 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "109154C2995CB693B8D0CD9A9C4CD7FA790EB12CE138DEBAB04B0F85FB0EDE6F",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-7 final Docker-based evidence refresh after independent adversarial follow-up; operator acceptance remains outstanding.",
+  "recorded_at": "2026-12-21T18:03:59.8798654+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "71bdfa7f74cc98b4f7f3a895ca7da07f241ff7fb8803092bba94552b14294d34",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "2aa9deb1e69121f3c7587003faf81bb60f1e6080a43d3843e7225715d6d4f7c8",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "f756a26ab8b48a60ccaa331cf291051758c9786438dadc0dd83becad58decbce",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "3952ee2a6132392f0463ada03046af9ff5c635a1d6e9065f0b238250e39195db",
+    "TransactionTrace.cs": "d8d5ce86577c120411d2c8000097d91d288605be6465199fc1a1b2f171f24ee5",
+    "RequestPipeline.tla": "13d80aaab7df99c013e9244d9590c01d2e6ef8b3df0c31716277e45b73546465",
+    "RequestPipeline.cfg": "2599f2c322d9b77a0791b3d66db6f8adde3de7341f67e23a245c0d7ef5b7d7ab",
+    "scope.json": "99d97a10a58761120bcc7c12a92b4f1e1219a90b3878be2c97889daf566b2ce9",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "c098e7e8e03792e6ddbded52ea39f726dfb009c5ffc1c6dddaf05690570072f2",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "3daca96c673265983e20942f35217837bf11cca198ed974840f7dd34247d2d2c",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ee50e2b5175231d8ad53c8de10b78efd1042b22c2ee8c46929895d68284d5371"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

@@ -10,6 +10,17 @@ public static class MiddlewareConfig
 {
   public static IApplicationBuilder UseFastEndpointsMiddleware(this WebApplication app)
   {
+    app.Use(async (context, next) =>
+    {
+      if (!context.Request.Headers.TryGetValue("x-correlation-id", out var values) ||
+          values.Count == 0 || string.IsNullOrWhiteSpace(values[0]))
+      {
+        context.Request.Headers["x-correlation-id"] = Guid.NewGuid().ToString();
+      }
+
+      context.Items["Serilog_CorrelationId_Value"] = context.Request.Headers["x-correlation-id"].ToString();
+      await next(context);
+    });
     app.UseExceptionHandler();
     app.UseFastEndpoints(config =>
     {

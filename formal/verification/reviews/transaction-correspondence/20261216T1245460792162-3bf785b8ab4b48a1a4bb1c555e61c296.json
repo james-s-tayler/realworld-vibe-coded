@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "08A6FAA45FDE715B2D76AD3C49F0547F045D5F3AD6DB546C5285B9F37A59F3A0",
+  "disposition": "pending",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Round 4 defect closure (BOM-restored final bytes): D-X, D-E, D-H landed; terminal presence enforced; obligation inventory added. Re-recording the honest pending marker so the obligation fingerprint matches the current bytes.",
+  "recorded_at": "2026-12-16T12:45:46.0791506+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "dd7a1a676c99eafd2298ccf1c7899c4a9f6096e9ddb3ef0bbb16cfc555af6626",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "c871a92e377688810316660f7ce3c3da6c710b1a2caf0df8699fc35cf2d59f40",
+    "TransactionTrace.cs": "c89c43a825f3ab050dc9358244e963f56ecbec9dd100eceaf3d77f3514bdb997",
+    "TransactionProtocol.tla": "0d1ad384ac68513904e833266453fe2fa3cd8ed1dca9dd0c36faea58deb79d98",
+    "Transaction.cfg": "7c9164d5e59feb9c55f8b9b54e9dbc4293861fee8bc2e676db70a8b5542a4fc7",
+    "scope.json": "8b2320b3d7dbb5806dfecd5e7c6e3954b7b2f8b85b8419c0456f4a7e85d61dfd",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "5cf54c64789a71aa1643a5790e22587faaac4f1ebe53a195708e4b1a647494fa",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "e078c6af718ac3cda91ef3eaa08ab4bb89d0076fc837ec155b8fa9354e5960d1",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "ddedafe659c10a752349999a12cf951f434e7366f2415236d7bd75e868e37ae0",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "ab896f4c5da72a139387ae06b23f5708367526b6e78adc5ce95d020492794eb3"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

@@ -20,6 +20,7 @@ Reference as needed:
 - `.specify/specs/` — per-feature specifications, plans, and acceptance criteria
 - `Docs/System/Architecture/architecture.md` — tech stack, folder structure, build commands
 - `Docs/System/Architecture/observability.md` — OpenTelemetry tracing/metrics, Grafana/Jaeger/Prometheus stack
+- `Docs/System/FormalVerification/formal-verification.md` — TLA+/TlaLink verification of the request execution framework (harness, scenarios, evidence, how to run)
 - Chrome DevTools MCP — visual browser inspection via `/browser-inspect` and debugging via `/browser-debug`. Use to verify UI changes with screenshots.
 - Docs MCP server — search/scrape indexed library documentation before planning
 
@@ -46,3 +47,4 @@ Rules in `.claude/rules/` are loaded automatically by path scope. Read the relev
 | `research.md` | — | Docs MCP research-first workflow for planning |
 | `sharplens.md` | — | SharpLens MCP caveats: source-generated symbols invisible, diagnostics unreliable |
 | `harness.md` | `.claude/**`, `scripts/**` | Hook conventions, settings.json, marker files, protected files |
+| `formal-verification.md` | `formal/**`, `Task/Runner/Nuke/Build.TlaPlus.cs`, `Task/Runner/Nuke/TlaPlusVerification.cs` | TLA+/TlaLink verification: layout, requirements pinning, negative controls, toolchain |

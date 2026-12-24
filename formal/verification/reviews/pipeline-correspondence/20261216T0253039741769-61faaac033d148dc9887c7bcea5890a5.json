@@ -1,0 +1,28 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "92DAF5A3B75E58B1052CDEEFED59C903DA436A307CD0D0E404794F35F511A534",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Adversarial spec review (spec-review-notes.md) \u002B pipeline trace evidence. The pipeline trace conforms with the outcome-agnostic HandlerCompleted binding; the skip control names the first reported diagnostic (F1 header aligned); the witness-escape-shape weakness is recorded in report \u00A79. Agent-origin review recorded by the implementing agent; flipping the obligation to origin human re-opens it for human authority.",
+  "recorded_at": "2026-12-16T02:53:03.9740297+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "93628cfeb2de30fd0fef5571ba5653f997b27f04095434809ddec8bedccc84d3",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "7fa988c174062e8cd65c19ecbe4859673177efa58cbcb31eb04c1bd2542f87e0",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "5dac8e00c1f16b1039ce1a9573a3c4f4506f326669299733bf0ff43559d2ab1c",
+    "TransactionTrace.cs": "3e14bfce6f6e2381cc0e88aa22976a24ee7fdf6f1ec987e6539ba2b547e62cc7",
+    "RequestPipeline.tla": "15dfa584d8aaf1db7af8b882fa9f992ff364881de38b50b15484cc847fd0f2b8",
+    "RequestPipeline.cfg": "ab299846a953eb8a420202896ee55fc46c7bb48e43b62f199aef042c1e084d16",
+    "scope.json": "f0604644b0d5862d599e44c9a13ebf55ced22b97029d76d437a8ced40871a04e",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "c19e811b96c4d259078872ee94f35212f5e0c6cf6dae18bdee6e81f6d5471c18"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

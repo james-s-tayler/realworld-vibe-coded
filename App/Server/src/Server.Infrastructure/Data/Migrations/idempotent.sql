@@ -2158,3 +2158,37 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222032144_AddCommandExecutionJournal'
+)
+BEGIN
+    CREATE TABLE [CommandExecutionRecords] (
+        [CommandId] uniqueidentifier NOT NULL,
+        [TenantId] nvarchar(450) NOT NULL,
+        [CommandType] nvarchar(512) NOT NULL,
+        [PayloadFingerprint] nvarchar(64) NOT NULL,
+        [PrincipalId] nvarchar(450) NULL,
+        [RequestId] nvarchar(128) NOT NULL,
+        [CorrelationId] nvarchar(128) NOT NULL,
+        [AttemptId] uniqueidentifier NOT NULL,
+        [State] int NOT NULL,
+        [ResultJson] nvarchar(max) NOT NULL,
+        [CommittedAtUtc] datetime2 NULL,
+        CONSTRAINT [PK_CommandExecutionRecords] PRIMARY KEY ([TenantId], [CommandId])
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222032144_AddCommandExecutionJournal'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261222032144_AddCommandExecutionJournal', N'10.0.1');
+END;
+
+COMMIT;
+GO
+

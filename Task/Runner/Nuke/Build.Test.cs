@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Xml.Linq;
 using Nuke;
 using Nuke.Common;
 using Nuke.Common.IO;
@@ -22,6 +23,9 @@ public partial class Build
   [Parameter("Suppress verbose output for agent context efficiency")]
   internal readonly bool Agent;
 
+  [Parameter("Run only tests matching this test-case filter")]
+  internal readonly string? Filter;
+
   internal Target TestServer => _ => _
       .Description("Run backend tests and generate test and coverage reports")
       .DependsOn(InstallDotnetToolLiquidReports)
@@ -34,17 +38,37 @@ public partial class Build
         {
           var sqlPort = 1433 + Constants.Worktree.GetPortOffset(RootDirectory);
           var connectionString = $"Server=localhost,{sqlPort};Database=Conduit;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true";
+
+          // Round-6 §4 — the ownership DECLARATION: the provisioning side (this
+          // target computes the worktree's SQL port and RunLocalDependencies
+          // publishes the dev-dependencies container on it) declares the exact
+          // endpoint of the functional tests' OWN SQL instance. The destructive
+          // reset (FunctionalTestDatabase.ResetAsync) fail-closes without it:
+          // an authorized database name plus loopback locality is not instance
+          // identity — an unrelated server on another loopback port holding an
+          // authorized database name must be refused (round-6 counterexample:
+          // the test server on 14330 vs an unrelated server on 1433).
+          var authorizedSqlEndpoint = $"localhost,{sqlPort}";
+
+          var testArguments = new List<string>
+          {
+            "--collect:\"XPlat Code Coverage\"",
+            "--",
+            $"xUnit.StopOnFail={(Bail ? "true" : "false")}",
+          };
+          if (!string.IsNullOrWhiteSpace(Filter))
+          {
+            testArguments.Insert(0, $"--filter \"{Filter}\"");
+          }
+
           DotNetTest(s => s
                 .SetProjectFile(ServerSolution)
                 .SetLoggers("trx")
                 .SetResultsDirectory(ReportsServerResultsDirectory)
                 .SetSettingsFile(RootDirectory / "App" / "Server" / "coverlet.runsettings")
                 .SetProcessEnvironmentVariable("ConnectionStrings__DefaultConnection", connectionString)
-                .AddProcessAdditionalArguments(
-                  "--collect:\"XPlat Code Coverage\"",
-                  "--",
-                  $"xUnit.StopOnFail={(Bail ? "true" : "false")}"
-                ));
+                .SetProcessEnvironmentVariable(Constants.FunctionalTestsSqlEndpointVariable, authorizedSqlEndpoint)
+                .AddProcessAdditionalArguments(testArguments.ToArray()));
         }
         catch (ProcessException)
         {
@@ -60,13 +84,33 @@ public partial class Build
                   .SetTargetDirectory(ReportsServerArtifactsDirectory / "Coverage")
                   .SetReportTypes(ReportTypes.Html, ReportTypes.Cobertura)));
 
-        Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestServer)} Results\"");
+        try
+        {
+          Liquid($"--inputs \"File=*.trx;Folder={ReportsServerResultsDirectory}\" --output-file {reportFile} --title \"nuke {nameof(TestServer)} Results\"");
 
-        // Extract summary from Report.md (everything before first "---")
-        var reportSummaryFile = ReportsServerArtifactsDirectory / "Tests" / "ReportSummary.md";
-        ExtractReportSummary(reportFile, reportSummaryFile);
+          // Extract summary from Report.md (everything before first "---")
+          var reportSummaryFile = ReportsServerArtifactsDirectory / "Tests" / "ReportSummary.md";
+          ExtractReportSummary(reportFile, reportSummaryFile);
+        }
+        catch (Exception ex)
+        {
+          Log.Warning("Failed to generate LiquidTestReport: {Message}", ex.Message);
+        }
 
         coverageTask.Wait();
+
+        if (!string.IsNullOrWhiteSpace(Filter) && !testFailed)
+        {
+          var totalTests = ReportsServerResultsDirectory.GlobFiles("*.trx")
+              .Select(path => XDocument.Load(path))
+              .SelectMany(document => document.Descendants().Where(element => element.Name.LocalName == "Counters"))
+              .Where(counters => counters.Attribute("total")?.Value is { } value && long.Parse(value) > 0)
+              .Sum(counters => long.Parse(counters.Attribute("total")!.Value));
+          if (totalTests == 0)
+          {
+            throw new Exception($"The test filter '{Filter}' matched zero tests.");
+          }
+        }
 
         if (testFailed)
         {
@@ -89,10 +133,13 @@ public partial class Build
         var testsFailed = false;
         try
         {
+          // Bound worker count: the host also runs inference engines and other
+          // test suites; default parallelism can time out workers under load.
           NpmRun(s => s
                 .SetProcessWorkingDirectory(ClientDirectory)
                 .SetCommand("test:run")
-                .SetArguments("--coverage"));
+                .SetArguments("--coverage")
+                .SetProcessAdditionalArguments("--maxWorkers=2"));
         }
         catch (ProcessException)
         {

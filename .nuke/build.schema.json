@@ -37,6 +37,7 @@
         "DbMigrationsVerifyIdempotentScript",
         "DbReset",
         "DbResetForce",
+        "GitPreCommitFormal",
         "InstallClient",
         "InstallDockerNetwork",
         "InstallDotnetToolEf",
@@ -59,6 +60,7 @@
         "LintServerFix",
         "LintServerVerify",
         "PathsCleanDirectories",
+        "PathsPrepareTlaPlusEvidenceDirectories",
         "PathsShowWorktreeInfo",
         "RunLocalClient",
         "RunLocalClientDown",
@@ -84,7 +86,10 @@
         "TestServerPostmanArticlesEmpty",
         "TestServerPostmanAuth",
         "TestServerPostmanFeedAndArticles",
-        "TestServerPostmanProfiles"
+        "TestServerPostmanProfiles",
+        "TestTlaPlus",
+        "TestTlaPlusAcceptance",
+        "TestTlaPlusScenario"
       ]
     },
     "Verbosity": {
@@ -174,6 +179,10 @@
           "type": "string",
           "description": "DbContext name for migrations (e.g., AppDbContext, TenantStoreDbContext)"
         },
+        "Filter": {
+          "type": "string",
+          "description": "Run only tests matching this test-case filter"
+        },
         "Force": {
           "type": "boolean",
           "description": "Force operation without confirmation"
@@ -185,6 +194,10 @@
         "SkipPublish": {
           "type": "boolean",
           "description": "Toggle special behavior for CI environment"
+        },
+        "TlaScenario": {
+          "type": "string",
+          "description": "Optional: scenario for TestTlaPlusScenario (aggregate targets always run every scenario)"
         }
       }
     },

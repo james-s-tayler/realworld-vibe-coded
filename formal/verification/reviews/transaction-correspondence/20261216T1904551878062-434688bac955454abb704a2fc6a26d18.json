@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "transaction-correspondence",
+  "obligation_sha256": "2D478F40A79B04B5B6CB4F52A1B9CA7B5D86E64D32FA2A77F9B08D5A974D962A",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round-6 targeted semantic closure (final bytes). Priority 2 (uncertain commit): the commit seam CommitOwnedTransactionAsync is now the correspondence\u0027s commit statement \u2014 the three commit captures (CommitIssued/CommitConfirmed/CommitFailsBeforeCommit) bind to it; the implementation records NO definitive classification for an issued-but-unconfirmed commit (the CommitIssued fact \u002B the Exception field), and a confirmed cleanup no longer fabricates RolledBack over an issued commit (the pre-round-6 defect the anti-fabrication pin regresses). The NEW commit-ack-lost trace stage conforms: the AckLostTransactionProxy applies the real commit inside the bound statement and then loses the acknowledgement \u2014 BeginAttempt1 -\u003E TransactionCreated -\u003E HandlerRunning -\u003E HandlerCompleted -\u003E HandlerOutcomeObserved -\u003E CommitIssued -\u003E CommitFailsBeforeCommit -\u003E CommandSettled; the workload independently observes the surviving committed effect and the record\u0027s CommitIssued fact. The fault-injection abstraction establishes the framework\u0027s reaction, not SQL Server\u0027s timing-dependent real ack-loss (the prompt\u0027s required distinction). Priority 1 (destructive reset), priority 3 (cancellation provenance: dominance removed, unattributed joins 503; SqlException(-2) phase symmetry), priorities 5/6 (Result construction probe; audit isolation) landed with their own evidence \u2014 this obligation\u0027s fingerprint covers the transaction-correspondence inputs. Pending marker: the human correspondence acceptance remains the operator\u0027s.",
+  "recorded_at": "2026-12-16T19:04:55.1877443+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "9a3c75a848e739fa71baaab7859e88729dd983996cba2143037554f397c180c6",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "bc2713efac8e28531f361d54424c844f6045176dcafba3d5a4b04418e0946e2a",
+    "TransactionTrace.cs": "ea777c1d1fb30cb0b87c8672cdde54baab16c18fbb9850e56165957c628eacbc",
+    "TransactionProtocol.tla": "24de48b3a830e70bf7709f710c62c3ec2bf2c462aa2370fb35144bddf4c96f19",
+    "Transaction.cfg": "b07e914b3dc324e18f9f8ae70b20380af0cc2f48b1a81ff6336d930f12e4d39a",
+    "scope.json": "254f72cb5c79b1e3929d007a6f381747f92c591be74ca46138840178de45c1d3",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "e2775a6c8a234fcc1fe3467f5c8c51b60e7b37b650916c61d061c11444c86da7",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "142216d1b25bdfd7d3296b390be28d700554997a5b36ccba4c6952ce856d732d",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d26b80f70b133c412750fde7950b9b9279cffbc4f54dfbb975e93ca7c079ffd2"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

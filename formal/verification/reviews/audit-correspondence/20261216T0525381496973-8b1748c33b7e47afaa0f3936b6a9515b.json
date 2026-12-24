@@ -1,0 +1,27 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "D92E0835FF36EEFF9DCBED7E81D413449A2F5A388CDD2474DA03861569A2EFF7",
+  "disposition": "accepted",
+  "reviewer": "dsh-opencode-agent",
+  "rationale": "Phase-5 audit strengthening: (5.1) the audit-failure workload mode exercises the provider\u0027s actual persistence failure (throwing OnInsert \u2014 root-proof; Audit.NET propagates provider failures); AuditPersistenceObserved captures the independent post-operation database inspection \u002B the observed escape; WriteOutcomeRecord(\u0027NoRecord\u0027) carries the missing-record fact. A committed transaction is not represented as rolled back merely because auditing failed; the discrepancy (the escaped exception replaces the successful result) is reported. (5.3) WriteOutcomeRecord now captures the actual persisted status (evidence-derived fact); the expected mode status belongs to the verification assertion. (5.2) Unknown-vs-Discard semantics prepared as decision material (report \u00A713.6). (5.4) coverage matrix documented (\u00A713.7). Model: WriteOutcomeRecord parameterised; record-missing branch gated by AuditPersistenceCanFail; new TransactionAuditPersistenceFailure.cfg stage.",
+  "recorded_at": "2026-12-16T05:25:38.1496273+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "f168095d37e6aeb11bb077fbed4c048cf64d37ca8e6bcbeadb09df0c5f96a904",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "fedd1018ebe6c802b22ad12aee27643df6e41d65c5b4e71e3de7f323abffcd47",
+    "TransactionTrace.cs": "ddabd3829b7aa7fe330982554cbf083ac058538ab9f7a67d04332a5532e83ea2",
+    "TransactionAudit.tla": "19aaceede0705a2ea67dc129942ff7a706b128319aa40ec29f8aa6f8066d5c1e",
+    "TransactionAudit.cfg": "302adf48a168401edac8225816a301c7a542240dde6d5ff5fc0a0975c177925f",
+    "scope.json": "b3afdf60c117483588c9854de709ade42b3fa1b545a80b3ee6ff24111e16f268",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "8d2cfb86f0793484acdee5463cecf10a3fb27cbef3a3bcf569c064b6ab299a7e",
+    "../Docs/System/FormalVerification/verification-report.md": "ee92bc804e02c416350d4f82e5be68a3bd77ffd29e38e512cdfc1e2fd086f0bc"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/verification-report.md",
+    "scope.json"
+  ],
+  "origin": "agent",
+  "summary_support": null
+}

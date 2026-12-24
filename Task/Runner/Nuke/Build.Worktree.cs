@@ -11,11 +11,11 @@ public partial class Build
       ["PORT_API_HTTP"] = (5000 + offset).ToString(),
       ["PORT_API_HTTPS"] = (5001 + offset).ToString(),
       ["PORT_SQL"] = (1433 + offset).ToString(),
-      ["PORT_SEQ"] = (5341 + offset).ToString(),
+      ["PORT_SEQ"] = (15341 + offset).ToString(),
       ["PORT_GELF"] = (12201 + offset).ToString(),
       ["PORT_OTLP"] = (4317 + offset).ToString(),
       ["PORT_JAEGER_UI"] = (16686 + offset).ToString(),
-      ["PORT_PROMETHEUS"] = (9090 + offset).ToString(),
+      ["PORT_PROMETHEUS"] = (19090 + offset).ToString(),
       ["PORT_GRAFANA"] = (3000 + offset).ToString(),
       ["NETWORK_NAME"] = ScopedNetworkName,
       ["IMAGE_TAG"] = Constants.Worktree.IsMainCheckout(RootDirectory) ? "local" : Constants.Worktree.GetSlug(RootDirectory),
@@ -52,11 +52,11 @@ public partial class Build
     Log.Information("  API HTTP:   {Port}", 5000 + offset);
     Log.Information("  API HTTPS:  {Port}", 5001 + offset);
     Log.Information("  SQL Server: {Port}", 1433 + offset);
-    Log.Information("  Seq:        {Port}", 5341 + offset);
+    Log.Information("  Seq:        {Port}", 15341 + offset);
     Log.Information("  GELF:       {Port}", 12201 + offset);
     Log.Information("  OTLP:       {Port}", 4317 + offset);
     Log.Information("  Jaeger UI:  {Port}", 16686 + offset);
-    Log.Information("  Prometheus: {Port}", 9090 + offset);
+    Log.Information("  Prometheus: {Port}", 19090 + offset);
     Log.Information("  Grafana:    {Port}", 3000 + offset);
     Log.Information("  Vite:       {Port}", 5173 + offset);
     Log.Information("  Docs MCP:   {Port}", DocsMcpPort);
