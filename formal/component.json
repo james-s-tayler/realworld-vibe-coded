@@ -71,6 +71,28 @@
       "depends_on": [
         "smoke-model"
       ]
+    },
+    {
+      "id": "smoke-trace",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitSmoke",
+      "depends_on": [
+        "smoke-model"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "Smoke.tla"
+      ],
+      "config": "Smoke.cfg"
     }
   ],
   "check_obligations": [

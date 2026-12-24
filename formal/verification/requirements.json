@@ -949,6 +949,27 @@
       "diagnostic": "TLC2110",
       "diagnostic_text": "Invariant NoCleanupWitness is violated.",
       "config_sha256": "208b2f9097f1146a3f275ef860f2da56091ff4d9d3dbc9f5dbb4202cb888e703"
+    },
+    {
+      "id": "retry-trace",
+      "scenario": "transaction",
+      "stage": "retry-trace",
+      "expected": "passed",
+      "config_sha256": "dbe3f2fda98da63917d95bfb782454f693c99000061e8975acb1495268995867"
+    },
+    {
+      "id": "command-journal-trace",
+      "scenario": "transaction",
+      "stage": "command-journal-trace",
+      "expected": "passed",
+      "config_sha256": "db545f637f8c74ff16602a916f9f71d07e8269d2e825699bc80281079b147fac"
+    },
+    {
+      "id": "smoke-trace",
+      "scenario": "smoke",
+      "stage": "smoke-trace",
+      "expected": "passed",
+      "config_sha256": "01b209ff1ae286e6adde41f7a8474a85ed7adf8f9b111acb8616d27231f4dc9b"
     }
   ]
 }

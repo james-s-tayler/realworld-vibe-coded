@@ -5618,6 +5618,11 @@
             "type": "string",
             "description": "Controlled failure class; defaults to transient-once.",
             "nullable": true
+          },
+          "lookupKey": {
+            "type": "string",
+            "description": "Optional durable entity lookup key for non-idempotent scenarios.",
+            "nullable": true
           }
         }
       },

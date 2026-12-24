@@ -70,12 +70,14 @@ Init ==
     /\ effects = {}
 
 (*** Protocol decisions (fairness set A1). ***)
+(* @link {"bind":[{"id":"ConduitSmoke::OpenTransaction","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogDebug(\"Transaction started\");"}}],"capture":[{"binding":"ConduitSmoke::OpenTransaction","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 OpenTransaction ==
     /\ ProtocolEnabled
     /\ txState = "None"
     /\ txState' = "Open"
     /\ UNCHANGED <<handlerResult, effects>>
 
+(* @link {"bind":[{"id":"ConduitSmoke::HandlerSuccess","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"LocalDeclarationStatement","tokens":"string observedStatus = result.Status.ToString();"}}],"capture":[{"binding":"ConduitSmoke::HandlerSuccess","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition"}]} *)
 HandlerSuccess ==
     /\ txState = "Open"
     /\ handlerResult = "Pending"
@@ -93,6 +95,7 @@ HandlerFailure ==
 (* The commit gate. With the knob on, an unsuccessful handler result cannot
    authorize a commit — the miniature of NoCommitOnFailure. FALSE is the
    regression fixture: the same model with the gate removed. *)
+(* @link {"bind":[{"id":"ConduitSmoke::Commit","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitSmoke::Commit","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 Commit ==
     /\ txState = "Open"
     /\ (CommitOnFailure => handlerResult = "Success")
@@ -100,6 +103,7 @@ Commit ==
     /\ UNCHANGED <<handlerResult, effects>>
 
 (* The commit settles (fairness set A2). *)
+(* @link {"bind":[{"id":"ConduitSmoke::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitSmoke::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
 CommitConfirmed ==
     /\ txState = "Committing"
     /\ txState' = "Committed"
@@ -108,6 +112,7 @@ CommitConfirmed ==
 (* Rollback: the effect is discarded. Enabled from Open only — the
    commit-in-flight rollback and the ambiguous commit outcome are
    Milestone A's territory. *)
+(* @link {"bind":[{"id":"ConduitSmoke::Rollback","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.ExecuteInTransactionAsync``1(System.Func{System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogWarning(\"Transaction rolled back due to operation failure. Result: {@Result}\", result);"}}],"capture":[{"binding":"ConduitSmoke::Rollback","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 Rollback ==
     /\ txState = "Open"
     /\ txState' = "RolledBack"

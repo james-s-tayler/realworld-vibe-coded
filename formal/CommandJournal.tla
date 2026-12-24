@@ -75,6 +75,10 @@ ReserveAndCommit(commandId, tenantId, principalId, payload) ==
                          ELSE effectCommits + 1)
     /\ UNCHANGED <<admitted, observations>>
 
+(* @link {"bind":[{"id":"ConduitJournal::ReserveAndCommitAny","source":{"symbol":"M:Server.Infrastructure.Data.CommandRetryCoordinator.ExecuteAsync``1(Server.SharedKernel.Persistence.CommandExecutionContext,System.Func{System.IServiceProvider,System.Threading.CancellationToken,System.Threading.Tasks.Task{Server.SharedKernel.Result.Result{``0}}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"unitOfWork.ReserveCommand(command, attemptId);"}}],"capture":[{"binding":"ConduitJournal::ReserveAndCommitAny","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
+ReserveAndCommitAny == \E commandId \in CommandIds, tenantId \in Tenants,
+        principalId \in Principals, payload \in Payloads :
+      ReserveAndCommit(commandId, tenantId, principalId, payload)
 \* Replay returns the persisted outcome without executing the handler again.
 ReplayCommitted(commandId, tenantId, principalId, payload) ==
     /\ \E record \in journal :
@@ -84,6 +88,11 @@ ReplayCommitted(commandId, tenantId, principalId, payload) ==
           request.commandId = commandId /\ request.tenantId = tenantId /\
           request.principalId = principalId /\ request.payload = payload
     /\ UNCHANGED <<admitted, journal, effects, observations, effectCommits>>
+
+(* @link {"bind":[{"id":"ConduitJournal::ReplayCommittedAny","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Command application result {ResultStatus} for {RequestName}\", response.Status, typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitJournal::ReplayCommittedAny","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition"}]} *)
+ReplayCommittedAny == \E commandId \in CommandIds, tenantId \in Tenants,
+        principalId \in Principals, payload \in Payloads :
+      ReplayCommitted(commandId, tenantId, principalId, payload)
 
 \* Defect controls model admission/lookup that forgets one identity component.
 PayloadMismatch(commandId, tenantId) ==
@@ -131,15 +140,26 @@ MissingReservationEffect(commandId, tenantId) ==
     /\ journal' = journal
     /\ UNCHANGED <<admitted, observations>>
 
-Next ==
-    \E commandId \in CommandIds, tenantId \in Tenants,
+AdmitAny == \E commandId \in CommandIds, tenantId \in Tenants,
         principalId \in Principals, payload \in Payloads, requestId \in RequestIds :
       Admit(commandId, tenantId, principalId, payload, requestId)
-    \/ ReserveAndCommit(commandId, tenantId, principalId, payload)
-    \/ ReplayCommitted(commandId, tenantId, principalId, payload)
-    \/ PayloadMismatch(commandId, tenantId) \/ PrincipalMismatch(commandId, tenantId)
-    \/ CrossTenantReplay(commandId) \/ MissingReservationEffect(commandId, tenantId)
-    \/ DuplicateEffectRecord(commandId, tenantId, principalId)
+PayloadMismatchAny == \E commandId \in CommandIds, tenantId \in Tenants :
+      PayloadMismatch(commandId, tenantId)
+PrincipalMismatchAny == \E commandId \in CommandIds, tenantId \in Tenants :
+      PrincipalMismatch(commandId, tenantId)
+CrossTenantReplayAny == \E commandId \in CommandIds :
+      CrossTenantReplay(commandId)
+MissingReservationAny == \E commandId \in CommandIds, tenantId \in Tenants :
+      MissingReservationEffect(commandId, tenantId)
+DuplicateEffectRecordAny == \E commandId \in CommandIds, tenantId \in Tenants,
+        principalId \in Principals :
+      DuplicateEffectRecord(commandId, tenantId, principalId)
+
+Next ==
+    AdmitAny \/ ReserveAndCommitAny \/ ReplayCommittedAny
+    \/ PayloadMismatchAny \/ PrincipalMismatchAny
+    \/ CrossTenantReplayAny \/ MissingReservationAny
+    \/ DuplicateEffectRecordAny
 
 Spec == Init /\ [][Next]_vars
 

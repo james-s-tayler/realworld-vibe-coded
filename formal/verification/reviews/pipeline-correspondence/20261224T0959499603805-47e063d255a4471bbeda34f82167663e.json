@@ -1,0 +1,36 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "pipeline-correspondence",
+  "obligation_sha256": "7AB2B7D1ED15D1CB2FE161D56F7FD706AB6DD35593F09269C66CB8CDB6E1CECC",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round 9 pending marker: every .tla model is both model checked and trace-conformance checked; genuine human acceptance remains outstanding.",
+  "recorded_at": "2026-12-24T09:59:49.9603118+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.SharedKernel/MediatR/LoggingBehavior.cs": "65ae63f1bccc97fec1fe7fa19efcfa144383dd915e73dcf0ca85f98c6427f6fa",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "b3ad17090f414c574f538be1676060482960dc772e093dea9fb8a095efb7dcb8",
+    "../App/Server/src/Server.SharedKernel/MediatR/ExceptionHandlingBehavior.cs": "2b2ab6926b76f3d3c033acf42d738bd6a082e470ac97106fde8034aa2c7fac55",
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "cab22a25b3bc6207f2b1ccad9f48b1ba4a54dbf16688dc773c9bcaa945436087",
+    "../Task/Runner/Nuke/TlaPlusVerification.cs": "f49daf06983d18ce990317de3da79d01664909d8a4b6faed7b9ce871d4354c1a",
+    "TransactionTrace.cs": "6f59fa94f80dbb819340ef348361c7d2a61a74e21cbc254c12c80f733eaccb36",
+    "RequestPipeline.tla": "1177c10abce715a918005b46b28455932e0b381656d59b0f7c5b76a53330bd13",
+    "RequestPipeline.cfg": "ea9ce4d12acbf7e2c82453d34fa13ba4b2bfb69fc7e940937379596c4b28b351",
+    "scope.json": "7300b805e6c85b3987b970b4a29f0e5c8b8e5f1de78af66caa27a3e6120ad286",
+    "../App/Server/src/Server.Web/Configurations/MediatrConfigs.cs": "be832d936fdc73f10ab0b9cd83f2f227849ffc5f66c9a5c702e1b8189f6a91cf",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "f95039ddaa3e460525b81da22e5c042c142856ad39d4902e0425a0c22dbadb2e",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "1c288ea1e4711e13e80f424ca8b083e968a4221b75e9aa1d55bb8b8065bf581f",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d639ad6818e10bbb00418606b1b500ce50bba53e018ed5d35187af566bfe88b6"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

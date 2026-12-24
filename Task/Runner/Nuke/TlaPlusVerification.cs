@@ -96,9 +96,59 @@ internal sealed class TlaPlusVerification
     }
   }
 
+  /// <summary>
+  /// Fail closed when a source .tla model exists but is not both model
+  /// checked (a tlc stage) and trace-conformance checked (a trace stage)
+  /// by the pre-commit aggregate. Generated *_TTrace_* files are evidence
+  /// artifacts, not source models.
+  /// </summary>
+  internal void ValidateModelCoverage()
+  {
+    var formal = _root / "formal";
+    var models = formal.GlobFiles("*.tla")
+        .Select(p => p.Name)
+        // ResultVocab.tla is shared vocabulary (EXTENDS only), not a
+        // standalone model with its own Spec.
+        .Where(name => !name.Contains("_TTrace_") && name != "ResultVocab.tla")
+        .OrderBy(name => name, StringComparer.Ordinal)
+        .ToArray();
+    if (models.Length == 0)
+      throw new InvalidOperationException("tlaplus: no source .tla models found under formal/");
+
+    var tlcModels = new HashSet<string>(StringComparer.Ordinal);
+    var traceModels = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var component in formal.GlobFiles("component*.json"))
+    {
+      var document = JsonNode.Parse(component.ReadAllText())?.AsObject()
+          ?? throw new InvalidOperationException($"component inventory is not a JSON object: {component}");
+      foreach (var stage in (document["stages"] as JsonArray) ?? [])
+      {
+        var kind = stage?["kind"]?.GetValue<string>();
+        foreach (var model in (stage?["models"] as JsonArray) ?? [])
+        {
+          var name = model?.GetValue<string>();
+          if (name is null) continue;
+          if (kind == "tlc") tlcModels.Add(name);
+          if (kind == "trace") traceModels.Add(name);
+        }
+      }
+    }
+
+    var uncovered = models
+        .Where(model => !tlcModels.Contains(model) || !traceModels.Contains(model))
+        .ToArray();
+    if (uncovered.Length > 0)
+      throw new InvalidOperationException(
+          "tlaplus: every .tla model must be both model checked (tlc stage) and " +
+          "trace-conformance checked (trace stage); uncovered models: " +
+          string.Join(", ", uncovered.Select(model =>
+              $"{model} (tlc: {tlcModels.Contains(model)}, trace: {traceModels.Contains(model)})")));
+  }
+
   public void RunScenarios(IEnumerable<string> scenarios, bool strict = false)
   {
     ValidateScenarioInventory();
+    ValidateModelCoverage();
     var containerRepo = ResolveContainerRepo();
     var runSh = containerRepo / "scripts" / "run.sh";
     var image = ResolveImage(containerRepo);
@@ -372,7 +422,7 @@ internal sealed class TlaPlusVerification
   // 2022 container for provider-faithful conformance. Other scenarios remain
   // network-isolated.
   internal static string NetworkForScenario(string scenario) =>
-      scenario is "transaction" or "pipeline" or "audit" ? "app-network" : "none";
+      scenario is "transaction" or "pipeline" or "audit" or "smoke" ? "app-network" : "none";
 
   private void RunScenario(AbsolutePath runSh, string image, string engine,
       AbsolutePath evidence, string scenario, bool strict)

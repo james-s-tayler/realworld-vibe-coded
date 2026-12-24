@@ -969,6 +969,9 @@ internal static class Program
           ? ["ConduitPipeline::QueryRequestCompleted"]
           : ["ConduitPipeline::RequestCompleted"],
       "ConduitAudit" => ["ConduitAudit::WriteOutcomeRecord"],
+      "ConduitRetry" => ["ConduitRetry::ReplayCompleted"],
+      "ConduitJournal" => ["ConduitJournal::ReplayCommittedAny"],
+      "ConduitSmoke" => ["ConduitSmoke::CommitConfirmed"],
       _ => throw new InvalidOperationException($"Unknown correspondence target '{target}'."),
     };
 

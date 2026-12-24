@@ -772,6 +772,50 @@
       "depends_on": [
         "transaction-model"
       ]
+    },
+    {
+      "id": "retry-trace",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitRetry",
+      "depends_on": [
+        "retry-model"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "RetryProtocol.tla"
+      ],
+      "config": "RetryTrace.cfg"
+    },
+    {
+      "id": "command-journal-trace",
+      "kind": "trace",
+      "scope": "scope.json",
+      "target": "ConduitJournal",
+      "depends_on": [
+        "command-journal-model"
+      ],
+      "timeout_seconds": 240,
+      "sources": [
+        "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinator.cs",
+        "../App/Server/src/Server.Infrastructure/Data/CommandRetryCoordinatorAdapter.cs",
+        "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs",
+        "TransactionTrace.cs",
+        "ImplicitUsings.cs"
+      ],
+      "models": [
+        "CommandJournal.tla"
+      ],
+      "config": "CommandJournalTrace.cfg"
     }
   ],
   "check_obligations": [

@@ -71,10 +71,17 @@ public class TlaPlusVerificationTests
   [Theory]
   [InlineData("transaction", "app-network")]
   [InlineData("pipeline", "app-network")]
-  [InlineData("smoke", "none")]
+  [InlineData("smoke", "app-network")]
   [InlineData("audit", "app-network")]
   public void SqlServerTraceScenariosUseAppNetwork(string scenario, string expected) =>
       Xunit.Assert.Equal(expected, TlaPlusVerification.NetworkForScenario(scenario));
+
+  [Fact]
+  public void EverySourceModelIsBothModelCheckedAndTraceChecked()
+  {
+    var root = FindRepoRoot();
+    new TlaPlusVerification(AbsolutePath.Create(root)).ValidateModelCoverage();
+  }
 
   [Fact]
   public void ScenarioSelectionRejectsUnknownNames()

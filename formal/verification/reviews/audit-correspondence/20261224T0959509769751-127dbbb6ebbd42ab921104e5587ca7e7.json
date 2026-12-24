@@ -1,0 +1,34 @@
+{
+  "schema_version": 4,
+  "kind": "review-decision",
+  "obligation": "audit-correspondence",
+  "obligation_sha256": "4D0CA2867F058B52B5834405F299FD3022401D66F30257866648CCD43BFE30A6",
+  "disposition": "pending",
+  "reviewer": "agent",
+  "rationale": "Round 9 pending marker: every .tla model is both model checked and trace-conformance checked; genuine human acceptance remains outstanding.",
+  "recorded_at": "2026-12-24T09:59:50.976906+00:00",
+  "fingerprints": {
+    "../App/Server/src/Server.Infrastructure/Data/UnitOfWork.cs": "cab22a25b3bc6207f2b1ccad9f48b1ba4a54dbf16688dc773c9bcaa945436087",
+    "../Task/Runner/Nuke/TlaPlusVerification.cs": "f49daf06983d18ce990317de3da79d01664909d8a4b6faed7b9ce871d4354c1a",
+    "../App/Server/src/Server.SharedKernel/MediatR/TransactionBehavior.cs": "b3ad17090f414c574f538be1676060482960dc772e093dea9fb8a095efb7dcb8",
+    "TransactionTrace.cs": "6f59fa94f80dbb819340ef348361c7d2a61a74e21cbc254c12c80f733eaccb36",
+    "TransactionAudit.tla": "c87284a1a0bf02d5900943b1a8ebcb738021c59d6df1d329d4b542e21956d77a",
+    "TransactionAudit.cfg": "eb39c9831c675f0fea2a7d26b2c65181b29e22a1c07bf10ebceefde06deb6707",
+    "scope.json": "7300b805e6c85b3987b970b4a29f0e5c8b8e5f1de78af66caa27a3e6120ad286",
+    "../App/Server/src/Server.Infrastructure/Data/AuditConfiguration.cs": "a9ffe8471724b9d147de8d52c0a4806edf4f4ddc15ee36d57cbb4a8dfbcd826c",
+    "../App/Server/src/Server.SharedKernel/Result/ErrorDetail.cs": "1e85631fceed35c1da3979c2e7f20c2ec852b4f695420c26deba2835a8c2aacc",
+    "../App/Server/src/Server.SharedKernel/Result/Result.cs": "43475265acf331fef4729b4db887a16c6338ed5251ffa9e04de11d4d164745ff",
+    "../App/Server/src/Server.SharedKernel/Result/ResultStatus.cs": "406877fdcf74e0a96ce67ef52d2b545f7e12d12082381855fd6fecb345e89cc2",
+    "../Docs/System/FormalVerification/verification-report.md": "f95039ddaa3e460525b81da22e5c042c142856ad39d4902e0425a0c22dbadb2e",
+    "../Docs/System/FormalVerification/spec-review-notes.md": "1c288ea1e4711e13e80f424ca8b083e968a4221b75e9aa1d55bb8b8065bf581f",
+    "../Docs/System/FormalVerification/correspondence-review-material.md": "d639ad6818e10bbb00418606b1b500ce50bba53e018ed5d35187af566bfe88b6"
+  },
+  "evidence": [
+    "../Docs/System/FormalVerification/verification-report.md",
+    "../Docs/System/FormalVerification/spec-review-notes.md",
+    "../Docs/System/FormalVerification/correspondence-review-material.md",
+    "scope.json"
+  ],
+  "origin": "human",
+  "summary_support": null
+}

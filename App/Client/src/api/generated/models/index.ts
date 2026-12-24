@@ -703,6 +703,7 @@ export function deserializeIntoFrameworkMarkerRequest(frameworkMarkerRequest: Pa
 // @ts-ignore
 export function deserializeIntoFrameworkRetryRequest(frameworkRetryRequest: Partial<FrameworkRetryRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
     return {
+        "lookupKey": n => { frameworkRetryRequest.lookupKey = n.getStringValue(); },
         "marker": n => { frameworkRetryRequest.marker = n.getStringValue(); },
         "scenario": n => { frameworkRetryRequest.scenario = n.getStringValue(); },
     }
@@ -1009,6 +1010,10 @@ export interface FrameworkMarkerRequest extends Parsable {
  * DevOnly retry scenario input. Scenario is optional so the originaltransient-once scenario remains compatible with the marker-only request.
  */
 export interface FrameworkRetryRequest extends Parsable {
+    /**
+     * Optional durable entity lookup key for non-idempotent scenarios.
+     */
+    lookupKey?: string | null;
     /**
      * Unique token for this scenario run.
      */
@@ -1352,6 +1357,7 @@ export function serializeFrameworkMarkerRequest(writer: SerializationWriter, fra
 // @ts-ignore
 export function serializeFrameworkRetryRequest(writer: SerializationWriter, frameworkRetryRequest: Partial<FrameworkRetryRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!frameworkRetryRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("lookupKey", frameworkRetryRequest.lookupKey);
     writer.writeStringValue("marker", frameworkRetryRequest.marker);
     writer.writeStringValue("scenario", frameworkRetryRequest.scenario);
 }

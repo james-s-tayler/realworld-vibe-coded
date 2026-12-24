@@ -82,6 +82,7 @@ Admit(commandId, tenantId, principalId, payload) ==
 
 \* A logical command begins one execution attempt. Attempt identity is unique
 \* by construction; audit identity is a subset of the attempts that have ended.
+(* @link {"bind":[{"id":"ConduitRetry::Begin","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Starting journaled command execution for {RequestName}\", typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitRetry::Begin","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 Begin ==
     /\ phase = "Idle"
     /\ phase' = "Running"
@@ -119,6 +120,13 @@ ReplayReserved(commandId, tenantId, principalId) ==
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
                    payloadMismatch, crossTenantEffect, logicalCommands, durableJournal,
                    admittedRequests>>
+
+AdmitHidden == \E commandId \in LogicalIds, tenantId \in Tenants, principalId \in Principals, payload \in Payloads :
+          Admit(commandId, tenantId, principalId, payload)
+ReserveHidden == \E commandId \in LogicalIds, tenantId \in Tenants, principalId \in Principals, payload \in Payloads :
+          Reserve(commandId, tenantId, principalId, payload)
+ReplayReservedHidden == \E commandId \in LogicalIds, tenantId \in Tenants, principalId \in Principals :
+          ReplayReserved(commandId, tenantId, principalId)
 
 \* Only an explicitly transient failure is retry-eligible. The failed attempt's
 \* durable effect is rolled back before the strategy considers another attempt.
@@ -202,6 +210,7 @@ DeterministicRetry ==
     /\ UNCHANGED <<cancelled, effectCommits, commandOutcome, reconciledOutcome,
                    auditAttemptIds, payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
+(* @link {"bind":[{"id":"ConduitRetry::CommitIssued","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitRetry::CommitIssued","actor":"\"pipeline\"","operation":"\"transaction\"","point":"invoke","classification":"transition"}]} *)
 CommitIssued ==
     /\ phase = "Running"
     /\ phase' = "Committing"
@@ -210,6 +219,7 @@ CommitIssued ==
                    commandOutcome, reconciledOutcome, attemptIds, auditAttemptIds,
                    payloadMismatch, crossTenantEffect, logicalCommands, durableJournal, admittedRequests>>
 
+(* @link {"bind":[{"id":"ConduitRetry::CommitConfirmed","source":{"symbol":"M:Server.Infrastructure.Data.UnitOfWork.CommitOwnedTransactionAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"await transaction.CommitAsync(cancellationToken);"}}],"capture":[{"binding":"ConduitRetry::CommitConfirmed","actor":"\"pipeline\"","operation":"\"transaction\"","point":"commit","classification":"transition"}]} *)
 CommitConfirmed ==
     /\ phase = "Committing"
     /\ phase' = "Committed"
@@ -287,6 +297,7 @@ ReconcileRolledBack ==
 
 \* A completed logical command can be replayed without repeating its business
 \* effect when the command journal/unique constraint supplies the guarantee.
+(* @link {"bind":[{"id":"ConduitRetry::ReplayCompleted","source":{"symbol":"M:Server.SharedKernel.MediatR.TransactionBehavior`2.Handle(`0,MediatR.RequestHandlerDelegate{Server.SharedKernel.Result.Result{`1}},System.Threading.CancellationToken)","syntax":"ExpressionStatement","tokens":"_logger.LogInformation(\"Command application result {ResultStatus} for {RequestName}\", response.Status, typeof(TRequest).Name);"}}],"capture":[{"binding":"ConduitRetry::ReplayCompleted","actor":"\"pipeline\"","operation":"\"transaction\"","point":"complete","classification":"transition"}]} *)
 ReplayCompleted ==
     /\ phase \in {"Committed", "Reconciled"}
     /\ UniqueEffect
